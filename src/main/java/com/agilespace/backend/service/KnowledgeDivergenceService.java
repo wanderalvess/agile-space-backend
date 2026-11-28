@@ -38,7 +38,10 @@ public class KnowledgeDivergenceService {
     static final Set<String> LISTED = Set.of("published", "indexed");
 
     // /pedidos/{id}, /api/v1/itens, :id, {id}: caminho de rota (começa com /, tem letra, sem espaços)
-    private static final Pattern ROUTE = Pattern.compile("(?<![\\w/:.])/[A-Za-z][A-Za-z0-9_\\-{}:.]*(?:/[A-Za-z0-9_\\-{}:.]+)*");
+    // '<' antes da barra é tag de fechamento XML ("</bean>"), não rota
+    private static final Pattern ROUTE = Pattern.compile("(?<![\\w/:.<])/[A-Za-z][A-Za-z0-9_\\-{}:.]*(?:/[A-Za-z0-9_\\-{}:.]+)*");
+    // campo + "pc" + tabela do Winthor colados pela exportação do TDN ("clientIdPcprecoprom"): valor + nome da tabela
+    private static final Pattern TABLE_SUFFIX = Pattern.compile("^[a-z0-9]+pc[a-z]{4,}$");
     // `algo` em crase
     private static final Pattern BACKTICK = Pattern.compile("`([^`\\n]{2,80})`");
     // lowerCamel com ao menos uma maiúscula interna: codigoProduto, createOrder (classes PascalCase ficam de fora)
@@ -133,8 +136,10 @@ public class KnowledgeDivergenceService {
     }
 
     Pair compare(KnowledgeDocument code, KnowledgeDocument tdn) {
-        Set<String> c = identifiers(code.getContent());
-        Set<String> t = identifiers(tdn.getContent());
+        Tokens codeTokens = analyze(code.getContent());
+        Tokens tdnTokens = analyze(tdn.getContent());
+        Set<String> c = codeTokens.clean();
+        Set<String> t = tdnTokens.clean();
         Set<String> shared = new TreeSet<>(c);
         shared.retainAll(t);
         Set<String> onlyCode = new TreeSet<>(c);
@@ -142,6 +147,7 @@ public class KnowledgeDivergenceService {
         Set<String> onlyTdn = new TreeSet<>(t);
         onlyTdn.removeAll(c);
         reconcileRoutes(onlyCode, onlyTdn, shared);
+        reconcileGlued(onlyCode, tdnTokens.glued(), shared);
         int union = shared.size() + onlyCode.size() + onlyTdn.size();
         double sim = union == 0 ? 1.0 : (double) shared.size() / union;
         return new Pair(ref(code), ref(tdn), shared.size(), Math.round(sim * 1000) / 1000.0, status(sim),
@@ -182,22 +188,39 @@ public class KnowledgeDivergenceService {
         return b.endsWith(a) || b.contains(a + "/") || a.endsWith(b) || a.contains(b + "/");
     }
 
+    /** Menor campo do código que pode ser reconhecido dentro de uma coluna colada do TDN ("clientid"; "id" não). */
+    static final int MIN_GLUED_MATCH = 5;
+
     /**
-     * Ruído que não vale comparar: campos genéricos do envelope, máscaras de data, nomes de método e tokens que
-     * parecem colunas de tabela coladas (longos demais, corcovas demais ou com palavra de tipo no meio).
+     * O TDN exporta colunas coladas ("clientIdPcprecoprom" = campo clientId + tabela). O token colado não é
+     * comparável, mas diz que o campo existe no TDN: campo só-do-código que aparece dentro de um token colado
+     * conta como compartilhado. Campos curtos (< MIN_GLUED_MATCH) não casam: "id" estaria em tudo.
      */
-    static boolean isNoise(String raw, boolean camel) {
+    static void reconcileGlued(Set<String> onlyCode, Set<String> tdnGlued, Set<String> shared) {
+        for (String c : new ArrayList<>(onlyCode)) {
+            if (c.startsWith("/") || c.length() < MIN_GLUED_MATCH) {
+                continue;
+            }
+            if (tdnGlued.stream().anyMatch(g -> g.contains(c))) {
+                onlyCode.remove(c);
+                shared.add(c);
+            }
+        }
+    }
+
+    /**
+     * Token que parece colunas de tabela coladas: longo demais, corcovas demais, com tipo de coluna em português
+     * (inteiro, texto...) no meio, ou terminado em "pc" + nome de tabela.
+     */
+    static boolean isGlued(String raw) {
         String lower = raw.toLowerCase();
-        if (GENERIC_FIELDS.contains(lower) || GENERIC_FIELDS.contains(lower.replace("_", ""))) {
-            return true;
-        }
-        if (raw.length() > MAX_TOKEN || DATE_FORMAT.matcher(lower).matches()) {
-            return true;
-        }
-        if (raw.chars().filter(Character::isUpperCase).count() > MAX_HUMPS) {
+        if (raw.length() > MAX_TOKEN || raw.chars().filter(Character::isUpperCase).count() > MAX_HUMPS) {
             return true;
         }
         if (lower.length() >= GLUED_MIN_LENGTH && TYPE_WORDS.stream().anyMatch(lower::contains)) {
+            return true;
+        }
+        if (lower.length() >= GLUED_MIN_LENGTH && !lower.contains("_") && TABLE_SUFFIX.matcher(lower).matches()) {
             return true;
         }
         String[] parts = CAMEL_HUMPS.split(raw);
@@ -208,6 +231,21 @@ public class KnowledgeDivergenceService {
                     return true;
                 }
             }
+        }
+        return false;
+    }
+
+    /**
+     * Ruído que não vale comparar: campos genéricos do envelope, máscaras de data, nomes de método e tokens que
+     * parecem colunas de tabela coladas (ver isGlued).
+     */
+    static boolean isNoise(String raw, boolean camel) {
+        String lower = raw.toLowerCase();
+        if (GENERIC_FIELDS.contains(lower) || GENERIC_FIELDS.contains(lower.replace("_", ""))) {
+            return true;
+        }
+        if (DATE_FORMAT.matcher(lower).matches() || isGlued(raw)) {
+            return true;
         }
         return camel && METHOD_NAME.matcher(raw).matches();
     }
@@ -221,38 +259,73 @@ public class KnowledgeDivergenceService {
      * lowerCamel e snake_case, e termos em crase com forma de identificador. Normalizados em minúsculas.
      */
     static Set<String> identifiers(String text) {
+        return analyze(text).clean();
+    }
+
+    /** clean: identificadores comparáveis. glued: tokens de colunas coladas, só usados para reconhecer campos. */
+    record Tokens(Set<String> clean, Set<String> glued) {
+    }
+
+    static Tokens analyze(String text) {
         Set<String> out = new TreeSet<>();
+        Set<String> glued = new TreeSet<>();
         if (text == null || text.isBlank()) {
-            return out;
+            return new Tokens(out, glued);
         }
         String body = withoutCodeFences(text);
         Matcher r = ROUTE.matcher(body);
         while (r.find() && out.size() < MAX_IDENTIFIERS) {
             addRoute(out, r.group());
         }
+        // Rotas também valem dentro de blocos cercados (tabelas e mapeamentos vêm assim nos docs), mas só as com
+        // 2+ segmentos: em Java/XML/SQL uma barra solta seguida de palavra é divisão ou tag, não endpoint.
+        Matcher fr = ROUTE.matcher(fencedCode(text));
+        while (fr.find() && out.size() < MAX_IDENTIFIERS) {
+            if (fr.group().indexOf('/', 1) > 0) {
+                addRoute(out, fr.group());
+            }
+        }
         Matcher b = BACKTICK.matcher(body);
         while (b.find() && out.size() < MAX_IDENTIFIERS) {
             String token = b.group(1).trim();
             if (token.startsWith("/")) {
                 addRoute(out, token);
-            } else if (isFieldLike(token) && !isNoise(token, false)) {
-                out.add(token.toLowerCase());
+            } else if (isFieldLike(token)) {
+                classify(token, false, out, glued);
             }
         }
         Matcher c = CAMEL.matcher(body);
         while (c.find() && out.size() < MAX_IDENTIFIERS) {
             String token = c.group();
-            if (token.length() >= 4 && !BEAN_SUFFIX.matcher(token).matches() && !isNoise(token, true)) {
-                out.add(token.toLowerCase());
+            if (token.length() >= 4 && !BEAN_SUFFIX.matcher(token).matches()) {
+                classify(token, true, out, glued);
             }
         }
         Matcher s = SNAKE.matcher(body);
         while (s.find() && out.size() < MAX_IDENTIFIERS) {
-            if (!isNoise(s.group(), false)) {
-                out.add(s.group().toLowerCase());
+            classify(s.group(), false, out, glued);
+        }
+        return new Tokens(out, glued);
+    }
+
+    private static void classify(String token, boolean camel, Set<String> clean, Set<String> glued) {
+        if (isGlued(token)) {
+            glued.add(token.toLowerCase());
+        } else if (!isNoise(token, camel)) {
+            clean.add(token.toLowerCase());
+        }
+    }
+
+    /** Conteúdo dos blocos cercados que não são JSON (os de JSON já entram no texto normal). */
+    static String fencedCode(String text) {
+        Matcher m = FENCE.matcher(text);
+        StringBuilder sb = new StringBuilder();
+        while (m.find()) {
+            if (!"json".equalsIgnoreCase(m.group(1))) {
+                sb.append(m.group(2)).append(' ');
             }
         }
-        return out;
+        return sb.toString();
     }
 
     /**
