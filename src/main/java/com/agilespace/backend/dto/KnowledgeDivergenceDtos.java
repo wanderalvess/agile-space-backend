@@ -14,10 +14,12 @@ public final class KnowledgeDivergenceDtos {
     /**
      * Comparação de um doc de código com a página do TDN ligada a ele (related). Compara identificadores
      * (rotas, nomes de classe/método/campo, tabelas), não o sentido do texto. similarity é Jaccard entre os
-     * dois conjuntos. status: aligned (>= 0.7), review (0.3 a 0.7) ou diverges (< 0.3). onlyIn* limitados a 30.
+     * dois conjuntos. status: aligned (>= 0.7), review (0.3 a 0.7) ou diverges (< 0.3). onlyIn* e sharedItems
+     * limitados a 30; sharedItems lista o que foi contado como compartilhado (inclui o que o casamento de rota
+     * por sufixo e o de campo dentro de coluna colada reconheceram), para conferir o que a similaridade considerou.
      */
     public record Pair(DocRef code, DocRef tdn, int shared, double similarity, String status,
-                       List<String> onlyInCode, List<String> onlyInTdn) {
+                       List<String> onlyInCode, List<String> onlyInTdn, List<String> sharedItems) {
     }
 
     /**

@@ -310,4 +310,36 @@ class KnowledgeDivergenceServiceTest {
         assertEquals(Set.of("id", "/clientid"), onlyCode);
         assertEquals(Set.of("clientid"), shared);
     }
+
+    @Test
+    @DisplayName("sharedItems lista o compartilhado, incluindo rota reconhecida por sufixo e campo dentro de coluna colada")
+    void sharedItemsListed() {
+        KnowledgeDocument code = doc("code", "p:R.md", "GET /regiao e `clientId` e `codigoUnico` e `soNoCodigo`");
+        KnowledgeDocument tdn = doc("tdn", "8",
+                "GET /winthor/cliente/v1/regiao e clientIdPcprecoprom e codigoUnico");
+
+        var pair = service.compare(code, tdn);
+
+        assertEquals(pair.shared(), pair.sharedItems().size());
+        assertTrue(pair.sharedItems().contains("codigounico"));
+        assertTrue(pair.sharedItems().contains("clientid"), "campo reconhecido dentro de token colado");
+        assertTrue(pair.sharedItems().contains("/winthor/cliente/v1/regiao"), "rota por sufixo");
+        assertEquals(List.of("sonocodigo"), pair.onlyInCode());
+    }
+
+    @Test
+    @DisplayName("sharedItems respeita o limite de 30 itens e shared mantém a contagem real")
+    void sharedItemsCapped() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 40; i++) {
+            sb.append("campoNumero").append((char) ('A' + i % 26)).append((char) ('a' + i / 26)).append(' ');
+        }
+        KnowledgeDocument code = doc("code", "p:G.md", sb.toString());
+        KnowledgeDocument tdn = doc("tdn", "9", sb.toString());
+
+        var pair = service.compare(code, tdn);
+
+        assertEquals(40, pair.shared());
+        assertEquals(KnowledgeDivergenceService.MAX_LIST, pair.sharedItems().size());
+    }
 }

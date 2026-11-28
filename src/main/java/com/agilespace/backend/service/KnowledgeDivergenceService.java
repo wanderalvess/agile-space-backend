@@ -151,7 +151,8 @@ public class KnowledgeDivergenceService {
         int union = shared.size() + onlyCode.size() + onlyTdn.size();
         double sim = union == 0 ? 1.0 : (double) shared.size() / union;
         return new Pair(ref(code), ref(tdn), shared.size(), Math.round(sim * 1000) / 1000.0, status(sim),
-                onlyCode.stream().limit(MAX_LIST).toList(), onlyTdn.stream().limit(MAX_LIST).toList());
+                onlyCode.stream().limit(MAX_LIST).toList(), onlyTdn.stream().limit(MAX_LIST).toList(),
+                shared.stream().limit(MAX_LIST).toList());
     }
 
     /**
