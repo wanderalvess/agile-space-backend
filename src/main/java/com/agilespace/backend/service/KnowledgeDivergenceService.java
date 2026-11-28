@@ -78,6 +78,8 @@ public class KnowledgeDivergenceService {
             "content", "active", "lastchange", "parselastchange", "items", "total", "totalelements", "totalpages",
             "pagesize", "pagenumber", "page", "size", "error", "errors", "timestamp", "hasprevious", "offset", "limit",
             "result", "results", "code", "true", "false", "null",
+            // erro padrão da resposta (aparece em 5 de 9 pares reais só no TDN) e paginação do Spring
+            "detailedmessage", "pageable",
             // métodos comuns da biblioteca Java que aparecem em trechos de código dos docs (String.valueOf...)
             "valueof", "tostring", "hashcode", "isempty", "isblank", "isnull", "nonnull", "equalsignorecase",
             "orelse", "ifpresent", "ofnullable",

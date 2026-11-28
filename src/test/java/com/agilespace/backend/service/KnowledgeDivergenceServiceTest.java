@@ -336,6 +336,13 @@ class KnowledgeDivergenceServiceTest {
     }
 
     @Test
+    @DisplayName("detailedMessage (erro padrão) e pageable não são campos de contrato")
+    void errorEnvelopeAndPageableIgnored() {
+        assertEquals(Set.of("codigoproduto"), KnowledgeDivergenceService.identifiers(
+                "detailedMessage e `pageable` e codigoProduto"));
+    }
+
+    @Test
     @DisplayName("tipos Java em crases (boolean, int, dto, enum) não são campos")
     void javaTypesIgnored() {
         assertEquals(Set.of("codigoproduto"), KnowledgeDivergenceService.identifiers(
