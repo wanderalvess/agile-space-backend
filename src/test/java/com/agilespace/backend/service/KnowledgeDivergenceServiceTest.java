@@ -343,6 +343,50 @@ class KnowledgeDivergenceServiceTest {
     }
 
     @Test
+    @DisplayName("envelope só de um lado vai para a lista informativa e não muda a similaridade")
+    void envelopeFieldsAreInformativeNotScored() {
+        KnowledgeDocument code = doc("code", "p:E.md", "`codigoProduto` `precoVenda` `descricaoItem` hasNext");
+        KnowledgeDocument tdnSem = doc("tdn", "20", "`codigoProduto` `precoVenda` `descricaoItem` hasNext");
+        KnowledgeDocument tdnCom = doc("tdn", "21",
+                "`codigoProduto` `precoVenda` `descricaoItem` hasNext detailedMessage pageId `message`");
+
+        var base = service.compare(code, tdnSem);
+        var com = service.compare(code, tdnCom);
+
+        assertEquals(base.similarity(), com.similarity(), "o envelope não entra na similaridade");
+        assertEquals(base.shared(), com.shared());
+        assertEquals(base.status(), com.status());
+        assertEquals(List.of("detailedmessage", "message", "pageid"), com.informativeOnlyInTdn());
+        assertTrue(com.informativeOnlyInCode().isEmpty());
+        assertTrue(base.informativeOnlyInTdn().isEmpty(), "hasNext nos dois lados não é listado");
+        assertFalse(com.onlyInTdn().contains("detailedmessage"));
+    }
+
+    @Test
+    @DisplayName("envelope só no código também é listado, do lado certo")
+    void envelopeOnlyInCodeListed() {
+        KnowledgeDocument code = doc("code", "p:F.md", "`codigoProduto` lastChange `status`");
+        KnowledgeDocument tdn = doc("tdn", "22", "`codigoProduto`");
+
+        var pair = service.compare(code, tdn);
+
+        assertEquals(List.of("lastchange", "status"), pair.informativeOnlyInCode());
+        assertTrue(pair.informativeOnlyInTdn().isEmpty());
+    }
+
+    @Test
+    @DisplayName("descartado de verdade não aparece nem na lista informativa")
+    void discardedNeverInformative() {
+        KnowledgeDocument code = doc("code", "p:G.md", "`codigoProduto` `boolean` `valueOf` `true`");
+        KnowledgeDocument tdn = doc("tdn", "23", "`codigoProduto`");
+
+        var pair = service.compare(code, tdn);
+
+        assertTrue(pair.informativeOnlyInCode().isEmpty());
+        assertTrue(pair.onlyInCode().isEmpty());
+    }
+
+    @Test
     @DisplayName("tipos Java em crases (boolean, int, dto, enum) não são campos")
     void javaTypesIgnored() {
         assertEquals(Set.of("codigoproduto"), KnowledgeDivergenceService.identifiers(

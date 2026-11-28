@@ -73,17 +73,23 @@ public class KnowledgeDivergenceService {
     static final int MAX_TOKEN = 40;
     static final int MAX_HUMPS = 4;
 
-    /** Campos do envelope de resposta e de paginação: estão em quase toda API e não dizem nada sobre o contrato. */
-    static final Set<String> GENERIC_FIELDS = Set.of("data", "message", "success", "status", "hasnext", "pageid",
+    /**
+     * Nível INFORMATIVO: campos do envelope de resposta, paginação e erro padrão. Estão em quase toda API, então
+     * não entram na similaridade nem no status; mas fazem parte do contrato (o TDN documentar "detailedMessage" e o
+     * código não devolver é divergência), então nunca somem: vão para informativeOnlyInCode/informativeOnlyInTdn.
+     */
+    static final Set<String> ENVELOPE_FIELDS = Set.of("data", "message", "success", "status", "hasnext", "pageid",
             "content", "active", "lastchange", "parselastchange", "items", "total", "totalelements", "totalpages",
             "pagesize", "pagenumber", "page", "size", "error", "errors", "timestamp", "hasprevious", "offset", "limit",
-            "result", "results", "code", "true", "false", "null",
-            // erro padrão da resposta (aparece em 5 de 9 pares reais só no TDN) e paginação do Spring
-            "detailedmessage", "pageable",
-            // métodos comuns da biblioteca Java que aparecem em trechos de código dos docs (String.valueOf...)
+            "result", "results", "code", "detailedmessage", "pageable", "number", "order");
+
+    /**
+     * Nível DESCARTADO: o que nunca é contrato. Literais, métodos da biblioteca Java que aparecem em trechos de
+     * código dos docs (String.valueOf...) e tipos Java ("`boolean`", "`int`", "dto", "enum").
+     */
+    static final Set<String> DISCARD_FIELDS = Set.of("true", "false", "null",
             "valueof", "tostring", "hashcode", "isempty", "isblank", "isnull", "nonnull", "equalsignorecase",
             "orelse", "ifpresent", "ofnullable",
-            // tipos Java que aparecem em crases e assinaturas ("`boolean`", "`int`", "dto", "enum"), não campos
             "boolean", "int", "long", "double", "float", "short", "byte", "char", "void", "string", "object", "dto",
             "enum", "record");
 
@@ -172,7 +178,14 @@ public class KnowledgeDivergenceService {
         double sim = union == 0 ? 1.0 : (double) shared.size() / union;
         return new Pair(ref(code), ref(tdn), shared.size(), Math.round(sim * 1000) / 1000.0, status(sim),
                 onlyCode.stream().limit(MAX_LIST).toList(), onlyTdn.stream().limit(MAX_LIST).toList(),
-                shared.stream().limit(MAX_LIST).toList());
+                shared.stream().limit(MAX_LIST).toList(),
+                onlyIn(codeTokens.informative(), tdnTokens.informative()),
+                onlyIn(tdnTokens.informative(), codeTokens.informative()));
+    }
+
+    /** Itens de a que não estão em b, em ordem alfabética, no limite de MAX_LIST. */
+    private static List<String> onlyIn(Set<String> a, Set<String> b) {
+        return a.stream().filter(x -> !b.contains(x)).sorted().limit(MAX_LIST).toList();
     }
 
     /**
@@ -262,7 +275,7 @@ public class KnowledgeDivergenceService {
      */
     static boolean isNoise(String raw, boolean camel) {
         String lower = raw.toLowerCase();
-        if (GENERIC_FIELDS.contains(lower) || GENERIC_FIELDS.contains(lower.replace("_", ""))) {
+        if (DISCARD_FIELDS.contains(lower) || DISCARD_FIELDS.contains(lower.replace("_", ""))) {
             return true;
         }
         if (DATE_FORMAT.matcher(lower).matches() || isGlued(raw)) {
@@ -283,16 +296,21 @@ public class KnowledgeDivergenceService {
         return analyze(text).clean();
     }
 
-    /** clean: identificadores comparáveis. glued: tokens de colunas coladas, só usados para reconhecer campos. */
-    record Tokens(Set<String> clean, Set<String> glued, Set<String> cell) {
+    /**
+     * clean: identificadores comparáveis (nível real). glued: tokens de colunas coladas, só usados para reconhecer
+     * campos. cell: campos de célula de tabela do TDN. informative: campos de envelope/paginação/erro (nível
+     * informativo: fora da similaridade, mas listados).
+     */
+    record Tokens(Set<String> clean, Set<String> glued, Set<String> cell, Set<String> informative) {
     }
 
     static Tokens analyze(String text) {
         Set<String> out = new TreeSet<>();
         Set<String> glued = new TreeSet<>();
         Set<String> cell = new TreeSet<>();
+        Set<String> informative = new TreeSet<>();
         if (text == null || text.isBlank()) {
-            return new Tokens(out, glued, cell);
+            return new Tokens(out, glued, cell, informative);
         }
         String body = withoutCodeFences(text);
         // Campo de célula de tabela do TDN: vira token colado (campo + 1ª letra da descrição), usado só para
@@ -320,30 +338,39 @@ public class KnowledgeDivergenceService {
             if (token.startsWith("/")) {
                 addRoute(out, token);
             } else if (isFieldLike(token)) {
-                classify(token, false, out, glued, cell);
+                classify(token, false, out, glued, cell, informative);
             }
         }
         Matcher c = CAMEL.matcher(body);
         while (c.find() && out.size() < MAX_IDENTIFIERS) {
             String token = c.group();
             if (token.length() >= 4 && !BEAN_SUFFIX.matcher(token).matches()) {
-                classify(token, true, out, glued, cell);
+                classify(token, true, out, glued, cell, informative);
             }
         }
         Matcher s = SNAKE.matcher(body);
         while (s.find() && out.size() < MAX_IDENTIFIERS) {
-            classify(s.group(), false, out, glued, cell);
+            classify(s.group(), false, out, glued, cell, informative);
         }
-        return new Tokens(out, glued, cell);
+        return new Tokens(out, glued, cell, informative);
     }
 
-    private static void classify(String token, boolean camel, Set<String> clean, Set<String> glued, Set<String> cell) {
+    /** Campo de envelope/paginação/erro padrão (nível informativo). */
+    static boolean isEnvelope(String token) {
+        String lower = token.toLowerCase();
+        return ENVELOPE_FIELDS.contains(lower) || ENVELOPE_FIELDS.contains(lower.replace("_", ""));
+    }
+
+    private static void classify(String token, boolean camel, Set<String> clean, Set<String> glued, Set<String> cell,
+                                 Set<String> informative) {
         // O mesmo trecho colado de uma célula de tabela do TDN também casa o padrão de camelCase: é um token só,
         // campo + descrição, e não um identificador comparável. Fica só como colado (compare() trata os órfãos).
         if (cell.contains(token.toLowerCase())) {
             glued.add(token.toLowerCase());
         } else if (isGlued(token)) {
             glued.add(token.toLowerCase());
+        } else if (isEnvelope(token)) {
+            informative.add(token.toLowerCase());
         } else if (!isNoise(token, camel)) {
             clean.add(token.toLowerCase());
         }

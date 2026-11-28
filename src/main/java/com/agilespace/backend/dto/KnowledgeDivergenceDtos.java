@@ -17,9 +17,13 @@ public final class KnowledgeDivergenceDtos {
      * dois conjuntos. status: aligned (>= 0.7), review (0.3 a 0.7) ou diverges (< 0.3). onlyIn* e sharedItems
      * limitados a 30; sharedItems lista o que foi contado como compartilhado (inclui o que o casamento de rota
      * por sufixo e o de campo dentro de coluna colada reconheceram), para conferir o que a similaridade considerou.
+     * informativeOnlyInCode/informativeOnlyInTdn: campos de envelope, paginação e erro padrão (detailedMessage,
+     * hasNext, pageId...) que existem só de um lado. NÃO entram em shared, similarity nem status, mas nunca
+     * somem: o TDN documentar um campo de erro que o código não devolve é divergência de contrato. Mesmo limite de 30.
      */
     public record Pair(DocRef code, DocRef tdn, int shared, double similarity, String status,
-                       List<String> onlyInCode, List<String> onlyInTdn, List<String> sharedItems) {
+                       List<String> onlyInCode, List<String> onlyInTdn, List<String> sharedItems,
+                       List<String> informativeOnlyInCode, List<String> informativeOnlyInTdn) {
     }
 
     /**
