@@ -319,6 +319,37 @@ class KnowledgeDivergenceServiceTest {
     }
 
     @Test
+    @DisplayName("campo de célula seguido de espaço não vira também identificador limpo duplicado")
+    void cellFieldNotDuplicatedAsCleanToken() {
+        KnowledgeDocument code = doc("code", "p:Q.md", "`endQtd` `startQtd` `useMainProductId`");
+        KnowledgeDocument tdn = doc("tdn", "11",
+                "pcdesconto.qtdfinalnumber(9)endQtdQuantidade final pcdesconto.qtdinicialnumber(9)startQtdQuantidade inicial "
+                        + "pcdesconto.usaprincnumber(1)useMainProductIdAtiva sim");
+
+        var tokens = KnowledgeDivergenceService.analyze(tdn.getContent());
+        var pair = service.compare(code, tdn);
+
+        assertTrue(tokens.clean().isEmpty(), "campo+descrição colados não são identificadores comparáveis: " + tokens.clean());
+        assertTrue(pair.onlyInTdn().isEmpty());
+        assertTrue(pair.onlyInCode().isEmpty());
+        assertEquals(3, pair.shared());
+    }
+
+    @Test
+    @DisplayName("tipos Java em crases (boolean, int, dto, enum) não são campos")
+    void javaTypesIgnored() {
+        assertEquals(Set.of("codigoproduto"), KnowledgeDivergenceService.identifiers(
+                "`boolean` `int` `long` `string` `dto` `enum` `void` e `codigoProduto`"));
+    }
+
+    @Test
+    @DisplayName("métodos da biblioteca Java (valueOf, toString) não são campos")
+    void javaLibraryMethodsIgnored() {
+        assertEquals(Set.of("codigoproduto"), KnowledgeDivergenceService.identifiers(
+                "String.valueOf(x) e `toString` e hashCode e isEmpty e codigoProduto"));
+    }
+
+    @Test
     @DisplayName("campo de célula só é lido depois de tipo(N): texto comum com parênteses não conta")
     void cellFieldNeedsTypeWithSize() {
         var tokens = KnowledgeDivergenceService.analyze("veja (9)clientIdCodigo e foo(3)barBaz e number(9) clientId");
