@@ -261,4 +261,53 @@ class KnowledgeDivergenceServiceTest {
         assertFalse(ids.contains("codmarcainteirobrandcode"));
         assertFalse(ids.contains("codigo_inteiro_marca_unidade_embalagem"));
     }
+
+    @Test
+    @DisplayName("rota com 2+ segmentos dentro de bloco cercado é extraída; rota de um segmento no bloco não")
+    void routesInsideFencedBlocks() {
+        String text = String.join("\n", "Mapeamento:", "```",
+                "| Path completo | `/winthor/integracao/cliente/v1/regiao` |",
+                "@RequestMapping(\"/regiao\")", "x = total /count;", "```", "");
+
+        Set<String> ids = KnowledgeDivergenceService.identifiers(text);
+
+        assertTrue(ids.contains("/winthor/integracao/cliente/v1/regiao"));
+        assertFalse(ids.contains("/regiao"), "um segmento só dentro de bloco não conta");
+        assertFalse(ids.contains("/count"));
+    }
+
+    @Test
+    @DisplayName("tag de fechamento XML não vira rota")
+    void xmlClosingTagsAreNotRoutes() {
+        assertTrue(KnowledgeDivergenceService.identifiers("<bean id=x></bean> </property> e GET /produto/{id}")
+                .equals(Set.of("/produto/{}")));
+    }
+
+    @Test
+    @DisplayName("campo + pc + tabela colados saem dos identificadores, mas confirmam o campo do código")
+    void gluedTableColumnsConfirmCodeFields() {
+        KnowledgeDocument code = doc("code", "p:P.md", "`clientId` `branchActivityId` `selfService` `id` e `codigoUnico`");
+        KnowledgeDocument tdn = doc("tdn", "7",
+                "clientIdPcprecoprom branchActivityIdPcprecoprom e codigoUnico no TDN");
+
+        var tokens = KnowledgeDivergenceService.analyze(tdn.getContent());
+        var pair = service.compare(code, tdn);
+
+        assertTrue(tokens.glued().contains("clientidpcprecoprom"));
+        assertFalse(tokens.clean().contains("clientidpcprecoprom"));
+        assertTrue(pair.onlyInTdn().isEmpty());
+        assertEquals(List.of("selfservice"), pair.onlyInCode());
+    }
+
+    @Test
+    @DisplayName("reconcileGlued: campo curto não casa e rota nunca casa")
+    void reconcileGluedShortFieldsAndRoutes() {
+        Set<String> onlyCode = new java.util.TreeSet<>(List.of("id", "/clientid", "clientid"));
+        Set<String> shared = new java.util.TreeSet<>();
+
+        KnowledgeDivergenceService.reconcileGlued(onlyCode, Set.of("clientidpcprecoprom"), shared);
+
+        assertEquals(Set.of("id", "/clientid"), onlyCode);
+        assertEquals(Set.of("clientid"), shared);
+    }
 }
