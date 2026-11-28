@@ -40,6 +40,10 @@ public class KnowledgeDivergenceService {
     // /pedidos/{id}, /api/v1/itens, :id, {id}: caminho de rota (começa com /, tem letra, sem espaços)
     // '<' antes da barra é tag de fechamento XML ("</bean>"), não rota
     private static final Pattern ROUTE = Pattern.compile("(?<![\\w/:.<])/[A-Za-z][A-Za-z0-9_\\-{}:.]*(?:/[A-Za-z0-9_\\-{}:.]+)*");
+    // Tabela de campos do TDN exportada sem separador: "pcdesconto.codclinumber(9)clientIdCódigo do Cliente". O campo
+    // JSON vem logo depois de "tipo(N)" e a descrição começa colada no fim dele ("clientIdC...").
+    private static final Pattern CELL_FIELD = Pattern.compile(
+            "(?i:number|varchar2?|nvarchar2?|char|nchar|date|integer|decimal|numeric|float)\\(\\d+(?:,\\s*\\d+)?\\)([a-z][A-Za-z0-9]*)");
     // campo + "pc" + tabela do Winthor colados pela exportação do TDN ("clientIdPcprecoprom"): valor + nome da tabela
     private static final Pattern TABLE_SUFFIX = Pattern.compile("^[a-z0-9]+pc[a-z]{4,}$");
     // `algo` em crase
@@ -148,6 +152,14 @@ public class KnowledgeDivergenceService {
         onlyTdn.removeAll(c);
         reconcileRoutes(onlyCode, onlyTdn, shared);
         reconcileGlued(onlyCode, tdnTokens.glued(), shared);
+        // Campo de célula do TDN que nenhum campo do código explica: existe só no TDN (token colado à descrição).
+        for (String cellToken : tdnTokens.cell()) {
+            boolean explained = c.stream().anyMatch(f -> !f.startsWith("/") && f.length() >= MIN_GLUED_MATCH
+                    && cellToken.contains(f));
+            if (!explained && cellToken.length() >= 3) {
+                onlyTdn.add(cellToken);
+            }
+        }
         int union = shared.size() + onlyCode.size() + onlyTdn.size();
         double sim = union == 0 ? 1.0 : (double) shared.size() / union;
         return new Pair(ref(code), ref(tdn), shared.size(), Math.round(sim * 1000) / 1000.0, status(sim),
@@ -264,16 +276,24 @@ public class KnowledgeDivergenceService {
     }
 
     /** clean: identificadores comparáveis. glued: tokens de colunas coladas, só usados para reconhecer campos. */
-    record Tokens(Set<String> clean, Set<String> glued) {
+    record Tokens(Set<String> clean, Set<String> glued, Set<String> cell) {
     }
 
     static Tokens analyze(String text) {
         Set<String> out = new TreeSet<>();
         Set<String> glued = new TreeSet<>();
+        Set<String> cell = new TreeSet<>();
         if (text == null || text.isBlank()) {
-            return new Tokens(out, glued);
+            return new Tokens(out, glued, cell);
         }
         String body = withoutCodeFences(text);
+        // Campo de célula de tabela do TDN: vira token colado (campo + 1ª letra da descrição), usado só para
+        // reconhecer campos do código; os que ninguém reconhece voltam como "só no TDN" em compare().
+        Matcher cf = CELL_FIELD.matcher(body);
+        while (cf.find() && cell.size() < MAX_IDENTIFIERS) {
+            cell.add(cf.group(1).toLowerCase());
+        }
+        glued.addAll(cell);
         Matcher r = ROUTE.matcher(body);
         while (r.find() && out.size() < MAX_IDENTIFIERS) {
             addRoute(out, r.group());
@@ -306,7 +326,7 @@ public class KnowledgeDivergenceService {
         while (s.find() && out.size() < MAX_IDENTIFIERS) {
             classify(s.group(), false, out, glued);
         }
-        return new Tokens(out, glued);
+        return new Tokens(out, glued, cell);
     }
 
     private static void classify(String token, boolean camel, Set<String> clean, Set<String> glued) {
