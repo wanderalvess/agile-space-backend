@@ -77,7 +77,10 @@ public class KnowledgeDivergenceService {
     static final Set<String> GENERIC_FIELDS = Set.of("data", "message", "success", "status", "hasnext", "pageid",
             "content", "active", "lastchange", "parselastchange", "items", "total", "totalelements", "totalpages",
             "pagesize", "pagenumber", "page", "size", "error", "errors", "timestamp", "hasprevious", "offset", "limit",
-            "result", "results", "code", "true", "false", "null");
+            "result", "results", "code", "true", "false", "null",
+            // métodos comuns da biblioteca Java que aparecem em trechos de código dos docs (String.valueOf...)
+            "valueof", "tostring", "hashcode", "isempty", "isblank", "isnull", "nonnull", "equalsignorecase",
+            "orelse", "ifpresent", "ofnullable");
 
     /** Rotas que são resto de XML/Spring ("<bean>"), não endpoint. */
     static final Set<String> IGNORED_ROUTES = Set.of("/bean", "/beans");
@@ -312,25 +315,29 @@ public class KnowledgeDivergenceService {
             if (token.startsWith("/")) {
                 addRoute(out, token);
             } else if (isFieldLike(token)) {
-                classify(token, false, out, glued);
+                classify(token, false, out, glued, cell);
             }
         }
         Matcher c = CAMEL.matcher(body);
         while (c.find() && out.size() < MAX_IDENTIFIERS) {
             String token = c.group();
             if (token.length() >= 4 && !BEAN_SUFFIX.matcher(token).matches()) {
-                classify(token, true, out, glued);
+                classify(token, true, out, glued, cell);
             }
         }
         Matcher s = SNAKE.matcher(body);
         while (s.find() && out.size() < MAX_IDENTIFIERS) {
-            classify(s.group(), false, out, glued);
+            classify(s.group(), false, out, glued, cell);
         }
         return new Tokens(out, glued, cell);
     }
 
-    private static void classify(String token, boolean camel, Set<String> clean, Set<String> glued) {
-        if (isGlued(token)) {
+    private static void classify(String token, boolean camel, Set<String> clean, Set<String> glued, Set<String> cell) {
+        // O mesmo trecho colado de uma célula de tabela do TDN também casa o padrão de camelCase: é um token só,
+        // campo + descrição, e não um identificador comparável. Fica só como colado (compare() trata os órfãos).
+        if (cell.contains(token.toLowerCase())) {
+            glued.add(token.toLowerCase());
+        } else if (isGlued(token)) {
             glued.add(token.toLowerCase());
         } else if (!isNoise(token, camel)) {
             clean.add(token.toLowerCase());
