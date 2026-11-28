@@ -54,6 +54,27 @@ public class KnowledgeDivergenceService {
             ".*\\.(java|kt|xml|sql|md|ya?ml|properties|gradle|class|jar|sh|txt|csv|log)$", Pattern.CASE_INSENSITIVE);
     private static final Pattern BEAN_SUFFIX = Pattern.compile(
             ".*(Service|Repository|Controller|Mapper|Impl|Dto|Exception|Util|Utils|Config|Factory|Handler)$");
+    // nome de método (verbo + Maiúscula): consultarPrecoFixo, getProduto. Campos de contrato raramente começam assim.
+    private static final Pattern METHOD_NAME = Pattern.compile(
+            "^(consultar|buscar|listar|salvar|atualizar|excluir|deletar|criar|obter|inserir|alterar|validar|processar|gerar|"
+                    + "calcular|enviar|receber|carregar|get|set|find|save|fetch|validate|process|build|handle)[A-Z].*$");
+    // máscara de data/hora que parece identificador: ddTHH, yyyyMMdd
+    private static final Pattern DATE_FORMAT = Pattern.compile("^[ymdhst]{3,12}$");
+    // divisão em "corcovas" do camelCase e em underscores
+    private static final Pattern CAMEL_HUMPS = Pattern.compile("(?<=[a-z0-9])(?=[A-Z])|_");
+
+    static final int MAX_TOKEN = 40;
+    static final int MAX_HUMPS = 4;
+
+    /** Campos do envelope de resposta e de paginação: estão em quase toda API e não dizem nada sobre o contrato. */
+    static final Set<String> GENERIC_FIELDS = Set.of("data", "message", "success", "status", "hasnext", "pageid",
+            "content", "active", "lastchange", "parselastchange", "items", "total", "totalelements", "totalpages",
+            "pagesize", "pagenumber", "page", "size", "error", "errors", "timestamp", "hasprevious", "offset", "limit",
+            "result", "results", "code");
+
+    /** Tipos de coluna do TDN em português: aparecem colados a nomes quando a tabela é exportada sem separador. */
+    static final Set<String> TYPE_WORDS = Set.of("inteiro", "texto", "numerico", "numérico", "decimal", "booleano",
+            "caractere", "varchar");
 
     private final KnowledgeRepository knowledgeRepository;
     private final KnowledgeDocRelationRepository relationRepository;
@@ -111,10 +132,59 @@ public class KnowledgeDivergenceService {
         onlyCode.removeAll(t);
         Set<String> onlyTdn = new TreeSet<>(t);
         onlyTdn.removeAll(c);
+        reconcileRoutes(onlyCode, onlyTdn, shared);
         int union = shared.size() + onlyCode.size() + onlyTdn.size();
         double sim = union == 0 ? 1.0 : (double) shared.size() / union;
         return new Pair(ref(code), ref(tdn), shared.size(), Math.round(sim * 1000) / 1000.0, status(sim),
                 onlyCode.stream().limit(MAX_LIST).toList(), onlyTdn.stream().limit(MAX_LIST).toList());
+    }
+
+    /**
+     * O código costuma citar a rota relativa ("/precos-fixos") e o TDN a completa ("/winthor/precos/v1/precos-fixos").
+     * Rotas que só diferem pelo prefixo contam como compartilhadas: uma pontua como a outra e sai das listas
+     * "só em um lado". Como toda rota começa com "/", terminar com a outra já garante o limite de segmento.
+     */
+    static void reconcileRoutes(Set<String> onlyCode, Set<String> onlyTdn, Set<String> shared) {
+        for (String r : new ArrayList<>(onlyCode)) {
+            if (!r.startsWith("/")) {
+                continue;
+            }
+            for (String s : onlyTdn) {
+                if (s.startsWith("/") && (s.endsWith(r) || r.endsWith(s))) {
+                    onlyCode.remove(r);
+                    onlyTdn.remove(s);
+                    shared.add(r.length() >= s.length() ? r : s);
+                    break;
+                }
+            }
+        }
+    }
+
+    /**
+     * Ruído que não vale comparar: campos genéricos do envelope, máscaras de data, nomes de método e tokens que
+     * parecem colunas de tabela coladas (longos demais, corcovas demais ou com palavra de tipo no meio).
+     */
+    static boolean isNoise(String raw, boolean camel) {
+        String lower = raw.toLowerCase();
+        if (GENERIC_FIELDS.contains(lower) || GENERIC_FIELDS.contains(lower.replace("_", ""))) {
+            return true;
+        }
+        if (raw.length() > MAX_TOKEN || DATE_FORMAT.matcher(lower).matches()) {
+            return true;
+        }
+        if (raw.chars().filter(Character::isUpperCase).count() > MAX_HUMPS) {
+            return true;
+        }
+        String[] parts = CAMEL_HUMPS.split(raw);
+        if (parts.length >= 3) {
+            for (String part : parts) {
+                String p = part.toLowerCase();
+                if (TYPE_WORDS.stream().anyMatch(p::startsWith)) {
+                    return true;
+                }
+            }
+        }
+        return camel && METHOD_NAME.matcher(raw).matches();
     }
 
     static String status(double similarity) {
@@ -140,20 +210,22 @@ public class KnowledgeDivergenceService {
             String token = b.group(1).trim();
             if (token.startsWith("/")) {
                 addRoute(out, token);
-            } else if (isFieldLike(token)) {
+            } else if (isFieldLike(token) && !isNoise(token, false)) {
                 out.add(token.toLowerCase());
             }
         }
         Matcher c = CAMEL.matcher(body);
         while (c.find() && out.size() < MAX_IDENTIFIERS) {
             String token = c.group();
-            if (token.length() >= 4 && token.length() <= 60 && !BEAN_SUFFIX.matcher(token).matches()) {
+            if (token.length() >= 4 && !BEAN_SUFFIX.matcher(token).matches() && !isNoise(token, true)) {
                 out.add(token.toLowerCase());
             }
         }
         Matcher s = SNAKE.matcher(body);
         while (s.find() && out.size() < MAX_IDENTIFIERS) {
-            out.add(s.group().toLowerCase());
+            if (!isNoise(s.group(), false)) {
+                out.add(s.group().toLowerCase());
+            }
         }
         return out;
     }
