@@ -224,6 +224,44 @@ class KnowledgeChunkServiceTest {
     }
 
     @Test
+    @DisplayName("rota no meio da pergunta: método+caminho e só o caminho, com reforços diferentes")
+    void routeNeedlesFromNaturalQuestion() {
+        var n = KnowledgeChunkService.routeNeedles("Que validações o endpoint PUT /embalagem/salvar faz?");
+
+        assertEquals(KnowledgeChunkService.ROUTE_METHOD_BOOST, n.get("put /embalagem/salvar"));
+        assertEquals(KnowledgeChunkService.ROUTE_PATH_BOOST, n.get("/embalagem/salvar"));
+        assertEquals(2, n.size());
+    }
+
+    @Test
+    @DisplayName("rota sem método, pontuação final e rotas curtas ou ausentes")
+    void routeNeedlesVariants() {
+        assertEquals(java.util.Set.of("/produto/atualizar/{id}"),
+                KnowledgeChunkService.routeNeedles("e o /produto/atualizar/{id}, como funciona?").keySet());
+        assertTrue(KnowledgeChunkService.routeNeedles("o que faz /a ?").isEmpty());
+        assertTrue(KnowledgeChunkService.routeNeedles("como salvar embalagem").isEmpty());
+        assertTrue(KnowledgeChunkService.routeNeedles(null).isEmpty());
+        assertTrue(KnowledgeChunkService.routeNeedles("usa a/b e http://x.com/y").size() <= 1);
+    }
+
+    @Test
+    @DisplayName("fusão com reforço por trecho: rota com método passa à frente do só-caminho")
+    void fuseWithPerChunkBoosts() {
+        UUID a = UUID.randomUUID();
+        UUID withMethod = UUID.randomUUID();
+        UUID pathOnly = UUID.randomUUID();
+        java.util.Map<UUID, Double> boosts = new java.util.HashMap<>();
+        boosts.put(withMethod, KnowledgeChunkService.ROUTE_METHOD_BOOST);
+        boosts.put(pathOnly, KnowledgeChunkService.ROUTE_PATH_BOOST);
+
+        var fused = KnowledgeChunkService.fuse(List.of(a), List.of(), boosts, 10);
+
+        assertEquals(withMethod, fused.get(0).id());
+        assertEquals(pathOnly, fused.get(1).id());
+        assertEquals(a, fused.get(2).id());
+    }
+
+    @Test
     @DisplayName("rerank: sem texto de busca não reforça nada e respeita k")
     void rerankWithoutQuery() {
         List<Hit> hits = List.of(hit("a", "d1", "T", "e", 0.03), hit("b", "d2", "T2", "e2", 0.02));

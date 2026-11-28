@@ -21,6 +21,10 @@ import java.util.stream.Collectors;
  * extrai identificadores técnicos de cada lado e compara os conjuntos. Barato, determinístico e verificável;
  * não entende o sentido do texto. Para julgar o que realmente diverge, use o contexto do /ask com
  * mixedSources=true e um LLM sobre os pares de menor similaridade.
+ * <p>
+ * Só entram identificadores que um doc de TDN também costuma citar: rotas, campos de DTO/JSON (lowerCamel e
+ * snake_case) e nomes de tabela. Ficam de fora o que só existe no código (caminhos de arquivo, trechos de Java,
+ * SQL e XML em blocos de código, anotações, nomes de classe e de bean), que dominava a similaridade.
  */
 @Service
 @RequiredArgsConstructor
@@ -37,11 +41,19 @@ public class KnowledgeDivergenceService {
     private static final Pattern ROUTE = Pattern.compile("(?<![\\w/:.])/[A-Za-z][A-Za-z0-9_\\-{}:.]*(?:/[A-Za-z0-9_\\-{}:.]+)*");
     // `algo` em crase
     private static final Pattern BACKTICK = Pattern.compile("`([^`\\n]{2,80})`");
-    // PascalCase/camelCase com ao menos uma maiúscula interna: OrderService, createOrder
-    private static final Pattern CAMEL = Pattern.compile("\\b[A-Za-z][a-z0-9]+(?:[A-Z][A-Za-z0-9]*)+\\b");
+    // lowerCamel com ao menos uma maiúscula interna: codigoProduto, createOrder (classes PascalCase ficam de fora)
+    private static final Pattern CAMEL = Pattern.compile("\\b[a-z][a-z0-9]*(?:[A-Z][A-Za-z0-9]*)+\\b");
     // snake_case com ao menos um underscore: tabelas e colunas
     private static final Pattern SNAKE = Pattern.compile("\\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\\b");
     private static final Pattern PATH_PARAM = Pattern.compile("\\{[^}/]*}|:[A-Za-z_][A-Za-z0-9_]*");
+    // bloco cercado: ```lang ... ```
+    private static final Pattern FENCE = Pattern.compile("```([A-Za-z0-9_+-]*)[^\\n]*\\n(.*?)```", Pattern.DOTALL);
+    // forma de identificador aceita dentro de crases
+    private static final Pattern BACKTICK_IDENT = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
+    private static final Pattern FILE_EXT = Pattern.compile(
+            ".*\\.(java|kt|xml|sql|md|ya?ml|properties|gradle|class|jar|sh|txt|csv|log)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern BEAN_SUFFIX = Pattern.compile(
+            ".*(Service|Repository|Controller|Mapper|Impl|Dto|Exception|Util|Utils|Config|Factory|Handler)$");
 
     private final KnowledgeRepository knowledgeRepository;
     private final KnowledgeDocRelationRepository relationRepository;
@@ -109,32 +121,85 @@ public class KnowledgeDivergenceService {
         return similarity >= ALIGNED_MIN ? "aligned" : similarity >= REVIEW_MIN ? "review" : "diverges";
     }
 
-    /** Identificadores técnicos do texto, normalizados (minúsculas; parâmetros de rota viram {}). */
+    /**
+     * Identificadores do texto que valem comparar com o outro lado: rotas (parâmetros viram {}), campos
+     * lowerCamel e snake_case, e termos em crase com forma de identificador. Normalizados em minúsculas.
+     */
     static Set<String> identifiers(String text) {
         Set<String> out = new TreeSet<>();
         if (text == null || text.isBlank()) {
             return out;
         }
-        collect(ROUTE.matcher(text), 0, true, out);
-        collect(BACKTICK.matcher(text), 1, false, out);
-        collect(CAMEL.matcher(text), 0, false, out);
-        collect(SNAKE.matcher(text), 0, false, out);
+        String body = withoutCodeFences(text);
+        Matcher r = ROUTE.matcher(body);
+        while (r.find() && out.size() < MAX_IDENTIFIERS) {
+            addRoute(out, r.group());
+        }
+        Matcher b = BACKTICK.matcher(body);
+        while (b.find() && out.size() < MAX_IDENTIFIERS) {
+            String token = b.group(1).trim();
+            if (token.startsWith("/")) {
+                addRoute(out, token);
+            } else if (isFieldLike(token)) {
+                out.add(token.toLowerCase());
+            }
+        }
+        Matcher c = CAMEL.matcher(body);
+        while (c.find() && out.size() < MAX_IDENTIFIERS) {
+            String token = c.group();
+            if (token.length() >= 4 && token.length() <= 60 && !BEAN_SUFFIX.matcher(token).matches()) {
+                out.add(token.toLowerCase());
+            }
+        }
+        Matcher s = SNAKE.matcher(body);
+        while (s.find() && out.size() < MAX_IDENTIFIERS) {
+            out.add(s.group().toLowerCase());
+        }
         return out;
     }
 
-    private static void collect(Matcher m, int group, boolean route, Set<String> out) {
-        while (m.find() && out.size() < MAX_IDENTIFIERS) {
-            String s = m.group(group).trim();
-            if (route) {
-                s = PATH_PARAM.matcher(s).replaceAll("{}");
-                s = s.replaceAll("[.:]+$", "");
-                if (s.length() < 3) continue;
-            }
-            s = s.toLowerCase();
-            if (s.length() >= 2 && s.length() <= 120) {
-                out.add(s);
-            }
+    /**
+     * Termo em crase que parece campo ou coluna: identificador simples que não começa com maiúscula (classes e
+     * anotações ficam de fora) ou snake_case que não seja constante em caixa alta.
+     */
+    static boolean isFieldLike(String token) {
+        if (token.length() < 3 || token.length() > 60 || !BACKTICK_IDENT.matcher(token).matches()) {
+            return false;
         }
+        if (!Character.isUpperCase(token.charAt(0))) {
+            return true;
+        }
+        return token.contains("_") && !token.equals(token.toUpperCase());
+    }
+
+    /** Remove blocos cercados (Java, SQL, XML, shell...), exceto os de JSON, que trazem campos de contrato. */
+    static String withoutCodeFences(String text) {
+        Matcher m = FENCE.matcher(text);
+        StringBuilder sb = new StringBuilder();
+        while (m.find()) {
+            m.appendReplacement(sb, Matcher.quoteReplacement("json".equalsIgnoreCase(m.group(1)) ? m.group(2) : " "));
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    private static void addRoute(Set<String> out, String raw) {
+        if (out.size() >= MAX_IDENTIFIERS) {
+            return;
+        }
+        String s = PATH_PARAM.matcher(raw).replaceAll("{}").replaceAll("[.:]+$", "");
+        if (s.length() < 3 || s.length() > 120 || isFilePath(s)) {
+            return;
+        }
+        out.add(s.toLowerCase());
+    }
+
+    /** Caminho de arquivo/pacote (src/main/java/..., Foo.java), não rota HTTP. */
+    static boolean isFilePath(String s) {
+        String l = s.toLowerCase();
+        return FILE_EXT.matcher(l).matches() || l.contains("/src/") || l.contains("/java/")
+                || l.contains("/resources/") || l.startsWith("/src") || l.startsWith("/main/") || l.startsWith("/com/")
+                || l.startsWith("/br/") || l.startsWith("/org/");
     }
 
     private static DocRef ref(KnowledgeDocument d) {

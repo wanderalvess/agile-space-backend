@@ -19,6 +19,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -46,6 +48,8 @@ public class KnowledgeChunkService {
     static final int MAX_PER_DOC = 2;
     static final double EXACT_TITLE_BOOST = 0.05;
     static final double PARTIAL_TITLE_BOOST = 0.02;
+    static final double ROUTE_METHOD_BOOST = 0.05;
+    static final double ROUTE_PATH_BOOST = 0.03;
     static final float MIN_SIMILARITY = 0.2f;
     static final Set<String> LISTED = Set.of("published", "indexed");
 
@@ -181,10 +185,19 @@ public class KnowledgeChunkService {
         String mode = tsq != null && qvec != null ? "hybrid" : tsq != null ? "text" : "vector";
 
         String q = req.query() == null ? null : req.query().trim().toLowerCase();
-        Set<UUID> exact = q == null || q.isEmpty() || q.length() > 255 ? Set.of() : titleExact(q, f);
+        Map<UUID, Double> boosts = new HashMap<>();
+        if (q != null && !q.isEmpty() && q.length() <= 255) {
+            titleExact(q, f).forEach(id -> boosts.merge(id, EXACT_TITLE_BOOST, Math::max));
+        }
+        // Rota citada no meio da pergunta ("... PUT /embalagem/salvar ..."): documentos cujo título ou externalId
+        // contém a rota entram nos candidatos e sobem, mesmo que a pergunta inteira não esteja no título.
+        Map<String, Double> needles = routeNeedles(req.query());
+        if (!needles.isEmpty()) {
+            routeDocs(needles, f).forEach((id, b) -> boosts.merge(id, b, Math::max));
+        }
 
         // Candidatos além de k: o limite por documento e o reforço de título descartam/reordenam trechos.
-        List<Fused> fused = fuse(textRanked, vectorRanked, exact, Math.min(MAX_CANDIDATES, k * 5));
+        List<Fused> fused = fuse(textRanked, vectorRanked, boosts, Math.min(MAX_CANDIDATES, k * 5));
         return new SearchResponse(mode, rerank(loadHits(fused), q, k));
     }
 
@@ -236,6 +249,13 @@ public class KnowledgeChunkService {
      * EXACT_TITLE_BOOST (maior que o RRF máximo, ~0,033): quem digita o nome exato quer aquele documento.
      */
     static List<Fused> fuse(List<UUID> textRanked, List<UUID> vectorRanked, Set<UUID> exactTitle, int k) {
+        Map<UUID, Double> boosts = new HashMap<>();
+        exactTitle.forEach(id -> boosts.put(id, EXACT_TITLE_BOOST));
+        return fuse(textRanked, vectorRanked, boosts, k);
+    }
+
+    /** Como acima, com reforço próprio por trecho (título exato, rota com método, rota sem método). */
+    static List<Fused> fuse(List<UUID> textRanked, List<UUID> vectorRanked, Map<UUID, Double> boosts, int k) {
         Map<UUID, Integer> tr = new HashMap<>();
         Map<UUID, Integer> vr = new HashMap<>();
         for (int i = 0; i < textRanked.size(); i++) {
@@ -246,13 +266,13 @@ public class KnowledgeChunkService {
         }
         Set<UUID> all = new LinkedHashSet<>(textRanked);
         all.addAll(vectorRanked);
-        all.addAll(exactTitle);
+        all.addAll(boosts.keySet());
         return all.stream()
                 .map(id -> {
                     double s = 0;
                     if (tr.containsKey(id)) s += 1.0 / (RRF_K + tr.get(id));
                     if (vr.containsKey(id)) s += 1.0 / (RRF_K + vr.get(id));
-                    if (exactTitle.contains(id)) s += EXACT_TITLE_BOOST;
+                    s += boosts.getOrDefault(id, 0.0);
                     return new Fused(id, s, tr.get(id), vr.get(id));
                 })
                 .sorted(Comparator.comparingDouble(Fused::score).reversed())
@@ -301,6 +321,76 @@ public class KnowledgeChunkService {
                 + "WHERE c.tsv @@ q.query AND" + where(f, p)
                 + " ORDER BY ts_rank_cd(c.tsv, q.query) DESC, c.id LIMIT :lim";
         return jdbc.query(sql, p, (rs, i) -> rs.getObject("id", UUID.class));
+    }
+
+    private static final Pattern METHOD_ROUTE = Pattern.compile(
+            "\\b(get|put|post|delete|patch)\\s+(/[A-Za-z0-9_\\-{}:.~%/]*[A-Za-z0-9_\\-}])", Pattern.CASE_INSENSITIVE);
+    private static final Pattern BARE_ROUTE = Pattern.compile(
+            "(?<![\\w/:.])(/[A-Za-z][A-Za-z0-9_\\-{}:.~%/]*[A-Za-z0-9_\\-}])");
+
+    /**
+     * Rotas citadas na pergunta, em minúsculas, com o reforço de cada uma: "put /embalagem/salvar" (método +
+     * caminho, ROUTE_METHOD_BOOST) e "/embalagem/salvar" (só o caminho, ROUTE_PATH_BOOST). No máximo 4; caminhos
+     * com menos de 4 caracteres ("/a") são ignorados por casarem com quase tudo.
+     */
+    static Map<String, Double> routeNeedles(String query) {
+        Map<String, Double> out = new LinkedHashMap<>();
+        if (query == null || query.isBlank()) {
+            return out;
+        }
+        Matcher m = METHOD_ROUTE.matcher(query);
+        while (m.find() && out.size() < 4) {
+            String path = m.group(2).toLowerCase();
+            if (path.length() >= 4) {
+                out.putIfAbsent(m.group(1).toLowerCase() + " " + path, ROUTE_METHOD_BOOST);
+                out.putIfAbsent(path, ROUTE_PATH_BOOST);
+            }
+        }
+        Matcher b = BARE_ROUTE.matcher(query);
+        while (b.find() && out.size() < 4) {
+            String path = b.group(1).toLowerCase();
+            if (path.length() >= 4) {
+                out.putIfAbsent(path, ROUTE_PATH_BOOST);
+            }
+        }
+        return out;
+    }
+
+    /** Primeiros trechos de documentos cujo título ou externalId contém alguma das rotas; id -> reforço. */
+    private Map<UUID, Double> routeDocs(Map<String, Double> needles, Filter f) {
+        MapSqlParameterSource p = new MapSqlParameterSource();
+        StringBuilder cond = new StringBuilder();
+        List<String> keys = new ArrayList<>(needles.keySet());
+        for (int i = 0; i < keys.size(); i++) {
+            if (i > 0) {
+                cond.append(" OR ");
+            }
+            cond.append("lower(d.title) LIKE :n").append(i).append(" ESCAPE '!' OR lower(coalesce(d.external_id, '')) LIKE :n")
+                    .append(i).append(" ESCAPE '!'");
+            p.addValue("n" + i, "%" + escapeLike(keys.get(i)) + "%");
+        }
+        String sql = "SELECT c.id, lower(d.title) AS t, lower(coalesce(d.external_id, '')) AS e "
+                + "FROM knowledge_chunk c JOIN knowledge_kb d ON d.id = c.document_id "
+                + "WHERE (" + cond + ") AND" + where(f, p) + " ORDER BY c.ordinal LIMIT 12";
+        Map<UUID, Double> out = new LinkedHashMap<>();
+        jdbc.query(sql, p, rs -> {
+            String t = rs.getString("t");
+            String e = rs.getString("e");
+            double best = 0;
+            for (Map.Entry<String, Double> n : needles.entrySet()) {
+                if (t.contains(n.getKey()) || e.contains(n.getKey())) {
+                    best = Math.max(best, n.getValue());
+                }
+            }
+            if (best > 0) {
+                out.put(rs.getObject("id", UUID.class), best);
+            }
+        });
+        return out;
+    }
+
+    private static String escapeLike(String s) {
+        return s.replace("!", "!!").replace("%", "!%").replace("_", "!_");
     }
 
     /** Primeiros trechos de documentos cujo título ou externalId é exatamente a pergunta (minúsculas). */
