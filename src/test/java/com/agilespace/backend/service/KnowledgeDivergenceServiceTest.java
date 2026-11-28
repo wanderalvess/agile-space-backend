@@ -300,6 +300,34 @@ class KnowledgeDivergenceServiceTest {
     }
 
     @Test
+    @DisplayName("tabela do TDN sem separador (tipo(N)campoDescrição): o campo do código é reconhecido")
+    void tdnTableCellsRecognizeCodeFields() {
+        KnowledgeDocument code = doc("code", "p:PD.md",
+                "`clientId` `groupClientId` `barCode` `branchActivityId` `squareId` `soNoCodigo`");
+        KnowledgeDocument tdn = doc("tdn", "10",
+                "pcdesconto.codclinumber(9)clientIdCódigo do Clientepcdesconto.codgruponumber(10)groupClientIdCódigo do grupo "
+                        + "pcdesconto.codauxiliarnumber(20,0)barCodeCódigo auxiliar pcdesconto.codativnumber(6)"
+                        + "branchActivityIdCódigo do ramo pcdesconto.codpracanumber(4)squareIdCódigo da praça "
+                        + "pcdesconto.novocampovarchar2(10)campoSoNoTdnDescrição");
+
+        var pair = service.compare(code, tdn);
+
+        assertTrue(pair.sharedItems().containsAll(List.of("clientid", "groupclientid", "barcode", "branchactivityid", "squareid")));
+        assertEquals(List.of("sonocodigo"), pair.onlyInCode());
+        assertEquals(1, pair.onlyInTdn().size(), "o campo que ninguém do código explica continua só no TDN");
+        assertTrue(pair.onlyInTdn().get(0).startsWith("camposonotdn"));
+    }
+
+    @Test
+    @DisplayName("campo de célula só é lido depois de tipo(N): texto comum com parênteses não conta")
+    void cellFieldNeedsTypeWithSize() {
+        var tokens = KnowledgeDivergenceService.analyze("veja (9)clientIdCodigo e foo(3)barBaz e number(9) clientId");
+
+        assertTrue(tokens.cell().isEmpty());
+        assertTrue(tokens.glued().isEmpty());
+    }
+
+    @Test
     @DisplayName("reconcileGlued: campo curto não casa e rota nunca casa")
     void reconcileGluedShortFieldsAndRoutes() {
         Set<String> onlyCode = new java.util.TreeSet<>(List.of("id", "/clientid", "clientid"));
