@@ -46,7 +46,8 @@ class KnowledgeDivergenceServiceTest {
         assertTrue(ids.contains("/pedidos/{}/itens"));
         assertTrue(ids.contains("/pedidos/{}"));
         assertTrue(ids.contains("statuscode"));
-        assertTrue(ids.contains("orderservice"));
+        assertFalse(ids.contains("orderservice"), "nome de classe não é campo");
+        assertTrue(ids.contains("createorder"));
         assertTrue(ids.contains("tb_pedido_item"));
         assertFalse(ids.contains("texto"));
         assertTrue(KnowledgeDivergenceService.identifiers(null).isEmpty());
@@ -64,10 +65,10 @@ class KnowledgeDivergenceServiceTest {
     @Test
     @DisplayName("relatório: pior par primeiro, diferenças dos dois lados e código sem TDN listado")
     void reportOrdersAndListsUnlinked() {
-        KnowledgeDocument codeA = doc("code", "p:A.md", "/pedidos /pedidos/{id} OrderService tb_pedido");
-        KnowledgeDocument tdnA = doc("tdn", "1", "/pedidos /pedidos/{id} OrderService tb_pedido");
-        KnowledgeDocument codeB = doc("code", "p:B.md", "/clientes /clientes/{id} CustomerService tb_cliente");
-        KnowledgeDocument tdnB = doc("tdn", "2", "/fornecedores SupplierService");
+        KnowledgeDocument codeA = doc("code", "p:A.md", "/pedidos /pedidos/{id} orderTotal tb_pedido");
+        KnowledgeDocument tdnA = doc("tdn", "1", "/pedidos /pedidos/{id} orderTotal tb_pedido");
+        KnowledgeDocument codeB = doc("code", "p:B.md", "/clientes /clientes/{id} customerName tb_cliente");
+        KnowledgeDocument tdnB = doc("tdn", "2", "/fornecedores supplierName");
         KnowledgeDocument codeC = doc("code", "p:C.md", "/itens");
         KnowledgeDocRelation r1 = KnowledgeDocRelation.builder().documentId(codeA.getId()).relatedDocumentId(tdnA.getId()).build();
         // relação gravada no sentido inverso e duplicada: conta uma vez
@@ -84,8 +85,8 @@ class KnowledgeDivergenceServiceTest {
         assertEquals(1, r.aligned());
         assertEquals("p:B.md", r.pairs().get(0).code().externalId());
         assertEquals("diverges", r.pairs().get(0).status());
-        assertTrue(r.pairs().get(0).onlyInCode().contains("customerservice"));
-        assertTrue(r.pairs().get(0).onlyInTdn().contains("supplierservice"));
+        assertTrue(r.pairs().get(0).onlyInCode().contains("customername"));
+        assertTrue(r.pairs().get(0).onlyInTdn().contains("suppliername"));
         assertEquals(1.0, r.pairs().get(1).similarity());
         assertEquals(List.of("p:C.md"), r.unlinkedCode());
         assertEquals(1, r.unlinkedCodeCount());
@@ -107,5 +108,54 @@ class KnowledgeDivergenceServiceTest {
 
         assertEquals(0, service.report("pedidos", null).pairCount());
         assertEquals(1, service.report("outro", null).pairCount());
+    }
+
+    @Test
+    @DisplayName("ruído de código fica de fora: caminhos de arquivo, Java/SQL em bloco, anotações, classes e constantes")
+    void ignoresCodeOnlyNoise() {
+        String text = String.join("\n",
+                "Arquivo `src/main/java/com/x/ProdutoService.java` e /src/main/resources/application.yml.",
+                "```java",
+                "@Value(\"${a.b}\") private String codigoInterno; class ProdutoService {}",
+                "```",
+                "```sql",
+                "select coluna_secreta from tb_interna",
+                "```",
+                "Campos `codigoProduto`, `descricao`, `MAX_ITENS`, `ProdutoDto` e `@Value(\"x\")`.",
+                "```json",
+                "{ \"precoVenda\": 1 }",
+                "```",
+                "Rota GET /produto/{id} e tabela pcprodut_item.");
+
+        Set<String> ids = KnowledgeDivergenceService.identifiers(text);
+
+        assertTrue(ids.contains("/produto/{}"));
+        assertTrue(ids.contains("codigoproduto"));
+        assertTrue(ids.contains("descricao"));
+        assertTrue(ids.contains("pcprodut_item"));
+        assertTrue(ids.contains("precovenda"), "campo dentro de bloco json é contrato");
+        assertFalse(ids.stream().anyMatch(i -> i.contains(".java") || i.contains("/src/") || i.contains("yml")));
+        assertFalse(ids.contains("codigointerno"), "variável de bloco Java");
+        assertFalse(ids.contains("coluna_secreta"), "SQL em bloco");
+        assertFalse(ids.contains("max_itens"), "constante em caixa alta");
+        assertFalse(ids.contains("produtodto"));
+        assertFalse(ids.contains("produtoservice"));
+    }
+
+    @Test
+    @DisplayName("sufixos de bean/classe em lowerCamel não contam como campo")
+    void beanSuffixIgnored() {
+        Set<String> ids = KnowledgeDivergenceService.identifiers("usa pedidoService e pedidoRepository com codigoPedido");
+
+        assertEquals(Set.of("codigopedido"), ids);
+    }
+
+    @Test
+    @DisplayName("caminho de arquivo não é rota")
+    void filePathsAreNotRoutes() {
+        assertTrue(KnowledgeDivergenceService.isFilePath("/src/main/java/a/B"));
+        assertTrue(KnowledgeDivergenceService.isFilePath("/com/totvs/Foo"));
+        assertTrue(KnowledgeDivergenceService.isFilePath("/x/Foo.java"));
+        assertFalse(KnowledgeDivergenceService.isFilePath("/produto/atualizar/{}"));
     }
 }
