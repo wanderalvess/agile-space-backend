@@ -80,7 +80,10 @@ public class KnowledgeDivergenceService {
             "result", "results", "code", "true", "false", "null",
             // métodos comuns da biblioteca Java que aparecem em trechos de código dos docs (String.valueOf...)
             "valueof", "tostring", "hashcode", "isempty", "isblank", "isnull", "nonnull", "equalsignorecase",
-            "orelse", "ifpresent", "ofnullable");
+            "orelse", "ifpresent", "ofnullable",
+            // tipos Java que aparecem em crases e assinaturas ("`boolean`", "`int`", "dto", "enum"), não campos
+            "boolean", "int", "long", "double", "float", "short", "byte", "char", "void", "string", "object", "dto",
+            "enum", "record");
 
     /** Rotas que são resto de XML/Spring ("<bean>"), não endpoint. */
     static final Set<String> IGNORED_ROUTES = Set.of("/bean", "/beans");

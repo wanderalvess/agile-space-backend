@@ -336,6 +336,13 @@ class KnowledgeDivergenceServiceTest {
     }
 
     @Test
+    @DisplayName("tipos Java em crases (boolean, int, dto, enum) não são campos")
+    void javaTypesIgnored() {
+        assertEquals(Set.of("codigoproduto"), KnowledgeDivergenceService.identifiers(
+                "`boolean` `int` `long` `string` `dto` `enum` `void` e `codigoProduto`"));
+    }
+
+    @Test
     @DisplayName("métodos da biblioteca Java (valueOf, toString) não são campos")
     void javaLibraryMethodsIgnored() {
         assertEquals(Set.of("codigoproduto"), KnowledgeDivergenceService.identifiers(
