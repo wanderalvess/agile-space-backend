@@ -175,13 +175,13 @@ class KnowledgeDivergenceServiceTest {
     @Test
     @DisplayName("reconcileRoutes: só casa por sufixo de rota, nunca campo comum")
     void reconcileOnlyRoutes() {
-        Set<String> onlyCode = new java.util.TreeSet<>(List.of("/a/b", "codigoproduto"));
-        Set<String> onlyTdn = new java.util.TreeSet<>(List.of("/x/a/b", "codigoproduto2"));
+        Set<String> onlyCode = new java.util.TreeSet<>(List.of("/aa/bb", "codigoproduto"));
+        Set<String> onlyTdn = new java.util.TreeSet<>(List.of("/x/aa/bb", "codigoproduto2"));
         Set<String> shared = new java.util.TreeSet<>();
 
         KnowledgeDivergenceService.reconcileRoutes(onlyCode, onlyTdn, shared);
 
-        assertEquals(Set.of("/x/a/b"), shared);
+        assertEquals(Set.of("/x/aa/bb"), shared);
         assertEquals(Set.of("codigoproduto"), onlyCode);
         assertEquals(Set.of("codigoproduto2"), onlyTdn);
     }
@@ -211,5 +211,54 @@ class KnowledgeDivergenceServiceTest {
         Set<String> ids = KnowledgeDivergenceService.identifiers("textoLivre decimalPlaces updateDate createdAt");
 
         assertEquals(Set.of("textolivre", "decimalplaces", "updatedate", "createdat"), ids);
+    }
+
+    @Test
+    @DisplayName("rota base do código absorve rotas do TDN que a contêm como segmento (consultar, integracao)")
+    void baseRouteAbsorbsLongerTdnRoutes() {
+        Set<String> onlyCode = new java.util.TreeSet<>(List.of("/regiao"));
+        Set<String> onlyTdn = new java.util.TreeSet<>(List.of("/winthor/cliente/v1/regiao",
+                "/winthor/cliente/v1/regiao/consultar", "/winthor/integracao/cliente/v1/regiao/consultar", "/outra/rota"));
+        Set<String> shared = new java.util.TreeSet<>();
+
+        KnowledgeDivergenceService.reconcileRoutes(onlyCode, onlyTdn, shared);
+
+        assertTrue(onlyCode.isEmpty());
+        assertEquals(Set.of("/outra/rota"), onlyTdn);
+        assertEquals(1, shared.size());
+    }
+
+    @Test
+    @DisplayName("rota específica casa primeiro; rota curta ou genérica não absorve nada")
+    void specificFirstAndShortRoutesIgnored() {
+        Set<String> onlyCode = new java.util.TreeSet<>(List.of("/precos-fixos", "/precos-fixos/{}", "/v1"));
+        Set<String> onlyTdn = new java.util.TreeSet<>(List.of("/winthor/precos/v1/precos-fixos",
+                "/winthor/precos/v1/precos-fixos/{}", "/x/v1/y"));
+        Set<String> shared = new java.util.TreeSet<>();
+
+        KnowledgeDivergenceService.reconcileRoutes(onlyCode, onlyTdn, shared);
+
+        assertEquals(Set.of("/v1"), onlyCode);
+        assertEquals(Set.of("/x/v1/y"), onlyTdn);
+        assertEquals(2, shared.size());
+    }
+
+    @Test
+    @DisplayName("literais e /bean não são identificadores")
+    void literalsAndBeanRouteIgnored() {
+        Set<String> ids = KnowledgeDivergenceService.identifiers("`false` `true` `null` e /bean e /beans e GET /produto/{id}");
+
+        assertEquals(Set.of("/produto/{}"), ids);
+    }
+
+    @Test
+    @DisplayName("coluna colada com tipo em português no meio é descartada; campo curto com Inteiro continua")
+    void gluedPortugueseTypeSubstring() {
+        Set<String> ids = KnowledgeDivergenceService.identifiers(
+                "codmarcainteirobrandcode e numeroInteiro e codigo_inteiro_marca_unidade_embalagem");
+
+        assertTrue(ids.contains("numerointeiro"));
+        assertFalse(ids.contains("codmarcainteirobrandcode"));
+        assertFalse(ids.contains("codigo_inteiro_marca_unidade_embalagem"));
     }
 }

@@ -70,7 +70,16 @@ public class KnowledgeDivergenceService {
     static final Set<String> GENERIC_FIELDS = Set.of("data", "message", "success", "status", "hasnext", "pageid",
             "content", "active", "lastchange", "parselastchange", "items", "total", "totalelements", "totalpages",
             "pagesize", "pagenumber", "page", "size", "error", "errors", "timestamp", "hasprevious", "offset", "limit",
-            "result", "results", "code");
+            "result", "results", "code", "true", "false", "null");
+
+    /** Rotas que são resto de XML/Spring ("<bean>"), não endpoint. */
+    static final Set<String> IGNORED_ROUTES = Set.of("/bean", "/beans");
+
+    /** Menor rota (com a barra) que pode absorver outras por contenção: "/v1" ou "/api" casariam com tudo. */
+    static final int MIN_ROUTE_MATCH = 5;
+
+    /** Token comprido com tipo de coluna em português no meio: coluna do TDN colada ("codMarcaInteiroBrandCode"). */
+    static final int GLUED_MIN_LENGTH = 16;
 
     /** Tipos de coluna do TDN em português: aparecem colados a nomes quando a tabela é exportada sem separador. */
     static final Set<String> TYPE_WORDS = Set.of("inteiro", "texto", "numerico", "numérico", "decimal", "booleano",
@@ -145,19 +154,32 @@ public class KnowledgeDivergenceService {
      * "só em um lado". Como toda rota começa com "/", terminar com a outra já garante o limite de segmento.
      */
     static void reconcileRoutes(Set<String> onlyCode, Set<String> onlyTdn, Set<String> shared) {
-        for (String r : new ArrayList<>(onlyCode)) {
-            if (!r.startsWith("/")) {
+        // Mais longas primeiro: "/precos-fixos/{}" leva a sua par antes de "/precos-fixos" absorver o resto.
+        List<String> routes = onlyCode.stream()
+                .filter(r -> r.startsWith("/") && r.length() >= MIN_ROUTE_MATCH)
+                .sorted(Comparator.comparingInt(String::length).reversed().thenComparing(Comparator.naturalOrder()))
+                .toList();
+        for (String r : routes) {
+            List<String> hits = onlyTdn.stream()
+                    .filter(s -> s.startsWith("/") && s.length() >= MIN_ROUTE_MATCH && routeMatches(r, s)).toList();
+            if (hits.isEmpty()) {
                 continue;
             }
-            for (String s : onlyTdn) {
-                if (s.startsWith("/") && (s.endsWith(r) || r.endsWith(s))) {
-                    onlyCode.remove(r);
-                    onlyTdn.remove(s);
-                    shared.add(r.length() >= s.length() ? r : s);
-                    break;
+            onlyCode.remove(r);
+            hits.forEach(onlyTdn::remove);
+            String longest = r;
+            for (String h : hits) {
+                if (h.length() > longest.length()) {
+                    longest = h;
                 }
             }
+            shared.add(longest);
         }
+    }
+
+    /** Uma rota termina com a outra ou a contém como segmento inteiro ("/regiao" em "/x/regiao/consultar"). */
+    static boolean routeMatches(String a, String b) {
+        return b.endsWith(a) || b.contains(a + "/") || a.endsWith(b) || a.contains(b + "/");
     }
 
     /**
@@ -173,6 +195,9 @@ public class KnowledgeDivergenceService {
             return true;
         }
         if (raw.chars().filter(Character::isUpperCase).count() > MAX_HUMPS) {
+            return true;
+        }
+        if (lower.length() >= GLUED_MIN_LENGTH && TYPE_WORDS.stream().anyMatch(lower::contains)) {
             return true;
         }
         String[] parts = CAMEL_HUMPS.split(raw);
@@ -260,7 +285,7 @@ public class KnowledgeDivergenceService {
             return;
         }
         String s = PATH_PARAM.matcher(raw).replaceAll("{}").replaceAll("[.:]+$", "");
-        if (s.length() < 3 || s.length() > 120 || isFilePath(s)) {
+        if (s.length() < 3 || s.length() > 120 || isFilePath(s) || IGNORED_ROUTES.contains(s.toLowerCase())) {
             return;
         }
         out.add(s.toLowerCase());
