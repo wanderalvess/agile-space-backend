@@ -158,4 +158,58 @@ class KnowledgeDivergenceServiceTest {
         assertTrue(KnowledgeDivergenceService.isFilePath("/x/Foo.java"));
         assertFalse(KnowledgeDivergenceService.isFilePath("/produto/atualizar/{}"));
     }
+
+    @Test
+    @DisplayName("rota relativa no código e completa no TDN contam como a mesma")
+    void relativeAndFullRoutesAreShared() {
+        KnowledgeDocument code = doc("code", "p:P.md", "GET /precos-fixos e GET /precos-fixos/{id} e /so-no-codigo");
+        KnowledgeDocument tdn = doc("tdn", "9", "GET /winthor/precos/v1/precos-fixos e /winthor/precos/v1/precos-fixos/{id} e /so-no-tdn");
+
+        var pair = service.compare(code, tdn);
+
+        assertEquals(2, pair.shared());
+        assertEquals(List.of("/so-no-codigo"), pair.onlyInCode());
+        assertEquals(List.of("/so-no-tdn"), pair.onlyInTdn());
+    }
+
+    @Test
+    @DisplayName("reconcileRoutes: só casa por sufixo de rota, nunca campo comum")
+    void reconcileOnlyRoutes() {
+        Set<String> onlyCode = new java.util.TreeSet<>(List.of("/a/b", "codigoproduto"));
+        Set<String> onlyTdn = new java.util.TreeSet<>(List.of("/x/a/b", "codigoproduto2"));
+        Set<String> shared = new java.util.TreeSet<>();
+
+        KnowledgeDivergenceService.reconcileRoutes(onlyCode, onlyTdn, shared);
+
+        assertEquals(Set.of("/x/a/b"), shared);
+        assertEquals(Set.of("codigoproduto"), onlyCode);
+        assertEquals(Set.of("codigoproduto2"), onlyTdn);
+    }
+
+    @Test
+    @DisplayName("campos genéricos do envelope e de paginação não entram")
+    void envelopeFieldsIgnored() {
+        Set<String> ids = KnowledgeDivergenceService.identifiers(
+                "`data` `message` `success` `status` hasNext pageId lastChange parseLastChange e codigoProduto");
+
+        assertEquals(Set.of("codigoproduto"), ids);
+    }
+
+    @Test
+    @DisplayName("colunas de tabela coladas, formatos de data e nomes de método não entram")
+    void gluedTokensFormatsAndMethodsIgnored() {
+        Set<String> ids = KnowledgeDivergenceService.identifiers(
+                "codeptoInteirocodeDepartmentData filialInteiro3freightPercentagePcregiao ddTHH "
+                        + "consultarPrecoFixo aBcDeFgHiJk codigoPrecoFixo");
+
+        assertEquals(Set.of("codigoprecofixo"), ids);
+    }
+
+    @Test
+    @DisplayName("campos legítimos com tipo no nome ou verbo em inglês de campo continuam")
+    void legitimateFieldsKept() {
+        Set<String> ids = KnowledgeDivergenceService.identifiers("textoLivre decimalPlaces updateDate createdAt");
+
+        assertEquals(Set.of("textolivre", "decimalplaces", "updatedate", "createdat"), ids);
+    }
 }
