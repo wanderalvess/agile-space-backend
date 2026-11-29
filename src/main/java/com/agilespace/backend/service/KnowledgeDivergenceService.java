@@ -78,16 +78,20 @@ public class KnowledgeDivergenceService {
      * não entram na similaridade nem no status; mas fazem parte do contrato (o TDN documentar "detailedMessage" e o
      * código não devolver é divergência), então nunca somem: vão para informativeOnlyInCode/informativeOnlyInTdn.
      */
-    static final Set<String> ENVELOPE_FIELDS = Set.of("data", "message", "success", "status", "hasnext", "pageid",
-            "content", "active", "lastchange", "parselastchange", "items", "total", "totalelements", "totalpages",
+    static final Set<String> ENVELOPE_FIELDS = Set.of("data", "message", "success", "hasnext",
+            "content", "parselastchange", "items", "total", "totalelements", "totalpages",
             "pagesize", "pagenumber", "page", "size", "error", "errors", "timestamp", "hasprevious", "offset", "limit",
             "result", "results", "code", "detailedmessage", "pageable", "number", "order");
 
     /**
      * Nível DESCARTADO: o que nunca é contrato. Literais, métodos da biblioteca Java que aparecem em trechos de
-     * código dos docs (String.valueOf...) e tipos Java ("`boolean`", "`int`", "dto", "enum").
+     * código dos docs (String.valueOf...), tipos Java ("`boolean`", "`int`", "dto", "enum") e "pageid", que vem do
+     * parâmetro de URL da própria página do TDN, não da API.
+     * <p>
+     * "active", "status" e "lastchange" NÃO estão no envelope: nos docs reais costumam ser campo de negócio
+     * (situação do registro, data da última alteração). Entram na similaridade como qualquer campo.
      */
-    static final Set<String> DISCARD_FIELDS = Set.of("true", "false", "null",
+    static final Set<String> DISCARD_FIELDS = Set.of("true", "false", "null", "pageid",
             "valueof", "tostring", "hashcode", "isempty", "isblank", "isnull", "nonnull", "equalsignorecase",
             "orelse", "ifpresent", "ofnullable",
             "boolean", "int", "long", "double", "float", "short", "byte", "char", "void", "string", "object", "dto",
