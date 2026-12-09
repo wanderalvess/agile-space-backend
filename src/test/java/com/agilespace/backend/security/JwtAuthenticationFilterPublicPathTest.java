@@ -48,6 +48,16 @@ class JwtAuthenticationFilterPublicPathTest {
     }
 
     @Test
+    void surveyAnsweringIsPublicButManagingRequiresLogin() throws Exception {
+        assertEquals(200, call("GET", "/api/public/surveys/abc").getStatus());
+        assertEquals(200, call("POST", "/api/public/surveys/abc/responses").getStatus());
+        assertEquals(401, call("GET", "/api/surveys").getStatus());
+        assertEquals(401, call("POST", "/api/surveys").getStatus());
+        assertEquals(401, call("GET", "/api/surveys/abc/report").getStatus());
+        assertEquals(401, call("POST", "/api/surveys/abc/responses").getStatus());
+    }
+
+    @Test
     void joltProjectsPassesWithValidToken() throws Exception {
         JwtTokenUtil tokenUtil = mock(JwtTokenUtil.class);
         when(tokenUtil.validateAndExtractClaims(anyString())).thenReturn(

@@ -50,6 +50,11 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private int publicInviteCapacity = 1200;
     private int joltAnonCapacity = 60;
     private static final String JOLT_TRANSFORM_PATH = "/api/jolt/transform";
+    private int surveyAnonCapacity = 30;
+
+    /** Envio de resposta de pesquisa anônima (POST /api/public/surveys/{id}/responses): por IP, balde próprio. */
+    @Value("${app.ratelimit.survey-anon-per-ip-per-minute:30}")
+    void setSurveyAnonCapacity(int v) { this.surveyAnonCapacity = Math.max(1, v); }
 
     /** Execução do Jolt sem login (POST /api/jolt/transform): por IP, em balde próprio. */
     @Value("${app.ratelimit.jolt-anon-per-ip-per-minute:60}")
@@ -102,6 +107,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private final ConcurrentMap<String, Bucket> userBuckets = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, Bucket> inviteBuckets = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, Bucket> joltBuckets = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, Bucket> surveyBuckets = new ConcurrentHashMap<>();
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
@@ -121,6 +127,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
         } else if (JOLT_TRANSFORM_PATH.equals(uri) && authenticatedUserId(request) == null) {
             // Execução anônima do Jolt: custa CPU, então tem balde próprio por IP, mais apertado que o geral.
             bucket = joltBuckets.computeIfAbsent(clientIp(request), k -> newBucket(joltAnonCapacity));
+        } else if (HttpMethod.POST.matches(request.getMethod()) && uri.matches("/api/public/surveys/[^/]+/responses")) {
+            // Sem login e sem identidade: só o IP limita enxurrada de respostas.
+            bucket = surveyBuckets.computeIfAbsent(clientIp(request), k -> newBucket(surveyAnonCapacity));
         } else if (uri.startsWith(PUBLIC_INVITE_PREFIX)) {
             bucket = inviteBuckets.computeIfAbsent(clientIp(request), k -> newBucket(publicInviteCapacity));
         } else {

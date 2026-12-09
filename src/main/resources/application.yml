@@ -111,6 +111,7 @@ app:
     public-invite-per-ip-per-minute: ${RATELIMIT_PUBLIC_INVITE_PER_IP_PER_MINUTE:1200}
     # Execução do Jolt sem login (POST /api/jolt/transform): por IP, balde separado.
     jolt-anon-per-ip-per-minute: ${RATELIMIT_JOLT_ANON_PER_IP_PER_MINUTE:60}
+    survey-anon-per-ip-per-minute: ${RATELIMIT_SURVEY_ANON_PER_IP_PER_MINUTE:30}
   brainstorming:
     # Segundos que o facilitador precisa estar offline (sem WebSocket na sala) para outro participante assumir a facilitação.
     # Criador do mural e ADMIN assumem sempre. Ver docs/ceremony-brainstorming-api.md.
