@@ -142,7 +142,8 @@ public class SurveyService {
         }
         ensureAcceptingResponses(s);
         JsonNode answers = validAnswers(s, in.answers());
-        String receiptId = s.getId() + ":" + sha256(s.getId() + ":" + in.token());
+        // 64 caracteres (SHA-256 em hex): o id da pesquisa já entra no hash, e a coluna id tem 100 (o par id:hash tinha 101).
+        String receiptId = sha256(s.getId() + ":" + in.token());
         if (receipts.existsById(receiptId)) {
             throw conflict("Este navegador já respondeu esta pesquisa.");
         }

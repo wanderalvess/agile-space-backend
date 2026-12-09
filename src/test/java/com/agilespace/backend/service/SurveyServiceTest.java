@@ -126,6 +126,19 @@ class SurveyServiceTest {
         String receipt = savedReceipts.iterator().next();
         assertFalse(receipt.contains(TOKEN), "o recibo guarda só o hash do token");
         assertFalse(receipt.contains(r.getId()), "o recibo não referencia a resposta");
+        assertTrue(receipt.length() <= 100, "cabe na coluna id (VARCHAR 100) da migration V105");
+        assertFalse(receipt.contains(s.getId()), "o recibo não carrega o id da pesquisa em claro");
+    }
+
+    @Test
+    @DisplayName("Anônima: navegadores diferentes respondem a mesma pesquisa; o recibo de uma pesquisa não vale em outra")
+    void differentBrowsersAndSurveysDoNotCollide() {
+        Survey s = create("anonymous", 0);
+        service.submitAnonymous(s.getId(), new SubmitInput(TOKEN, answers("yes", "4", null, null)));
+        service.submitAnonymous(s.getId(), new SubmitInput(TOKEN + "-outro", answers("no", "2", null, null)));
+        assertEquals(2, savedResponses.size());
+        assertEquals(2, savedReceipts.size());
+        assertNotEquals(SurveyService.sha256("a:" + TOKEN), SurveyService.sha256("b:" + TOKEN));
     }
 
     @Test
