@@ -8,12 +8,15 @@ import com.agilespace.backend.domain.SquadWorklogDay;
 import com.agilespace.backend.domain.SquadWorklogSync;
 import com.agilespace.backend.domain.UserJiraConfig;
 import com.agilespace.backend.dto.AcompanhamentoDto;
+import com.agilespace.backend.dto.AcompanhamentoDto.DayMark;
 import com.agilespace.backend.dto.AcompanhamentoDto.OutsiderView;
 import com.agilespace.backend.dto.AcompanhamentoDto.OutsidersView;
 import com.agilespace.backend.dto.AcompanhamentoDto.PersonView;
 import com.agilespace.backend.dto.AcompanhamentoDto.RiskView;
+import com.agilespace.backend.dto.AcompanhamentoDto.SprintProgress;
 import com.agilespace.backend.dto.AcompanhamentoDto.SprintWork;
 import com.agilespace.backend.dto.AcompanhamentoDto.SquadView;
+import com.agilespace.backend.dto.AcompanhamentoDto.TrendView;
 import com.agilespace.backend.dto.AcompanhamentoDto.TypeHours;
 import com.agilespace.backend.dto.JiraSearchRequest;
 import com.agilespace.backend.repository.ProjectMemberRoleRepository;
@@ -64,7 +67,8 @@ import java.util.concurrent.locks.ReentrantLock;
  *
  * <p>Só lê o Jira, nunca escreve. Uma busca paginada por squad cobre a janela inteira (não uma por dia), e a tela só
  * volta ao Jira quando o dado tem mais de {@code app.acompanhamento.refresh-ttl-minutes} (padrão 30). O dia de hoje
- * nunca entra: lançamentos do dia ainda estão abertos. Sem calendário de feriados (só sábado e domingo).
+ * nunca entra: lançamentos do dia ainda estão abertos. Feriados e ausências de dia inteiro vêm do Sprint Planner
+ * ({@link SquadCalendarService}); sem ele, só sábado e domingo ficam de fora.
  */
 @Service
 @Slf4j
@@ -77,6 +81,8 @@ public class SquadHoursService {
     public static final int MAX_DAYS = 10;
     /** Com "Atualizar" a tela pede leitura nova do Jira, mas não antes de passados estes minutos da última (protege o Jira). */
     static final long FORCE_COOLDOWN_MINUTES = 2;
+    /** A tendência compara este tanto de dias úteis recentes com o mesmo tanto antes deles. */
+    static final int TREND_DAYS = 5;
 
     /** Uma linha de horas: pessoa, tarefa e dia. */
     public record WorklogRow(LocalDate day, String authorId, String authorName, String issueKey, String issueType, long seconds) { }
@@ -97,6 +103,7 @@ public class SquadHoursService {
     private final ZoneId zone;
     private final long ttlMinutes;
     private final SquadWorkInsightsService insightsService;
+    private final SquadCalendarService calendarService;
     private final Map<String, ReentrantLock> locks = new ConcurrentHashMap<>();
     private final ExecutorService pool = Executors.newFixedThreadPool(3, r -> {
         Thread t = new Thread(r, "acompanhamento-jira");
@@ -115,6 +122,7 @@ public class SquadHoursService {
                              SquadWorklogDayRepository dayRepository,
                              SquadWorklogSyncRepository syncRepository,
                              SquadWorkInsightsService insightsService,
+                             SquadCalendarService calendarService,
                              ObjectMapper objectMapper,
                              @Value("${app.jira-hours-digest.zone:America/Sao_Paulo}") String zone,
                              @Value("${app.acompanhamento.refresh-ttl-minutes:30}") long ttlMinutes) {
@@ -128,6 +136,7 @@ public class SquadHoursService {
         this.dayRepository = dayRepository;
         this.syncRepository = syncRepository;
         this.insightsService = insightsService;
+        this.calendarService = calendarService;
         this.objectMapper = objectMapper;
         this.zone = ZoneId.of(zone);
         this.ttlMinutes = Math.max(1, ttlMinutes);
@@ -360,10 +369,12 @@ public class SquadHoursService {
         List<SquadMember> roster = rosterOf(squad);
         if (squad.getJiraProjectKey() == null || squad.getJiraProjectKey().isBlank()) {
             return new SquadView(squad.getId(), squad.getName(), null, "NO_JIRA", null,
-                    "Esta squad ainda não tem projeto do Jira configurado.", people(roster, null, days, null, null), null);
+                    "Esta squad ainda não tem projeto do Jira configurado.",
+                    people(roster, null, days, null, null, SquadCalendarService.Calendar.empty()), null);
         }
         LocalDate winFrom = window.get(0);
         LocalDate winTo = window.get(window.size() - 1);
+        SquadCalendarService.Calendar cal = calendarService.forSquad(squad.getId(), winFrom, winTo);
         String status = "OK";
         String message = null;
 
@@ -402,15 +413,86 @@ public class SquadHoursService {
         if (!known) {
             if ("OK".equals(status)) status = "ERROR";
             return new SquadView(squad.getId(), squad.getName(), squad.getJiraProjectKey(), status, null,
-                    message != null ? message : "As horas desta squad ainda não foram lidas do Jira.", people(roster, null, days, null, null), null);
+                    message != null ? message : "As horas desta squad ainda não foram lidas do Jira.",
+                    people(roster, null, days, null, null, cal), null);
         }
 
         List<SquadWorklogDay> rows = dayRepository.findBySquadIdAndWorkDayBetween(squad.getId(), days.get(0), days.get(days.size() - 1));
         Set<String> excluded = excludedIds(squad.getId());
         SquadWorkInsightsService.Insights insights = insightsService.forSquad(squad);
-        List<PersonView> people = withInsights(people(roster, rows, days, sync.getWindowFrom(), sync.getWindowTo()), rows, insights);
+        List<PersonView> people = withInsights(people(roster, rows, days, sync.getWindowFrom(), sync.getWindowTo(), cal), rows, insights);
+        List<SquadWorklogDay> windowRows = dayRepository.findBySquadIdAndWorkDayBetween(squad.getId(), winFrom, winTo);
+        TrendView trend = trendOf(roster, windowRows, window, cal, sync.getWindowFrom(), sync.getWindowTo());
         return new SquadView(squad.getId(), squad.getName(), squad.getJiraProjectKey(), status, asOf, message,
-                people, outsiders(roster, excluded, rows), typeMix(rows, null), insights.sprint(), insights.risks());
+                people, outsiders(roster, excluded, rows), typeMix(rows, null), insights.sprint(), insights.risks(),
+                trend, progressOf(squad, insights, roster, now.toLocalDate()), holidaysOf(days, cal));
+    }
+
+    /** Feriados da squad entre os dias mostrados (para a tela marcar a coluna). */
+    static List<DayMark> holidaysOf(List<LocalDate> days, SquadCalendarService.Calendar cal) {
+        List<DayMark> out = new ArrayList<>();
+        for (LocalDate d : days) if (cal.isHoliday(d)) out.add(DayMark.holiday(cal.holidayLabel(d), d.toString()));
+        return out;
+    }
+
+    /** Andamento da sprint ativa; só existe se a sprint foi lida. Datas e feriados vêm do plano do Sprint Planner. */
+    private SprintProgress progressOf(Squad squad, SquadWorkInsightsService.Insights insights, List<SquadMember> roster, LocalDate today) {
+        if (insights.sprint() == null || insights.squadWork() == null) return null;
+        try {
+            var dates = calendarService.sprintDates(squad);
+            LocalDate start = dates.map(SquadCalendarService.SprintDates::start).orElse(null);
+            LocalDate end = dates.map(SquadCalendarService.SprintDates::end).orElse(null);
+            SquadCalendarService.Calendar cal = start == null ? SquadCalendarService.Calendar.empty()
+                    : calendarService.forSquad(squad.getId(), start, end);
+            List<SquadWorkInsightsService.Capacity> people = new ArrayList<>();
+            for (SquadMember m : roster) {
+                Double cap = m.getCapacityHoursPerDay() != null ? m.getCapacityHoursPerDay() : m.getSystemCalculatedCapacityHoursPerDay();
+                people.add(new SquadWorkInsightsService.Capacity(m.getJiraAccountId().toLowerCase(Locale.ROOT), cap));
+            }
+            return SquadWorkInsightsService.progress(today, start, end, insights.squadWork(), people, cal);
+        } catch (RuntimeException e) {
+            log.warn("[acompanhamento] andamento da sprint de {} não calculado: {}", squad.getId(), e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Soma da squad nos 5 dias úteis mais recentes contra os 5 anteriores (só pessoas do cadastro). Só existe se a
+     * leitura guardada cobre os 10 dias úteis; senão {@code null} (nunca compara com um período sem leitura).
+     */
+    static TrendView trendOf(List<SquadMember> roster, List<SquadWorklogDay> windowRows, List<LocalDate> window,
+                             SquadCalendarService.Calendar cal, LocalDate covFrom, LocalDate covTo) {
+        if (window == null || window.size() < 2 * TREND_DAYS || covFrom == null || covTo == null) return null;
+        int n = window.size();
+        List<LocalDate> current = window.subList(n - TREND_DAYS, n);
+        List<LocalDate> previous = window.subList(n - 2 * TREND_DAYS, n - TREND_DAYS);
+        if (covFrom.isAfter(previous.get(0)) || covTo.isBefore(current.get(TREND_DAYS - 1))) return null;
+
+        Map<String, Map<LocalDate, Long>> byAuthor = new LinkedHashMap<>();
+        for (SquadWorklogDay r : windowRows) {
+            byAuthor.computeIfAbsent(r.getAuthorId(), k -> new LinkedHashMap<>()).merge(r.getWorkDay(), r.getSeconds(), Long::sum);
+        }
+        double[] hours = new double[2];
+        int[] expected = new int[2];
+        int[] logged = new int[2];
+        for (SquadMember m : roster) {
+            String id = m.getJiraAccountId().toLowerCase(Locale.ROOT);
+            Map<LocalDate, Long> mine = byAuthor.getOrDefault(id, Map.of());
+            for (int part = 0; part < 2; part++) {
+                for (LocalDate d : part == 0 ? previous : current) {
+                    long sec = mine.getOrDefault(d, 0L);
+                    hours[part] += sec / 3600.0;
+                    if (cal.isOff(id, d)) continue;
+                    expected[part]++;
+                    if (sec > 0) logged[part]++;
+                }
+            }
+        }
+        return new TrendView(current.get(0).toString(), current.get(TREND_DAYS - 1).toString(),
+                previous.get(0).toString(), previous.get(TREND_DAYS - 1).toString(),
+                round(hours[1]), round(hours[0]),
+                expected[1] == 0 ? null : (int) Math.round(logged[1] * 100.0 / expected[1]),
+                expected[0] == 0 ? null : (int) Math.round(logged[0] * 100.0 / expected[0]));
     }
 
 
@@ -426,7 +508,7 @@ public class SquadHoursService {
             SprintWork work = insights.byAccount().get(id);
             List<String> sole = insights.risks().stream().filter(r -> id.equals(r.ownerAccountId())).map(RiskView::parentKey).toList();
             out.add(new PersonView(p.accountId(), p.name(), p.capacityHoursPerDay(), p.hours(), p.total(), p.habit(),
-                    p.zeroStreak(), types, work, sole));
+                    p.zeroStreak(), types, work, sole, p.marks()));
         }
         return out;
     }
@@ -479,7 +561,7 @@ public class SquadHoursService {
      * última leitura cobriu também fica nulo.
      */
     private List<PersonView> people(List<SquadMember> roster, List<SquadWorklogDay> rows, List<LocalDate> days,
-                                    LocalDate covFrom, LocalDate covTo) {
+                                    LocalDate covFrom, LocalDate covTo, SquadCalendarService.Calendar cal) {
         Map<String, Map<LocalDate, Long>> byAuthor = new LinkedHashMap<>();
         if (rows != null) {
             for (SquadWorklogDay r : rows) {
@@ -490,8 +572,11 @@ public class SquadHoursService {
         for (SquadMember m : roster) {
             Double cap = m.getCapacityHoursPerDay() != null ? m.getCapacityHoursPerDay() : m.getSystemCalculatedCapacityHoursPerDay();
             if (cap != null && cap <= 0) cap = null;
+            String accLower = m.getJiraAccountId().toLowerCase(Locale.ROOT);
+            List<DayMark> marks = marksOf(accLower, days, cal);
             if (rows == null) {
-                out.add(new PersonView(m.getJiraAccountId(), displayName(m), cap, nulls(days.size()), 0, "UNKNOWN", 0));
+                out.add(new PersonView(m.getJiraAccountId(), displayName(m), cap, nulls(days.size()), 0, "UNKNOWN", 0,
+                        List.of(), null, List.of(), marks));
                 continue;
             }
             Map<LocalDate, Long> mine = byAuthor.getOrDefault(m.getJiraAccountId().toLowerCase(Locale.ROOT), Map.of());
@@ -501,7 +586,24 @@ public class SquadHoursService {
                 hours.add(covered ? round(mine.getOrDefault(d, 0L) / 3600.0) : null);
             }
             double total = round(hours.stream().filter(java.util.Objects::nonNull).mapToDouble(Double::doubleValue).sum());
-            out.add(new PersonView(m.getJiraAccountId(), displayName(m), cap, hours, total, habitOf(hours), zeroStreak(hours)));
+            out.add(new PersonView(m.getJiraAccountId(), displayName(m), cap, hours, total, habitOf(hours, marks),
+                    zeroStreak(hours, marks), List.of(), null, List.of(), marks));
+        }
+        return out;
+    }
+
+    /** Uma marca por dia mostrado: feriado da squad, ausência da pessoa ou {@code null}. Sem calendário, lista vazia. */
+    static List<DayMark> marksOf(String accountIdLower, List<LocalDate> days, SquadCalendarService.Calendar cal) {
+        if (cal == null || (cal.holidays().isEmpty() && cal.absences().isEmpty())) return List.of();
+        List<DayMark> out = new ArrayList<>();
+        for (LocalDate d : days) {
+            if (cal.isHoliday(d)) {
+                out.add(DayMark.holiday(cal.holidayLabel(d), d.toString()));
+            } else if (cal.isAbsent(accountIdLower, d)) {
+                out.add(DayMark.absence(cal.absenceOf(accountIdLower, d), d.toString()));
+            } else {
+                out.add(null);
+            }
         }
         return out;
     }
@@ -531,9 +633,22 @@ public class SquadHoursService {
      * mais de 1 dia no período); IRREGULAR é o resto; NONE não lançou nada no período.
      */
     static String habitOf(List<Double> all) {
-        List<Double> hours = all.stream().filter(java.util.Objects::nonNull).toList();
+        return habitOf(all, List.of());
+    }
+
+    /**
+     * Igual a {@link #habitOf(List)}, mas feriado e ausência com 0h não contam como dia em que devia lançar (um dia
+     * marcado em que a pessoa lançou continua contando). Período todo marcado: AWAY.
+     */
+    static String habitOf(List<Double> all, List<DayMark> marks) {
+        List<Double> known = all.stream().filter(java.util.Objects::nonNull).toList();
+        if (known.isEmpty()) return "UNKNOWN";
+        List<Double> hours = new ArrayList<>();
+        for (int i = 0; i < all.size(); i++) {
+            if (all.get(i) != null && !offAndEmpty(all, marks, i)) hours.add(all.get(i));
+        }
         int n = hours.size();
-        if (n == 0) return "UNKNOWN";
+        if (n == 0) return "AWAY";
         int withHours = (int) hours.stream().filter(h -> h > 0).count();
         if (withHours == 0) return "NONE";
         if (withHours >= Math.ceil(n * 0.8)) return "DAILY";
@@ -543,9 +658,20 @@ public class SquadHoursService {
 
     /** Dias úteis seguidos com 0h até o último dia da janela. */
     static int zeroStreak(List<Double> hours) {
+        return zeroStreak(hours, List.of());
+    }
+
+    /** Igual a {@link #zeroStreak(List)}, mas pula feriado e ausência com 0h (não quebram nem aumentam a sequência). */
+    static int zeroStreak(List<Double> hours, List<DayMark> marks) {
         int streak = 0;
-        for (int i = hours.size() - 1; i >= 0 && hours.get(i) != null && hours.get(i) == 0; i--) streak++;
+        for (int i = hours.size() - 1; i >= 0 && hours.get(i) != null && hours.get(i) == 0; i--) {
+            if (!offAndEmpty(hours, marks, i)) streak++;
+        }
         return streak;
+    }
+
+    private static boolean offAndEmpty(List<Double> hours, List<DayMark> marks, int i) {
+        return marks != null && i < marks.size() && marks.get(i) != null && hours.get(i) != null && hours.get(i) == 0;
     }
 
     private static List<Double> nulls(int n) {

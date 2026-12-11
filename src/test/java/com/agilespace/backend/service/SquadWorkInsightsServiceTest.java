@@ -123,4 +123,55 @@ class SquadWorkInsightsServiceTest {
         assertEquals("Sprint 9", info.name());
         assertEquals("2026-12-10T08:00:00Z", info.syncedAt());
     }
+
+    @Test
+    @DisplayName("A soma da squad inclui tarefas sem responsável; por pessoa continua só de quem tem dono")
+    void squadWorkIncludesUnassigned() {
+        var rows = List.of(
+                issue("A-1", "P-1", "ana", "done", 4, 4, 0),
+                issue("A-2", "P-1", null, "todo", 6, 0, 6));
+        var ins = SquadWorkInsightsService.compute(rows, null);
+
+        assertEquals(1, ins.squadWork().doneIssues());
+        assertEquals(1, ins.squadWork().openIssues());
+        assertEquals(6.0, ins.squadWork().openRemainingHours());
+        assertEquals(1, ins.byAccount().size());
+        assertNull(SquadWorkInsightsService.compute(List.of(), null).squadWork());
+    }
+
+    @Test
+    @DisplayName("Andamento: dias úteis passados e restantes, percentuais e capacidade que falta (ausência desconta)")
+    void progressNumbers() {
+        var work = SquadWorkInsightsService.compute(List.of(
+                issue("A-1", "P-1", "ana", "done", 10, 10, 0),
+                issue("A-2", "P-1", "ana", "doing", 10, 2, 30)), null).squadWork();
+        var today = java.time.LocalDate.of(2026, 12, 10);
+        var absent = new SquadCalendarService.Calendar(java.util.Map.of(),
+                java.util.Map.of("ana", java.util.Map.of(java.time.LocalDate.of(2026, 12, 11), "Folga")));
+        var pr = SquadWorkInsightsService.progress(today, java.time.LocalDate.of(2026, 11, 30), java.time.LocalDate.of(2026, 12, 11), work,
+                List.of(new SquadWorkInsightsService.Capacity("ana", 6.0), new SquadWorkInsightsService.Capacity("beto", 8.0),
+                        new SquadWorkInsightsService.Capacity("sem", null)), absent);
+
+        assertEquals(10, pr.businessDaysTotal());
+        assertEquals(8, pr.businessDaysElapsed());  // 30/11 a 09/12
+        assertEquals(2, pr.businessDaysRemaining()); // hoje e amanhã
+        assertEquals(80, pr.timeElapsedPercent());
+        assertEquals(25, pr.workDonePercent());      // 10 entregues de 10 + 30 restantes
+        assertEquals(6.0 + 8.0 + 8.0, pr.remainingCapacityHours()); // ana falta amanhã
+    }
+
+    @Test
+    @DisplayName("Andamento sem datas do plano só traz o trabalho; sem sprint lida não há andamento")
+    void progressWithoutDates() {
+        var work = SquadWorkInsightsService.compute(List.of(issue("A-1", "P-1", "ana", "doing", 10, 0, 10)), null).squadWork();
+        var pr = SquadWorkInsightsService.progress(java.time.LocalDate.of(2026, 12, 10), null, null, work, List.of(),
+                SquadCalendarService.Calendar.empty());
+
+        assertNull(pr.startDate());
+        assertNull(pr.businessDaysTotal());
+        assertNull(pr.remainingCapacityHours());
+        assertEquals(0, pr.workDonePercent());
+        assertNull(SquadWorkInsightsService.progress(java.time.LocalDate.of(2026, 12, 10), null, null, null, List.of(),
+                SquadCalendarService.Calendar.empty()));
+    }
 }

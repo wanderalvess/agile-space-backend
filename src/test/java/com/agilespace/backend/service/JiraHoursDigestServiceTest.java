@@ -47,17 +47,24 @@ class JiraHoursDigestServiceTest {
     @Mock com.agilespace.backend.repository.SquadWorklogDayRepository dayRepository;
     @Mock com.agilespace.backend.repository.SquadWorklogSyncRepository syncRepository;
     @Mock com.agilespace.backend.repository.SquadIssueSnapshotRepository snapshotRepository;
+    @Mock com.agilespace.backend.repository.SprintPlanRepository planRepository;
+    @Mock com.agilespace.backend.repository.SprintPlanHolidayRepository holidayRepository;
+    @Mock com.agilespace.backend.repository.SprintPlanAbsenceRepository absenceRepository;
 
     JiraHoursDigestService service;
+    SquadCalendarService calendar;
+    SquadWorkInsightsService insights;
 
     @BeforeEach
     void setup() {
         MockitoAnnotations.openMocks(this);
+        calendar = new SquadCalendarService(planRepository, holidayRepository, absenceRepository);
+        insights = new SquadWorkInsightsService(snapshotRepository);
         SquadHoursService hours = new SquadHoursService(squadRepository, squadMemberRepository, exclusionRepository,
                 projectMemberRoleRepository, userJiraConfigRepository, jiraService, store, dayRepository, syncRepository,
-                new SquadWorkInsightsService(snapshotRepository), new ObjectMapper(), "America/Sao_Paulo", 30);
+                insights, calendar, new ObjectMapper(), "America/Sao_Paulo", 30);
         service = new JiraHoursDigestService(squadRepository, squadMemberRepository, exclusionRepository,
-                notificationService, hours);
+                notificationService, hours, calendar, insights);
     }
 
     @Test
@@ -206,5 +213,101 @@ class JiraHoursDigestServiceTest {
         verify(jiraService).searchIssues(req.capture());
         assertEquals("tok-lider", req.getValue().getToken());
         verify(userJiraConfigRepository, never()).findById("owner");
+    }
+
+    // ---------- V3: feriado, ausência e aviso de risco ----------
+
+    private void leaderSetup(Squad squad) {
+        UserJiraConfig cfg = new UserJiraConfig();
+        cfg.setToken("tok");
+        when(userJiraConfigRepository.findById("lider1")).thenReturn(Optional.of(cfg));
+        when(projectMemberRoleRepository.findByProjectId("DDWMISSI")).thenReturn(List.of(
+                ProjectMemberRole.builder().userId("lider1").isLeadership(true).build()));
+        when(squadMemberRepository.findBySquadIdOrderByDisplayNameAsc("SQ1")).thenReturn(List.of(
+                SquadMember.builder().jiraAccountId("ana").displayName("Ana Lima").build(),
+                SquadMember.builder().jiraAccountId("beto").displayName("Beto Souza").build()));
+        when(exclusionRepository.findBySquadId("SQ1")).thenReturn(List.of());
+        when(notificationService.notifyUsers(any(), any(), any())).thenAnswer(i -> Set.copyOf(i.getArgument(0)));
+    }
+
+    private void planWith(java.time.LocalDate holiday, String absentAccount) {
+        var p = com.agilespace.backend.domain.SprintPlan.builder().id("PL1").squadId("SQ1").jiraSprintId("77").sprintName("S")
+                .startDate(LocalDate.of(2026, 12, 1)).endDate(LocalDate.of(2026, 12, 15)).build();
+        when(planRepository.findBySquadIdAndStartDateLessThanEqualAndEndDateGreaterThanEqual(eq("SQ1"), any(), any())).thenReturn(List.of(p));
+        when(holidayRepository.findByPlanIdOrderByDayAsc("PL1")).thenReturn(holiday == null ? List.of() : List.of(
+                com.agilespace.backend.domain.SprintPlanHoliday.builder().planId("PL1").day(holiday).label("Feriado").build()));
+        when(absenceRepository.findByPlanIdOrderByStartDateAsc("PL1")).thenReturn(absentAccount == null ? List.of() : List.of(
+                com.agilespace.backend.domain.SprintPlanAbsence.builder().id("a1").planId("PL1").jiraAccountId(absentAccount)
+                        .startDate(LocalDate.of(2026, 12, 9)).endDate(LocalDate.of(2026, 12, 9)).reason("Atestado").build()));
+    }
+
+    @Test
+    @DisplayName("Quem estava ausente no dia aparece como 'ausente', não como 0h; quem lançou continua com as horas")
+    void absentPersonShownAsAway() {
+        Squad squad = Squad.builder().id("SQ1").jiraProjectKey("DDWMISSI").jiraDomain("jira.x").build();
+        leaderSetup(squad);
+        planWith(null, "Ana");
+        when(jiraService.searchIssues(any())).thenReturn(ResponseEntity.ok(issues(wl("beto", "2026-12-09T10:00:00.000-0300", 4 * 3600))));
+
+        var result = service.digestForSquad(squad, LocalDate.of(2026, 12, 9), SP);
+
+        assertTrue(result.people().get(0).away()); // Ana
+        assertFalse(result.people().get(1).away());
+        ArgumentCaptor<NotificationService.Draft> draft = ArgumentCaptor.forClass(NotificationService.Draft.class);
+        verify(notificationService).notifyUsers(any(), draft.capture(), any());
+        assertTrue(draft.getValue().text().contains("Ana ausente · Beto 4h"), draft.getValue().text());
+    }
+
+    @Test
+    @DisplayName("Em feriado da squad o aviso de horas não sai e o Jira nem é consultado")
+    void holidaySkipsDigest() {
+        Squad squad = Squad.builder().id("SQ1").jiraProjectKey("DDWMISSI").jiraDomain("jira.x").build();
+        leaderSetup(squad);
+        planWith(LocalDate.of(2026, 12, 9), null);
+
+        assertNull(service.digestForSquad(squad, LocalDate.of(2026, 12, 9), SP));
+        verifyNoInteractions(jiraService);
+        verify(notificationService, never()).notifyUsers(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("Entrega que depende de uma pessoa só avisa a liderança, com chave de repetição pelo conjunto de entregas")
+    void riskAlertNotifiesLeadership() {
+        Squad squad = Squad.builder().id("SQ1").jiraProjectKey("DDWMISSI").activeSprintId("77").build();
+        leaderSetup(squad);
+        when(snapshotRepository.findBySquadIdAndSprintId("SQ1", "77")).thenReturn(List.of(
+                com.agilespace.backend.domain.SquadIssueSnapshot.builder().jiraKey("X-1").parentKey("P-1").assigneeId("ana")
+                        .assigneeName("Ana Lima").statusCategory("doing").remainingSec(6 * 3600L).sprintName("Sprint 5").build(),
+                com.agilespace.backend.domain.SquadIssueSnapshot.builder().jiraKey("X-2").parentKey("P-1").assigneeId("ana")
+                        .assigneeName("Ana Lima").statusCategory("todo").remainingSec(6 * 3600L).sprintName("Sprint 5").build()));
+
+        var notified = service.riskAlertForSquad(squad);
+
+        assertEquals(Set.of("lider1"), notified);
+        ArgumentCaptor<NotificationService.Draft> draft = ArgumentCaptor.forClass(NotificationService.Draft.class);
+        verify(notificationService).notifyUsers(eq(Set.of("lider1")), draft.capture(), any());
+        assertTrue(draft.getValue().text().contains("Sprint 5: P-1 (Ana)"), draft.getValue().text());
+        assertTrue(draft.getValue().dedupeKey().startsWith("SPRINT_RISK:SQ1:77:"));
+        assertEquals("/acompanhamento", draft.getValue().link());
+        assertTrue(draft.getValue().text().length() <= 500);
+    }
+
+    @Test
+    @DisplayName("Sem entrega de risco, sem liderança ou sem sprint ativa não há aviso de risco")
+    void riskAlertSilentWhenNothingToSay() {
+        Squad squad = Squad.builder().id("SQ1").jiraProjectKey("DDWMISSI").build(); // sem sprint ativa
+        assertTrue(service.riskAlertForSquad(squad).isEmpty());
+        verify(notificationService, never()).notifyUsers(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("A assinatura do aviso muda quando muda o conjunto de entregas ou o responsável")
+    void riskSignatureChanges() {
+        var a = new com.agilespace.backend.dto.AcompanhamentoDto.RiskView("P-1", "t", "ana", "Ana", 12, 2, 100);
+        var b = new com.agilespace.backend.dto.AcompanhamentoDto.RiskView("P-2", "t", "ana", "Ana", 12, 2, 100);
+        var a2 = new com.agilespace.backend.dto.AcompanhamentoDto.RiskView("P-1", "t", "beto", "Beto", 12, 2, 100);
+        assertEquals(JiraHoursDigestService.riskSignature(List.of(a)), JiraHoursDigestService.riskSignature(List.of(a)));
+        assertNotEquals(JiraHoursDigestService.riskSignature(List.of(a)), JiraHoursDigestService.riskSignature(List.of(a, b)));
+        assertNotEquals(JiraHoursDigestService.riskSignature(List.of(a)), JiraHoursDigestService.riskSignature(List.of(a2)));
     }
 }

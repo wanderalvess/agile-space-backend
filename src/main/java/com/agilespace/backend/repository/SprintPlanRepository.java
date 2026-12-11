@@ -14,6 +14,9 @@ import java.util.Optional;
 public interface SprintPlanRepository extends JpaRepository<SprintPlan, String> {
     List<SprintPlan> findBySquadIdOrderByStartDateDesc(String squadId);
     boolean existsBySquadIdAndJiraSprintId(String squadId, String jiraSprintId);
+    Optional<SprintPlan> findFirstBySquadIdAndJiraSprintIdOrderByStartDateDesc(String squadId, String jiraSprintId);
+    /** Planos da squad que cobrem algum dia entre {@code from} e {@code to} (início até {@code to}, fim a partir de {@code from}). */
+    List<SprintPlan> findBySquadIdAndStartDateLessThanEqualAndEndDateGreaterThanEqual(String squadId, java.time.LocalDate to, java.time.LocalDate from);
     Optional<SprintPlan> findFirstBySquadIdAndStatusInOrderByStartDateDesc(String squadId, Collection<String> statuses);
 
     /** Trava a linha do plano até o fim da transação: claim/liberar/datas da distribuição se serializam por plano. */

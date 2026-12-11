@@ -53,6 +53,9 @@ class SquadHoursServiceTest {
     @Mock SquadWorklogDayRepository dayRepository;
     @Mock SquadWorklogSyncRepository syncRepository;
     @Mock com.agilespace.backend.repository.SquadIssueSnapshotRepository snapshotRepository;
+    @Mock com.agilespace.backend.repository.SprintPlanRepository planRepository;
+    @Mock com.agilespace.backend.repository.SprintPlanHolidayRepository holidayRepository;
+    @Mock com.agilespace.backend.repository.SprintPlanAbsenceRepository absenceRepository;
 
     SquadHoursService service;
     Squad squad;
@@ -62,7 +65,9 @@ class SquadHoursServiceTest {
         MockitoAnnotations.openMocks(this);
         service = new SquadHoursService(squadRepository, squadMemberRepository, exclusionRepository,
                 projectMemberRoleRepository, userJiraConfigRepository, jiraService, store, dayRepository, syncRepository,
-                new SquadWorkInsightsService(snapshotRepository), new ObjectMapper(), "America/Sao_Paulo", 30);
+                new SquadWorkInsightsService(snapshotRepository),
+                new SquadCalendarService(planRepository, holidayRepository, absenceRepository),
+                new ObjectMapper(), "America/Sao_Paulo", 30);
         squad = Squad.builder().id("SQ1").name("Squad Um").jiraProjectKey("DDWMISSI").jiraDomain("jira.x").build();
         when(squadRepository.findAll()).thenReturn(List.of(squad));
         when(exclusionRepository.findBySquadId("SQ1")).thenReturn(List.of());
@@ -374,5 +379,169 @@ class SquadHoursServiceTest {
 
         squad.setActiveSprintId(null);
         assertNull(service.overview(List.of("SQ1"), "lider", 5, NOW).squads().get(0).sprint());
+    }
+
+    // ---------- V3: feriados, ausências, tendência e andamento ----------
+
+    private static com.agilespace.backend.domain.SprintPlan plan(String id, String start, String end, String sprintId) {
+        return com.agilespace.backend.domain.SprintPlan.builder().id(id).squadId("SQ1").jiraSprintId(sprintId)
+                .sprintName("Sprint 5").startDate(LocalDate.parse(start)).endDate(LocalDate.parse(end)).build();
+    }
+
+    @Test
+    @DisplayName("Dia de feriado ou ausência com 0h não conta como falta de lançamento (sequência e hábito)")
+    void habitAndStreakIgnoreOffDays() {
+        var off = AcompanhamentoDto.DayMark.absence("Férias", "x");
+        var marks = java.util.Arrays.asList(null, null, null, off, off);
+        // 6h, 6h, 6h, ausente, ausente: sem as marcas teria 2 dias zerados seguidos
+        assertEquals(2, SquadHoursService.zeroStreak(List.of(6.0, 6.0, 6.0, 0.0, 0.0)));
+        assertEquals(0, SquadHoursService.zeroStreak(List.of(6.0, 6.0, 6.0, 0.0, 0.0), marks));
+        assertEquals("DAILY", SquadHoursService.habitOf(List.of(6.0, 6.0, 6.0, 0.0, 0.0), marks));
+        // ausente, mas lançou: o dia continua contando como lançamento
+        assertEquals("DAILY", SquadHoursService.habitOf(List.of(6.0, 6.0, 6.0, 0.0, 2.0), marks));
+        // dia sem marca com 0h continua sendo lacuna, mesmo depois de dias ausentes
+        assertEquals(1, SquadHoursService.zeroStreak(List.of(6.0, 6.0, 0.0, 0.0, 0.0), java.util.Arrays.asList(null, null, null, off, off)));
+        // período todo marcado
+        assertEquals("AWAY", SquadHoursService.habitOf(List.of(0.0, 0.0), java.util.Arrays.asList(off, off)));
+        // sem leitura continua UNKNOWN, mesmo com marcas
+        assertEquals("UNKNOWN", SquadHoursService.habitOf(java.util.Arrays.asList(null, null), java.util.Arrays.asList(off, off)));
+    }
+
+    @Test
+    @DisplayName("Ausência e feriado do Sprint Planner marcam os dias na resposta e tiram o falso zero")
+    void absencesAndHolidaysInOverview() {
+        when(syncRepository.findById("SQ1")).thenReturn(Optional.of(freshSync()));
+        when(dayRepository.findBySquadIdAndWorkDayBetween(eq("SQ1"), any(), any())).thenReturn(List.of(
+                row("zeca", "2026-12-03", 6, "A-1"), row("zeca", "2026-12-04", 6, "A-1"), row("zeca", "2026-12-07", 6, "A-1"),
+                row("zeca", "2026-12-08", 6, "A-1"), row("zeca", "2026-12-09", 6, "A-1"),
+                row("ana", "2026-12-03", 6, "A-1"), row("ana", "2026-12-04", 6, "A-1")));
+        var p = plan("PL1", "2026-11-23", "2026-12-11", "77");
+        when(planRepository.findBySquadIdAndStartDateLessThanEqualAndEndDateGreaterThanEqual(eq("SQ1"), any(), any())).thenReturn(List.of(p));
+        when(holidayRepository.findByPlanIdOrderByDayAsc("PL1")).thenReturn(List.of(
+                com.agilespace.backend.domain.SprintPlanHoliday.builder().planId("PL1").day(LocalDate.of(2026, 12, 8)).label("Dia da Padroeira").build()));
+        when(absenceRepository.findByPlanIdOrderByStartDateAsc("PL1")).thenReturn(List.of(
+                com.agilespace.backend.domain.SprintPlanAbsence.builder().id("a1").planId("PL1").jiraAccountId("Ana")
+                        .startDate(LocalDate.of(2026, 12, 7)).endDate(LocalDate.of(2026, 12, 9)).reason("Férias").build()));
+
+        var sq = service.overview(List.of("SQ1"), "lider", 5, NOW).squads().get(0);
+        var ana = sq.people().stream().filter(x -> "ana".equals(x.accountId())).findFirst().orElseThrow();
+        var zeca = sq.people().stream().filter(x -> "zeca".equals(x.accountId())).findFirst().orElseThrow();
+
+        // dias: 03, 04, 07, 08, 09
+        assertEquals(5, ana.marks().size());
+        assertNull(ana.marks().get(0));
+        assertEquals("ABSENCE", ana.marks().get(2).kind());
+        assertEquals("Férias", ana.marks().get(2).label());
+        assertEquals("HOLIDAY", ana.marks().get(3).kind()); // feriado vale para todos e vem antes da ausência
+        assertEquals("ABSENCE", ana.marks().get(4).kind());
+        assertEquals(0, ana.zeroStreak());
+        assertEquals("DAILY", ana.habit());
+        assertEquals("HOLIDAY", zeca.marks().get(3).kind());
+        assertEquals(1, sq.holidays().size());
+        assertEquals("2026-12-08", sq.holidays().get(0).day());
+        assertEquals("Dia da Padroeira", sq.holidays().get(0).label());
+    }
+
+    @Test
+    @DisplayName("Sem Sprint Planner na squad o calendário vem vazio e nada muda")
+    void noCalendarMeansNoMarks() {
+        when(syncRepository.findById("SQ1")).thenReturn(Optional.of(freshSync()));
+        when(dayRepository.findBySquadIdAndWorkDayBetween(eq("SQ1"), any(), any())).thenReturn(List.of(row("ana", "2026-12-03", 6, "A-1")));
+
+        var sq = service.overview(List.of("SQ1"), "lider", 5, NOW).squads().get(0);
+
+        assertTrue(sq.holidays().isEmpty());
+        assertTrue(sq.people().get(0).marks().isEmpty());
+        assertNull(sq.progress());
+    }
+
+    @Test
+    @DisplayName("Falha ao ler o calendário não derruba a tabela de horas")
+    void calendarFailureKeepsTable() {
+        when(syncRepository.findById("SQ1")).thenReturn(Optional.of(freshSync()));
+        when(dayRepository.findBySquadIdAndWorkDayBetween(eq("SQ1"), any(), any())).thenReturn(List.of());
+        when(planRepository.findBySquadIdAndStartDateLessThanEqualAndEndDateGreaterThanEqual(any(), any(), any()))
+                .thenThrow(new IllegalStateException("banco fora"));
+
+        var sq = service.overview(List.of("SQ1"), "lider", 5, NOW).squads().get(0);
+
+        assertEquals("OK", sq.status());
+        assertEquals(3, sq.people().size());
+    }
+
+    @Test
+    @DisplayName("Tendência compara os 5 dias úteis mais recentes com os 5 anteriores, só da squad, sem ausências no esperado")
+    void trendCurrentVsPrevious() {
+        when(syncRepository.findById("SQ1")).thenReturn(Optional.of(freshSync()));
+        // atual (03,04,07,08,09): ana lança 2 dias (12h); zeca 5 dias (30h). anterior (26,27,30,01,02): ana 1 dia (4h).
+        when(dayRepository.findBySquadIdAndWorkDayBetween(eq("SQ1"), any(), any())).thenReturn(List.of(
+                row("ana", "2026-12-03", 6, "A-1"), row("ana", "2026-12-04", 6, "A-1"),
+                row("zeca", "2026-12-03", 6, "A-1"), row("zeca", "2026-12-04", 6, "A-1"), row("zeca", "2026-12-07", 6, "A-1"),
+                row("zeca", "2026-12-08", 6, "A-1"), row("zeca", "2026-12-09", 6, "A-1"),
+                row("ana", "2026-11-26", 4, "A-1"),
+                row("outro", "2026-12-03", 9, "A-1"))); // fora do cadastro: não entra na tendência
+
+        var t = service.overview(List.of("SQ1"), "lider", 5, NOW).squads().get(0).trend();
+
+        assertEquals("2026-12-03", t.currentFrom());
+        assertEquals("2026-12-09", t.currentTo());
+        assertEquals("2026-11-26", t.previousFrom());
+        assertEquals("2026-12-02", t.previousTo());
+        assertEquals(42.0, t.currentHours());
+        assertEquals(4.0, t.previousHours());
+        // 3 pessoas x 5 dias = 15 dias esperados; atuais com lançamento: ana 2 + zeca 5 = 7; anteriores: 1
+        assertEquals(47, t.currentLoggedDaysPercent());
+        assertEquals(7, t.previousLoggedDaysPercent());
+    }
+
+    @Test
+    @DisplayName("Tendência não conta dia de ausência como dia esperado e some se a leitura não cobre os 10 dias")
+    void trendSkipsOffDaysAndNeedsCoverage() {
+        var roster = List.of(member("ana", "Ana", null));
+        var window = SquadHoursService.lastBusinessDays(LocalDate.of(2026, 12, 10), 10);
+        var cal = new SquadCalendarService.Calendar(java.util.Map.of(),
+                java.util.Map.of("ana", java.util.Map.of(LocalDate.of(2026, 12, 7), "", LocalDate.of(2026, 12, 8), "")));
+        var rows = List.of(row("ana", "2026-12-03", 6, "A"), row("ana", "2026-12-04", 6, "A"), row("ana", "2026-12-09", 6, "A"));
+
+        var t = SquadHoursService.trendOf(roster, rows, window, cal, WIN_FROM, WIN_TO);
+        assertEquals(100, t.currentLoggedDaysPercent()); // 3 de 3 dias esperados (07 e 08 estão ausentes)
+        assertEquals(0, t.previousLoggedDaysPercent()); // sem lançamento antes: 0% (havia dias esperados)
+
+        assertNull(SquadHoursService.trendOf(roster, rows, window, cal, LocalDate.of(2026, 12, 1), WIN_TO)); // não cobre o período anterior
+        assertNull(SquadHoursService.trendOf(roster, rows, window.subList(0, 7), cal, WIN_FROM, WIN_TO));
+    }
+
+    @Test
+    @DisplayName("Andamento da sprint: dias úteis, trabalho entregue, capacidade restante e feriado fora da conta")
+    void sprintProgressInOverview() {
+        squad.setActiveSprintId("77");
+        when(syncRepository.findById("SQ1")).thenReturn(Optional.of(freshSync()));
+        when(dayRepository.findBySquadIdAndWorkDayBetween(eq("SQ1"), any(), any())).thenReturn(List.of());
+        when(snapshotRepository.findBySquadIdAndSprintId("SQ1", "77")).thenReturn(List.of(
+                com.agilespace.backend.domain.SquadIssueSnapshot.builder().jiraKey("X-1").assigneeId("ana").statusCategory("done")
+                        .estimateSec(10 * 3600L).loggedSec(8 * 3600L).sprintName("Sprint 5").build(),
+                com.agilespace.backend.domain.SquadIssueSnapshot.builder().jiraKey("X-2").assigneeId("zeca").statusCategory("doing")
+                        .estimateSec(10 * 3600L).remainingSec(10 * 3600L).sprintName("Sprint 5").build(),
+                com.agilespace.backend.domain.SquadIssueSnapshot.builder().jiraKey("X-3").assigneeId(null).statusCategory("todo")
+                        .estimateSec(5 * 3600L).remainingSec(5 * 3600L).sprintName("Sprint 5").build()));
+        // sprint de 30/11 (seg) a 11/12 (sex): 10 dias úteis; feriado em 08/12 tira um.
+        var p = plan("PL1", "2026-11-30", "2026-12-11", "77");
+        when(planRepository.findFirstBySquadIdAndJiraSprintIdOrderByStartDateDesc("SQ1", "77")).thenReturn(Optional.of(p));
+        when(planRepository.findBySquadIdAndStartDateLessThanEqualAndEndDateGreaterThanEqual(eq("SQ1"), any(), any())).thenReturn(List.of(p));
+        when(holidayRepository.findByPlanIdOrderByDayAsc("PL1")).thenReturn(List.of(
+                com.agilespace.backend.domain.SprintPlanHoliday.builder().planId("PL1").day(LocalDate.of(2026, 12, 8)).label("Feriado").build()));
+
+        var pr = service.overview(List.of("SQ1"), "lider", 5, NOW).squads().get(0).progress();
+
+        assertEquals("2026-11-30", pr.startDate());
+        assertEquals(9, pr.businessDaysTotal());
+        assertEquals(7, pr.businessDaysElapsed());   // 30/11, 01, 02, 03, 04, 07, 09 (08 é feriado; hoje 10 ainda não fechou)
+        assertEquals(2, pr.businessDaysRemaining()); // 10 (hoje) e 11
+        assertEquals(78, pr.timeElapsedPercent());
+        assertEquals(40, pr.workDonePercent());      // 10 de (10 + 15 restantes)
+        assertEquals(1, pr.work().doneIssues());
+        assertEquals(2, pr.work().openIssues());     // inclui a tarefa sem responsável
+        // capacidade de quem tem: zeca 6h + álvaro 8h, x 2 dias = 28; ana sem capacidade fica de fora
+        assertEquals(28.0, pr.remainingCapacityHours());
     }
 }

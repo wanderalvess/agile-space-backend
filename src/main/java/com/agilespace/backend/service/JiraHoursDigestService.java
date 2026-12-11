@@ -4,6 +4,7 @@ import com.agilespace.backend.domain.Notification;
 import com.agilespace.backend.domain.Squad;
 import com.agilespace.backend.domain.SquadMember;
 import com.agilespace.backend.domain.SquadMemberExclusion;
+import com.agilespace.backend.dto.AcompanhamentoDto.RiskView;
 import com.agilespace.backend.repository.SquadMemberExclusionRepository;
 import com.agilespace.backend.repository.SquadMemberRepository;
 import com.agilespace.backend.repository.SquadRepository;
@@ -16,6 +17,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,7 +32,9 @@ import java.util.Set;
  * <p>Lê o Jira (JQL {@code worklogDate}) pelo {@link SquadHoursService}, o mesmo que alimenta o painel Acompanhamento, e
  * guarda as horas por dia em {@code squad_worklog_day}. Usa o token da liderança. Só lê o Jira: não escreve nada nele.
  * Os nomes saem em ordem alfabética (não há ranking entre pessoas).
- * Não considera feriados (só sábado e domingo); isso fica para uma próxima versão.
+ * Feriados e ausências de dia inteiro vêm do Sprint Planner ({@link SquadCalendarService}): em feriado da squad o aviso
+ * não sai, e quem estava ausente aparece como "ausente" em vez de 0h. Além das horas, a liderança recebe um aviso quando
+ * surge uma entrega da sprint que depende de uma pessoa só (uma vez por conjunto de entregas, não todo dia).
  */
 @Service
 @RequiredArgsConstructor
@@ -38,6 +42,7 @@ import java.util.Set;
 public class JiraHoursDigestService {
 
     static final String LINK = "/acompanhamento";
+    static final int RISK_TEXT_BUDGET = 420;
     /** Teto do texto da notificação (NotificationService.MAX_TEXT = 500), com folga para o sufixo "e mais N". */
     static final int TEXT_BUDGET = 460;
     private static final DateTimeFormatter DAY_FMT = DateTimeFormatter.ofPattern("EEE dd/MM", new Locale("pt", "BR"));
@@ -47,9 +52,15 @@ public class JiraHoursDigestService {
     private final SquadMemberExclusionRepository exclusionRepository;
     private final NotificationService notificationService;
     private final SquadHoursService squadHoursService;
+    private final SquadCalendarService calendarService;
+    private final SquadWorkInsightsService insightsService;
 
-    /** Horas de uma pessoa no dia. */
-    public record PersonHours(String name, double hours) { }
+    /** Horas de uma pessoa no dia. {@code away}: ausência de dia inteiro lançada no Sprint Planner. */
+    public record PersonHours(String name, double hours, boolean away) {
+        public PersonHours(String name, double hours) {
+            this(name, hours, false);
+        }
+    }
 
     /** Resultado de uma squad: quem aparece e quem foi avisado. */
     public record SquadDigest(String squadId, LocalDate day, List<PersonHours> people, int recipients) { }
@@ -79,6 +90,11 @@ public class JiraHoursDigestService {
             } catch (Exception e) {
                 log.error("[jira-hours-digest] falha em {}: {}", squad.getId(), e.getMessage());
             }
+            try {
+                riskAlertForSquad(squad);
+            } catch (Exception e) {
+                log.error("[jira-hours-digest] aviso de risco falhou em {}: {}", squad.getId(), e.getMessage());
+            }
         }
         return done;
     }
@@ -87,6 +103,12 @@ public class JiraHoursDigestService {
         Set<String> recipients = leadershipUserIds(squad);
         if (recipients.isEmpty()) return null; // ninguém para avisar: não gasta chamada no Jira
 
+        SquadCalendarService.Calendar cal = calendarService.forSquad(squad.getId(), day, day);
+        if (cal.isHoliday(day)) {
+            log.info("[jira-hours-digest] {} {} é feriado da squad ({}); sem aviso.", squad.getId(), day, cal.holidayLabel(day));
+            return null;
+        }
+
         SquadHoursService.Credentials creds = squadHoursService.credentialsFor(squad, recipients, null);
         if (creds == null) {
             log.warn("[jira-hours-digest] {} sem token do Jira (nem na liderança nem em quem sincroniza); pulando.", squad.getId());
@@ -94,7 +116,7 @@ public class JiraHoursDigestService {
         }
 
         Map<String, Double> hoursByAuthor = fetchHoursByAuthor(squad, creds, day);
-        List<PersonHours> people = rosterHours(squad.getId(), hoursByAuthor);
+        List<PersonHours> people = rosterHours(squad.getId(), hoursByAuthor, cal, day);
         if (people.isEmpty()) return null;
 
         String title = "Horas no Jira — " + squad.getJiraProjectKey();
@@ -107,12 +129,57 @@ public class JiraHoursDigestService {
         return new SquadDigest(squad.getId(), day, people, notified.size());
     }
 
+    /**
+     * Avisa a liderança quando a sprint ativa tem entregas que dependem de uma pessoa só. A chave de repetição guarda
+     * o conjunto de entregas: o mesmo conjunto não avisa de novo, um conjunto novo (ou menor, com entrega nova) avisa.
+     * É um aviso para pensar em apoio, não uma avaliação de quem está com a entrega.
+     */
+    Set<String> riskAlertForSquad(Squad squad) {
+        SquadWorkInsightsService.Insights insights = insightsService.forSquad(squad);
+        if (insights.risks().isEmpty()) return Set.of();
+        Set<String> recipients = leadershipUserIds(squad);
+        if (recipients.isEmpty()) return Set.of();
+        List<RiskView> risks = new ArrayList<>(insights.risks());
+        risks.sort(Comparator.comparing(RiskView::parentKey));
+        String sprintName = insights.sprint() != null && insights.sprint().name() != null ? insights.sprint().name() : "";
+        String title = "Entregas que dependem de uma pessoa só — " + squad.getJiraProjectKey();
+        String key = "SPRINT_RISK:" + squad.getId() + ":" + squad.getActiveSprintId() + ":" + riskSignature(risks);
+        Set<String> notified = notificationService.notifyUsers(recipients,
+                new NotificationService.Draft(Notification.REMINDER, title, composeRiskText(sprintName, risks), LINK, null,
+                        squad.getId(), key),
+                UserSignalService.NOTIFICATION);
+        if (!notified.isEmpty()) {
+            log.info("[jira-hours-digest] {}: aviso de {} entrega(s) com dono único para {} pessoa(s)", squad.getId(), risks.size(), notified.size());
+        }
+        return notified;
+    }
+
+    static String riskSignature(List<RiskView> risks) {
+        String joined = risks.stream().map(r -> r.parentKey() + "=" + r.ownerAccountId()).sorted().reduce("", (a, b) -> a + "|" + b);
+        return Integer.toHexString(joined.hashCode());
+    }
+
+    static String composeRiskText(String sprintName, List<RiskView> risks) {
+        StringBuilder sb = new StringBuilder(sprintName.isBlank() ? "Na sprint: " : sprintName + ": ");
+        int shown = 0;
+        for (RiskView r : risks) {
+            String part = (shown == 0 ? "" : " · ") + r.parentKey() + " (" + firstName(r.ownerName()) + ")";
+            if (sb.length() + part.length() > RISK_TEXT_BUDGET) break;
+            sb.append(part);
+            shown++;
+        }
+        if (shown < risks.size()) sb.append(" · e mais ").append(risks.size() - shown);
+        sb.append(". Vale pensar em apoio para que a entrega não dependa de uma pessoa só.");
+        return sb.toString();
+    }
+
     private Set<String> leadershipUserIds(Squad squad) {
         return squadHoursService.leadershipUserIds(squad);
     }
 
     /** Pessoas do roster (sem as excluídas) com as horas do dia; quem não lançou aparece com 0. Ordem alfabética. */
-    private List<PersonHours> rosterHours(String squadId, Map<String, Double> hoursByAuthorLower) {
+    private List<PersonHours> rosterHours(String squadId, Map<String, Double> hoursByAuthorLower,
+                                          SquadCalendarService.Calendar cal, LocalDate day) {
         Set<String> excluded = new HashSet<>();
         for (SquadMemberExclusion e : exclusionRepository.findBySquadId(squadId)) {
             if (e.getJiraAccountId() != null) excluded.add(e.getJiraAccountId().toLowerCase(Locale.ROOT));
@@ -122,7 +189,8 @@ public class JiraHoursDigestService {
             String acc = m.getJiraAccountId() == null ? "" : m.getJiraAccountId().toLowerCase(Locale.ROOT);
             if (acc.isBlank() || excluded.contains(acc)) continue;
             String name = m.getDisplayName() != null && !m.getDisplayName().isBlank() ? m.getDisplayName() : m.getJiraAccountId();
-            out.add(new PersonHours(name, hoursByAuthorLower.getOrDefault(acc, 0.0)));
+            double h = hoursByAuthorLower.getOrDefault(acc, 0.0);
+            out.add(new PersonHours(name, h, h == 0 && cal.isAbsent(acc, day)));
         }
         out.sort(java.util.Comparator.comparing(PersonHours::name, SquadHoursService.collator()));
         return out;
@@ -149,7 +217,8 @@ public class JiraHoursDigestService {
         StringBuilder sb = new StringBuilder(DAY_FMT.format(day)).append(": ");
         int shown = 0;
         for (PersonHours p : people) {
-            String part = (shown == 0 ? "" : " · ") + firstName(p.name()) + " " + formatHours(p.hours());
+            String part = (shown == 0 ? "" : " · ") + firstName(p.name()) + " "
+                    + (p.away() && p.hours() == 0 ? "ausente" : formatHours(p.hours()));
             if (sb.length() + part.length() > TEXT_BUDGET) break;
             sb.append(part);
             shown++;

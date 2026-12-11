@@ -39,6 +39,14 @@ Painel para quem lidera squads: horas lançadas no Jira por pessoa e por dia út
 - Falha ao ler a sprint não derruba a tabela: o bloco só vem vazio e `sprint` nulo.
 - O resumo para o 1:1 é montado no frontend a partir desses campos (texto para copiar, só fatos e perguntas abertas).
 
+### Blocos da V3 (todos opcionais; vazios ou nulos quando não há dado)
+
+- **Feriados e ausências** (`SquadCalendarService`, lidos do Sprint Planner: planos de sprint da squad que cobrem os dias): `people[].marks` tem uma posição por item de `days` (`null` = dia normal; `{kind: HOLIDAY|ABSENCE, label, day}`; lista vazia = a squad não tem calendário) e `squads[].holidays` lista os feriados dos dias mostrados. Só ausência de **dia inteiro** entra (a parcial, com horas por dia, não). Dia marcado com 0h não conta em `zeroStreak` nem em `habit` (período todo marcado vira `AWAY`); dia marcado em que a pessoa lançou continua contando como lançamento. A tela mostra "Feriado"/"Ausente" no lugar do 0h laranja. Sem planner na squad, nada muda. Falha ao ler o calendário devolve vazio, nunca derruba a tabela.
+- **`squads[].trend`**: últimos 5 dias úteis contra os 5 anteriores (horas da squad e % de dias com lançamento sobre os dias esperados, sem feriado nem ausência). Só pessoas do cadastro e só da squad inteira, nunca por pessoa. `null` quando a leitura guardada não cobre os 10 dias úteis.
+- **`squads[].progress`**: andamento da sprint ativa. `work` soma a squad toda (inclui tarefas sem responsável), `workDonePercent` = estimativa entregue sobre (entregue + restante), `timeElapsedPercent` = dias úteis já passados sobre o total (sem fim de semana nem feriado da squad), `businessDaysRemaining` conta hoje, `remainingCapacityHours` = capacidade cadastrada x dias úteis que faltam, descontadas as ausências (null se ninguém tem capacidade). As datas vêm do plano do Sprint Planner ligado a `squad.activeSprintId`; sem plano, datas, dias, tempo e capacidade vêm nulos e só o trabalho aparece.
+- **Aviso do sino com feriado e ausência**: o aviso diário não sai em feriado da squad; quem estava ausente no dia aparece como "ausente" em vez de 0h.
+- **Aviso de entrega com dono único**: junto do aviso diário, a liderança recebe uma notificação quando a sprint ativa tem entregas que dependem de uma pessoa só (mesmo critério de `risks`). Chave de repetição `SPRINT_RISK:{squad}:{sprint}:{assinatura das entregas e donos}`: o mesmo conjunto não avisa de novo; conjunto novo avisa. Texto neutro, "para pensar em apoio".
+
 Pessoas em **ordem alfabética**. O backend não ordena nem pontua por horas: horas lançadas mostram o hábito de lançar, não produtividade.
 
 ## De onde vêm os dados
@@ -47,11 +55,11 @@ Pessoas em **ordem alfabética**. O backend não ordena nem pontua por horas: ho
 - `SquadHoursService` lê o Jira com JQL `worklogDate` (uma busca paginada por squad cobrindo os últimos 10 dias úteis, não uma por dia), grava a janela em transação (`SquadWorklogStore`) e só volta ao Jira quando o dado tem mais de `app.acompanhamento.refresh-ttl-minutes` (padrão 30). Uma atualização por squad por vez (trava); squads atualizam em paralelo (3 threads).
 - A busca do Jira devolve só os 20 primeiros lançamentos de cada tarefa: quando `worklog.total` é maior, lê todos em `/issue/{key}/worklog`.
 - Token: o de quem abriu a tela; senão o de quem sincroniza a squad (se for liderança); senão o de outro líder; por último o de quem sincroniza. Quem aparece nas horas não precisa de token. Falha do Jira não apaga o dado antigo: a squad volta `STALE` com `asOf`.
-- O dia é a data do `started` do lançamento no fuso `app.jira-hours-digest.zone` (padrão America/Sao_Paulo). Sábado e domingo ficam fora; feriados ainda não.
+- O dia é a data do `started` do lançamento no fuso `app.jira-hours-digest.zone` (padrão America/Sao_Paulo). Sábado e domingo ficam fora; feriados só pelo calendário do Sprint Planner (V3).
 - O aviso diário do sino (`JiraHoursDigestService`) usa a mesma leitura e a mesma tabela, em ordem alfabética, e o link da notificação leva a `/acompanhamento`.
 
 ## Limites conhecidos
 
 - Só lança por tarefas do projeto da squad (`project = KEY`); horas em tarefas de outros projetos não entram.
-- Sem calendário de feriados nem de ausências: 0h pode ser férias, folga ou reunião (a tela diz isso).
+- Feriados e ausências só existem quando lançados no Sprint Planner (por plano de sprint). Fora disso, 0h pode ser férias, folga ou reunião (a tela diz isso).
 - Lançamentos tardios mudam dias passados; por isso a janela de 10 dias úteis é sempre relida.
