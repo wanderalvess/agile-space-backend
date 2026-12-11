@@ -39,6 +39,7 @@ public class AcompanhamentoController {
 
     @GetMapping("/acompanhamento")
     public ResponseEntity<AcompanhamentoDto> acompanhamento(@RequestParam(name = "dias", defaultValue = "5") int dias,
+                                                            @RequestParam(name = "atualizar", defaultValue = "false") boolean atualizar,
                                                             HttpServletRequest request) {
         Object attr = request.getAttribute(JwtAuthenticationFilter.ATTR_USER_ID);
         if (!(attr instanceof String userId) || userId.isBlank()) {
@@ -53,6 +54,6 @@ public class AcompanhamentoController {
         }
         return ResponseEntity.ok()
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .body(squadHoursService.overview(led, userId, dias));
+                .body(atualizar ? squadHoursService.overviewForced(led, userId, dias) : squadHoursService.overview(led, userId, dias));
     }
 }

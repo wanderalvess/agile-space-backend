@@ -195,6 +195,25 @@ class SquadHoursServiceTest {
     }
 
     @Test
+    @DisplayName("Atualizar força nova leitura do Jira só depois do intervalo mínimo; leitura de 5 min atrás é relida, a de 1 min não")
+    void forcedRefreshRespectsCooldown() {
+        SquadWorklogSync fiveMin = freshSync();
+        when(syncRepository.findById("SQ1")).thenReturn(Optional.of(fiveMin));
+        when(dayRepository.findBySquadIdAndWorkDayBetween(eq("SQ1"), any(), any())).thenReturn(List.of());
+
+        service.overview(List.of("SQ1"), "lider", 5, NOW, false);   // normal: 5 min < TTL, não consulta quem tem token
+        verifyNoInteractions(userJiraConfigRepository);
+
+        service.overview(List.of("SQ1"), "lider", 5, NOW, true);    // forçado: 5 min > 2 min, tenta ler o Jira
+        verify(userJiraConfigRepository, atLeastOnce()).findById("lider");
+
+        clearInvocations(userJiraConfigRepository);
+        fiveMin.setSyncedAt(NOW.minusMinutes(1));
+        service.overview(List.of("SQ1"), "lider", 5, NOW, true);    // forçado, mas leitura de 1 min atrás: reaproveita
+        verifyNoInteractions(userJiraConfigRepository);
+    }
+
+    @Test
     @DisplayName("Quem foi excluído do time não conta nem como fora do cadastro")
     void excludedAreIgnored() {
         when(exclusionRepository.findBySquadId("SQ1")).thenReturn(List.of(SquadMemberExclusion.builder().jiraAccountId("saiu").build()));

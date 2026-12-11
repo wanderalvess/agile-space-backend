@@ -56,7 +56,7 @@ class AcompanhamentoControllerTest {
         when(membershipService.membershipsOf(any())).thenReturn(List.of(
                 membership("SQ1", true), membership("SQ2", false), membership("SQ3", true)));
 
-        var resp = controller.acompanhamento(5, request);
+        var resp = controller.acompanhamento(5, false, request);
 
         assertEquals(HttpStatus.OK, resp.getStatusCode());
         assertEquals("no-store", resp.getHeaders().getCacheControl());
@@ -71,7 +71,7 @@ class AcompanhamentoControllerTest {
     void noLeadershipGetsEmptyList() {
         when(membershipService.membershipsOf(any())).thenReturn(List.of(membership("SQ2", false)));
 
-        controller.acompanhamento(5, request);
+        controller.acompanhamento(5, false, request);
 
         ArgumentCaptor<Collection<String>> led = ArgumentCaptor.forClass(Collection.class);
         verify(squadHoursService).overview(led.capture(), eq("ana"), eq(5));
@@ -82,11 +82,21 @@ class AcompanhamentoControllerTest {
     @DisplayName("Sessão inválida ou conta que não existe mais: 401")
     void unauthorized() {
         when(request.getAttribute(JwtAuthenticationFilter.ATTR_USER_ID)).thenReturn(null);
-        assertEquals(HttpStatus.UNAUTHORIZED, assertThrows(ResponseStatusException.class, () -> controller.acompanhamento(5, request)).getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, assertThrows(ResponseStatusException.class, () -> controller.acompanhamento(5, false, request)).getStatusCode());
 
         when(request.getAttribute(JwtAuthenticationFilter.ATTR_USER_ID)).thenReturn("fantasma");
         when(userRepository.findById("fantasma")).thenReturn(Optional.empty());
-        assertEquals(HttpStatus.UNAUTHORIZED, assertThrows(ResponseStatusException.class, () -> controller.acompanhamento(5, request)).getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, assertThrows(ResponseStatusException.class, () -> controller.acompanhamento(5, false, request)).getStatusCode());
         verifyNoInteractions(membershipService);
+    }
+
+    @Test
+    @DisplayName("atualizar=true pede a leitura forçada do Jira")
+    void forcedRefresh() {
+        when(squadHoursService.overviewForced(any(), any(), anyInt())).thenReturn(new AcompanhamentoDto("t", "z", List.of(), List.of()));
+        var resp = controller.acompanhamento(5, true, request);
+        assertEquals(HttpStatus.OK, resp.getStatusCode());
+        verify(squadHoursService).overviewForced(any(), eq("ana"), eq(5));
+        verify(squadHoursService, never()).overview(any(), any(), anyInt());
     }
 }

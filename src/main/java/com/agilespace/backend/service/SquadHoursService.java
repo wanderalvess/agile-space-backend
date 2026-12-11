@@ -72,6 +72,8 @@ public class SquadHoursService {
     /** Quantos dias úteis a leitura cobre sempre, para a tela de 5 ou 10 dias e o aviso usarem o mesmo dado. */
     public static final int WINDOW_BUSINESS_DAYS = 10;
     public static final int MAX_DAYS = 10;
+    /** Com "Atualizar" a tela pede leitura nova do Jira, mas não antes de passados estes minutos da última (protege o Jira). */
+    static final long FORCE_COOLDOWN_MINUTES = 2;
 
     /** Uma linha de horas: pessoa, tarefa e dia. */
     public record WorklogRow(LocalDate day, String authorId, String authorName, String issueKey, String issueType, long seconds) { }
@@ -295,10 +297,19 @@ public class SquadHoursService {
      * liderança); aqui não se decide permissão. Atualiza do Jira só as squads com dado velho, em paralelo.
      */
     public AcompanhamentoDto overview(Collection<String> ledSquadIds, String callerUserId, int daysRequested) {
-        return overview(ledSquadIds, callerUserId, daysRequested, LocalDateTime.now(zone));
+        return overview(ledSquadIds, callerUserId, daysRequested, LocalDateTime.now(zone), false);
+    }
+
+    /** Igual a {@link #overview(Collection, String, int)}, mas relê o Jira já se a última leitura tem mais de {@value #FORCE_COOLDOWN_MINUTES} minutos. */
+    public AcompanhamentoDto overviewForced(Collection<String> ledSquadIds, String callerUserId, int daysRequested) {
+        return overview(ledSquadIds, callerUserId, daysRequested, LocalDateTime.now(zone), true);
     }
 
     AcompanhamentoDto overview(Collection<String> ledSquadIds, String callerUserId, int daysRequested, LocalDateTime nowLocal) {
+        return overview(ledSquadIds, callerUserId, daysRequested, nowLocal, false);
+    }
+
+    AcompanhamentoDto overview(Collection<String> ledSquadIds, String callerUserId, int daysRequested, LocalDateTime nowLocal, boolean force) {
         int n = Math.max(1, Math.min(MAX_DAYS, daysRequested));
         LocalDate today = nowLocal.toLocalDate();
         List<LocalDate> days = lastBusinessDays(today, n);
@@ -307,7 +318,7 @@ public class SquadHoursService {
         List<Squad> squads = resolveSquads(ledSquadIds);
         List<CompletableFuture<SquadView>> futures = new ArrayList<>();
         for (Squad s : squads) {
-            futures.add(CompletableFuture.supplyAsync(() -> viewOf(s, callerUserId, days, window, nowLocal), pool));
+            futures.add(CompletableFuture.supplyAsync(() -> viewOf(s, callerUserId, days, window, nowLocal, force), pool));
         }
         List<SquadView> views = new ArrayList<>();
         for (int i = 0; i < futures.size(); i++) {
@@ -339,7 +350,7 @@ public class SquadHoursService {
         return out;
     }
 
-    private SquadView viewOf(Squad squad, String callerUserId, List<LocalDate> days, List<LocalDate> window, LocalDateTime now) {
+    private SquadView viewOf(Squad squad, String callerUserId, List<LocalDate> days, List<LocalDate> window, LocalDateTime now, boolean force) {
         List<SquadMember> roster = rosterOf(squad);
         if (squad.getJiraProjectKey() == null || squad.getJiraProjectKey().isBlank()) {
             return new SquadView(squad.getId(), squad.getName(), null, "NO_JIRA", null,
@@ -351,7 +362,7 @@ public class SquadHoursService {
         String message = null;
 
         SquadWorklogSync sync = syncRepository.findById(squad.getId()).orElse(null);
-        if (!isFresh(sync, winFrom, winTo, now)) {
+        if (!isFresh(sync, winFrom, winTo, now, force)) {
             ReentrantLock lock = locks.computeIfAbsent(squad.getId(), k -> new ReentrantLock());
             if (!lock.tryLock()) {
                 status = "REFRESHING";
@@ -394,11 +405,11 @@ public class SquadHoursService {
                 people(roster, rows, days, sync.getWindowFrom(), sync.getWindowTo()), outsiders(roster, excluded, rows));
     }
 
-    private boolean isFresh(SquadWorklogSync sync, LocalDate winFrom, LocalDate winTo, LocalDateTime now) {
+    private boolean isFresh(SquadWorklogSync sync, LocalDate winFrom, LocalDate winTo, LocalDateTime now, boolean force) {
         if (sync == null || sync.getSyncedAt() == null || !SquadWorklogSync.OK.equals(sync.getStatus())) return false;
         if (sync.getWindowFrom() == null || sync.getWindowTo() == null) return false;
         if (sync.getWindowFrom().isAfter(winFrom) || sync.getWindowTo().isBefore(winTo)) return false;
-        return sync.getSyncedAt().plusMinutes(ttlMinutes).isAfter(now);
+        return sync.getSyncedAt().plusMinutes(force ? Math.min(ttlMinutes, FORCE_COOLDOWN_MINUTES) : ttlMinutes).isAfter(now);
     }
 
     private Set<String> excludedIds(String squadId) {
