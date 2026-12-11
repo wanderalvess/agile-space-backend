@@ -177,6 +177,12 @@ app:
     auto-close:
       enabled: ${SESSIONS_AUTO_CLOSE_ENABLED:true}
       zone: ${SESSIONS_AUTO_CLOSE_ZONE:America/Sao_Paulo}
+  jira-hours-digest:
+    # Aviso diário às lideranças com as horas lançadas no Jira por cada pessoa da squad no dia útil anterior (sino do portal).
+    # Desligado por padrão: passa a agir sozinho com o token de quem sincroniza cada squad. Só lê o Jira.
+    enabled: ${JIRA_HOURS_DIGEST_ENABLED:false}
+    time: ${JIRA_HOURS_DIGEST_TIME:07:30}
+    zone: ${JIRA_HOURS_DIGEST_ZONE:America/Sao_Paulo}
   squad:
     scheduled-sync:
       # Desligado por padrão: ligar isso é uma mudança de comportamento real (um processo
