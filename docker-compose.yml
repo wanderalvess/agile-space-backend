@@ -71,6 +71,10 @@ services:
       APP_MEMBERSHIP_AUTHZ: ${APP_MEMBERSHIP_AUTHZ:-new}
       # Review (docs/ceremony-review-api.md): trava de decisão do PO/SME no servidor. enforce (padrão) | off (desliga a trava).
       APP_SHOWCASE_DECISION_LOCK: ${APP_SHOWCASE_DECISION_LOCK:-enforce}
+      # Aviso diário das horas lançadas no Jira (sino da liderança). Desligado por padrão; HH:mm no fuso abaixo.
+      JIRA_HOURS_DIGEST_ENABLED: ${JIRA_HOURS_DIGEST_ENABLED:-false}
+      JIRA_HOURS_DIGEST_TIME: ${JIRA_HOURS_DIGEST_TIME:-07:30}
+      JIRA_HOURS_DIGEST_ZONE: ${JIRA_HOURS_DIGEST_ZONE:-America/Sao_Paulo}
       # Pedido de vínculo aprovado pela liderança da squad (Etapa 3): on (padrão) | off (só ADMIN aprova; rotas por squad 404).
       # Ver docs/link-requests-squad-api.md.
       APP_LINK_REQUESTS_SQUAD_APPROVAL: ${APP_LINK_REQUESTS_SQUAD_APPROVAL:-on}

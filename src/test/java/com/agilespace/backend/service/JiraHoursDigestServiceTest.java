@@ -147,4 +147,53 @@ class JiraHoursDigestServiceTest {
         verifyNoInteractions(jiraService);
         verifyNoInteractions(notificationService);
     }
+
+    @Test
+    @DisplayName("Cenário: Anderson lança 5h na segunda; na terça o Guilherme (liderança) é avisado")
+    void mondayHoursNotifiedOnTuesday() {
+        Squad squad = Squad.builder().id("SQ1").jiraProjectKey("DDWMISSI").jiraDomain("jira.x").build();
+        UserJiraConfig cfg = new UserJiraConfig();
+        cfg.setToken("tok");
+        when(squadRepository.findAll()).thenReturn(List.of(squad));
+        when(userJiraConfigRepository.findById("guilherme")).thenReturn(Optional.of(cfg));
+        when(projectMemberRoleRepository.findByProjectId("DDWMISSI")).thenReturn(List.of(
+                ProjectMemberRole.builder().userId("guilherme").isLeadership(true).build()));
+        when(squadMemberRepository.findBySquadIdOrderByDisplayNameAsc("SQ1")).thenReturn(List.of(
+                SquadMember.builder().jiraAccountId("anderson").displayName("Anderson Lima").build()));
+        when(exclusionRepository.findBySquadId("SQ1")).thenReturn(List.of());
+        when(jiraService.searchIssues(any())).thenReturn(ResponseEntity.ok(issues(
+                wl("anderson", "2026-12-14T09:00:00.000-0300", 5 * 3600)))); // segunda 14/12
+        when(notificationService.notifyUsers(any(), any(), any())).thenAnswer(i -> Set.copyOf(i.getArgument(0)));
+
+        var result = service.runForAllSquads(LocalDate.of(2026, 12, 15), SP); // terça 15/12
+
+        assertEquals(1, result.size());
+        assertEquals(LocalDate.of(2026, 12, 14), result.get(0).day());
+        ArgumentCaptor<NotificationService.Draft> draft = ArgumentCaptor.forClass(NotificationService.Draft.class);
+        verify(notificationService).notifyUsers(eq(Set.of("guilherme")), draft.capture(), any());
+        assertTrue(draft.getValue().text().contains("Anderson 5h"), draft.getValue().text());
+    }
+
+    @Test
+    @DisplayName("Usa o token da liderança; quem sincroniza só entra se nenhum líder tiver token")
+    void leaderTokenPreferredOverSyncOwner() {
+        Squad squad = Squad.builder().id("SQ1").jiraProjectKey("DDWMISSI").syncOwnerUserId("owner").jiraDomain("jira.x").build();
+        UserJiraConfig leaderCfg = new UserJiraConfig();
+        leaderCfg.setToken("tok-lider");
+        when(userJiraConfigRepository.findById("lider1")).thenReturn(Optional.of(leaderCfg));
+        when(projectMemberRoleRepository.findByProjectId("DDWMISSI")).thenReturn(List.of(
+                ProjectMemberRole.builder().userId("lider1").isLeadership(true).build()));
+        when(squadMemberRepository.findBySquadIdOrderByDisplayNameAsc("SQ1")).thenReturn(List.of(
+                SquadMember.builder().jiraAccountId("a1").displayName("Ana").build()));
+        when(exclusionRepository.findBySquadId("SQ1")).thenReturn(List.of());
+        when(jiraService.searchIssues(any())).thenReturn(ResponseEntity.ok("{\"total\":0,\"issues\":[]}"));
+        when(notificationService.notifyUsers(any(), any(), any())).thenAnswer(i -> Set.copyOf(i.getArgument(0)));
+
+        service.digestForSquad(squad, LocalDate.of(2026, 12, 9), SP);
+
+        ArgumentCaptor<com.agilespace.backend.dto.JiraSearchRequest> req = ArgumentCaptor.forClass(com.agilespace.backend.dto.JiraSearchRequest.class);
+        verify(jiraService).searchIssues(req.capture());
+        assertEquals("tok-lider", req.getValue().getToken());
+        verify(userJiraConfigRepository, never()).findById("owner");
+    }
 }

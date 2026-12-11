@@ -3,6 +3,7 @@ package com.agilespace.backend.scheduler;
 import com.agilespace.backend.service.JiraHoursDigestService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -38,6 +39,11 @@ public class JiraHoursDigestScheduler {
     private String zone;
 
     private volatile LocalDate lastRunDay;
+
+    @PostConstruct
+    void logStatus() {
+        log.info("[jira-hours-digest] {} (horário {} {})", enabled ? "ATIVO" : "desligado", time, zone);
+    }
 
     @Scheduled(cron = "0 * * * * *")
     public void tick() {

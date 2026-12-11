@@ -82,11 +82,11 @@ public class JiraHoursDigestService {
         return day.getDayOfWeek() != DayOfWeek.SATURDAY && day.getDayOfWeek() != DayOfWeek.SUNDAY;
     }
 
-    /** Roda para todas as squads que têm quem sincronize (token do Jira). Falha de uma squad não trava as outras. */
+    /** Roda para todas as squads com projeto Jira e alguém com token para consultá-lo. Falha de uma squad não trava as outras. */
     public List<SquadDigest> runForAllSquads(LocalDate today, ZoneId zone) {
         LocalDate day = previousBusinessDay(today);
         List<SquadDigest> done = new ArrayList<>();
-        for (Squad squad : squadRepository.findBySyncOwnerUserIdIsNotNull()) {
+        for (Squad squad : squadRepository.findAll()) {
             if (squad.getJiraProjectKey() == null || squad.getJiraProjectKey().isBlank()) continue;
             try {
                 SquadDigest d = digestForSquad(squad, day, zone);
@@ -99,16 +99,16 @@ public class JiraHoursDigestService {
     }
 
     SquadDigest digestForSquad(Squad squad, LocalDate day, ZoneId zone) {
-        UserJiraConfig cfg = userJiraConfigRepository.findById(squad.getSyncOwnerUserId()).orElse(null);
-        if (cfg == null || cfg.getToken() == null || cfg.getToken().isBlank()) {
-            log.warn("[jira-hours-digest] {} sem token do Jira em quem sincroniza; pulando.", squad.getId());
+        Set<String> recipients = leadershipUserIds(squad);
+        if (recipients.isEmpty()) return null; // ninguém para avisar: não gasta chamada no Jira
+
+        UserJiraConfig cfg = tokenFor(squad, recipients);
+        if (cfg == null) {
+            log.warn("[jira-hours-digest] {} sem token do Jira (nem na liderança nem em quem sincroniza); pulando.", squad.getId());
             return null;
         }
         String domain = cfg.getDomain() != null && !cfg.getDomain().isBlank() ? cfg.getDomain() : squad.getJiraDomain();
         if (domain == null || domain.isBlank()) return null;
-
-        Set<String> recipients = leadershipUserIds(squad);
-        if (recipients.isEmpty()) return null; // ninguém para avisar: não gasta chamada no Jira
 
         Map<String, Double> hoursByAuthor = fetchHoursByAuthor(domain, cfg.getToken(), squad.getJiraProjectKey(), day, zone);
         List<PersonHours> people = rosterHours(squad.getId(), hoursByAuthor);
@@ -124,8 +124,25 @@ public class JiraHoursDigestService {
         return new SquadDigest(squad.getId(), day, people, notified.size());
     }
 
+    /**
+     * Quem consulta o Jira: a própria liderança que vai receber o aviso (quem sincroniza a squad primeiro, se for dela)
+     * e, só se nenhum líder tiver token, quem sincroniza. A pessoa cujas horas aparecem não precisa de token.
+     */
+    private UserJiraConfig tokenFor(Squad squad, Set<String> leaders) {
+        List<String> candidates = new ArrayList<>();
+        String owner = squad.getSyncOwnerUserId();
+        if (owner != null && leaders.contains(owner)) candidates.add(owner);
+        for (String l : leaders) if (!candidates.contains(l)) candidates.add(l);
+        if (owner != null && !candidates.contains(owner)) candidates.add(owner);
+        for (String uid : candidates) {
+            UserJiraConfig c = userJiraConfigRepository.findById(uid).orElse(null);
+            if (c != null && c.getToken() != null && !c.getToken().isBlank()) return c;
+        }
+        return null;
+    }
+
     private Set<String> leadershipUserIds(Squad squad) {
-        Set<String> ids = new HashSet<>();
+        Set<String> ids = new java.util.LinkedHashSet<>();
         for (ProjectMemberRole r : projectMemberRoleRepository.findByProjectId(squad.getJiraProjectKey())) {
             if (r.isLeadership() && r.getUserId() != null && !r.getUserId().isBlank()) ids.add(r.getUserId());
         }
