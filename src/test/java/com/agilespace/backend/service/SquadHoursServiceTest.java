@@ -1,0 +1,306 @@
+package com.agilespace.backend.service;
+
+import com.agilespace.backend.domain.ProjectMemberRole;
+import com.agilespace.backend.domain.Squad;
+import com.agilespace.backend.domain.SquadMember;
+import com.agilespace.backend.domain.SquadMemberExclusion;
+import com.agilespace.backend.domain.SquadWorklogDay;
+import com.agilespace.backend.domain.SquadWorklogSync;
+import com.agilespace.backend.domain.UserJiraConfig;
+import com.agilespace.backend.dto.AcompanhamentoDto;
+import com.agilespace.backend.repository.ProjectMemberRoleRepository;
+import com.agilespace.backend.repository.SquadMemberExclusionRepository;
+import com.agilespace.backend.repository.SquadMemberRepository;
+import com.agilespace.backend.repository.SquadRepository;
+import com.agilespace.backend.repository.SquadWorklogDayRepository;
+import com.agilespace.backend.repository.SquadWorklogSyncRepository;
+import com.agilespace.backend.repository.UserJiraConfigRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mock;
+import org.mockito.MockitoAnnotations;
+import org.springframework.http.ResponseEntity;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.*;
+
+@DisplayName("SquadHoursService - horas do Jira por dia (painel Acompanhamento)")
+class SquadHoursServiceTest {
+
+    // Quinta 10/12/2026: os 5 dias úteis anteriores são qui 03, sex 04, seg 07, ter 08 e qua 09.
+    private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 10, 9, 0);
+    private static final LocalDate WIN_FROM = LocalDate.of(2026, 11, 26);
+    private static final LocalDate WIN_TO = LocalDate.of(2026, 12, 9);
+
+    @Mock SquadRepository squadRepository;
+    @Mock SquadMemberRepository squadMemberRepository;
+    @Mock SquadMemberExclusionRepository exclusionRepository;
+    @Mock ProjectMemberRoleRepository projectMemberRoleRepository;
+    @Mock UserJiraConfigRepository userJiraConfigRepository;
+    @Mock JiraService jiraService;
+    @Mock SquadWorklogStore store;
+    @Mock SquadWorklogDayRepository dayRepository;
+    @Mock SquadWorklogSyncRepository syncRepository;
+
+    SquadHoursService service;
+    Squad squad;
+
+    @BeforeEach
+    void setup() {
+        MockitoAnnotations.openMocks(this);
+        service = new SquadHoursService(squadRepository, squadMemberRepository, exclusionRepository,
+                projectMemberRoleRepository, userJiraConfigRepository, jiraService, store, dayRepository, syncRepository,
+                new ObjectMapper(), "America/Sao_Paulo", 30);
+        squad = Squad.builder().id("SQ1").name("Squad Um").jiraProjectKey("DDWMISSI").jiraDomain("jira.x").build();
+        when(squadRepository.findAll()).thenReturn(List.of(squad));
+        when(exclusionRepository.findBySquadId("SQ1")).thenReturn(List.of());
+        when(squadMemberRepository.findBySquadIdOrderByDisplayNameAsc("SQ1")).thenReturn(List.of(
+                member("zeca", "Zeca Souza", 6.0),
+                member("ana", "Ana Lima", null),
+                member("beto", "Álvaro Beto", 8.0)));
+    }
+
+    private static SquadMember member(String acc, String name, Double cap) {
+        return SquadMember.builder().jiraAccountId(acc).displayName(name).capacityHoursPerDay(cap).build();
+    }
+
+    private static SquadWorklogDay row(String author, String day, int hours, String issue) {
+        return SquadWorklogDay.builder().squadId("SQ1").workDay(LocalDate.parse(day)).authorId(author).authorName(author)
+                .issueKey(issue).seconds(hours * 3600L).build();
+    }
+
+    private static SquadWorklogSync freshSync() {
+        return SquadWorklogSync.builder().squadId("SQ1").status(SquadWorklogSync.OK).syncedAt(NOW.minusMinutes(5))
+                .windowFrom(WIN_FROM).windowTo(WIN_TO).lastAttemptAt(NOW.minusMinutes(5)).build();
+    }
+
+    // ---------- calendário e regras ----------
+
+    @Test
+    @DisplayName("Os dias úteis pulam fim de semana e deixam o dia de hoje de fora")
+    void lastBusinessDays() {
+        assertEquals(List.of(LocalDate.of(2026, 12, 7), LocalDate.of(2026, 12, 8), LocalDate.of(2026, 12, 9),
+                LocalDate.of(2026, 12, 10), LocalDate.of(2026, 12, 11)),
+                SquadHoursService.lastBusinessDays(LocalDate.of(2026, 12, 14), 5)); // segunda: de seg a sex da semana anterior
+        assertEquals(LocalDate.of(2026, 12, 9), SquadHoursService.lastBusinessDays(LocalDate.of(2026, 12, 10), 1).get(0));
+    }
+
+    @Test
+    @DisplayName("Hábito descreve o padrão sem pontuar; lacuna conta 0h seguidos até o último dia")
+    void habitAndStreak() {
+        assertEquals("DAILY", SquadHoursService.habitOf(List.of(6.0, 7.0, 6.0, 8.0, 6.0)));
+        assertEquals("DAILY", SquadHoursService.habitOf(List.of(6.0, 0.0, 6.0, 8.0, 6.0)));
+        assertEquals("BATCH", SquadHoursService.habitOf(List.of(0.0, 0.0, 0.0, 0.0, 30.0)));
+        assertEquals("IRREGULAR", SquadHoursService.habitOf(List.of(6.0, 0.0, 6.0, 0.0, 6.0)));
+        assertEquals("NONE", SquadHoursService.habitOf(List.of(0.0, 0.0, 0.0, 0.0, 0.0)));
+        assertEquals("UNKNOWN", SquadHoursService.habitOf(java.util.Arrays.asList(null, null)));
+        assertEquals(2, SquadHoursService.zeroStreak(List.of(6.0, 0.0, 6.0, 0.0, 0.0)));
+        assertEquals(0, SquadHoursService.zeroStreak(List.of(0.0, 6.0)));
+    }
+
+    // ---------- leitura do Jira ----------
+
+    private static String wl(String account, String name, String started, int seconds) {
+        return "{\"author\":{\"accountId\":\"" + account + "\",\"displayName\":\"" + name + "\"},\"started\":\"" + started
+                + "\",\"timeSpentSeconds\":" + seconds + "}";
+    }
+
+    private static String issue(String key, String type, int total, String... worklogs) {
+        return "{\"key\":\"" + key + "\",\"fields\":{\"issuetype\":{\"name\":\"" + type + "\"},\"worklog\":{\"total\":" + total
+                + ",\"worklogs\":[" + String.join(",", worklogs) + "]}}}";
+    }
+
+    @Test
+    @DisplayName("Soma por dia, pessoa e tarefa; ignora lançamento fora da janela; lê todos os lançamentos quando a busca trouxe só parte")
+    void fetchRowsAggregatesAndReadsTruncatedWorklogs() throws Exception {
+        String body = "{\"total\":2,\"issues\":["
+                + issue("DDW-1", "Bug", 3,
+                        wl("W1", "Wanderson", "2026-12-09T10:00:00.000-0300", 3600),
+                        wl("w1", "Wanderson", "2026-12-09T15:00:00.000-0300", 7200),
+                        wl("w1", "Wanderson", "2026-11-01T10:00:00.000-0300", 3600)) // fora da janela
+                + "," + issue("DDW-2", "Story", 25, wl("h1", "Helen", "2026-12-08T10:00:00.000-0300", 3600))
+                + "]}";
+        when(jiraService.searchIssues(any())).thenReturn(ResponseEntity.ok(body));
+        var more = new ObjectMapper().readTree("[" + wl("h1", "Helen", "2026-12-08T10:00:00.000-0300", 3600) + ","
+                + wl("h1", "Helen", "2026-12-08T16:00:00.000-0300", 3600) + "]");
+        when(jiraService.listWorklogs("jira.x", "tok", "DDW-2")).thenReturn(List.of(more.get(0), more.get(1)));
+
+        var rows = service.fetchRows(new SquadHoursService.Credentials("jira.x", "tok"), "DDWMISSI", WIN_FROM, WIN_TO);
+
+        assertEquals(2, rows.size());
+        var w = rows.stream().filter(r -> r.authorId().equals("w1")).findFirst().orElseThrow();
+        assertEquals(LocalDate.of(2026, 12, 9), w.day());
+        assertEquals(3 * 3600, w.seconds());
+        assertEquals("Bug", w.issueType());
+        var h = rows.stream().filter(r -> r.authorId().equals("h1")).findFirst().orElseThrow();
+        assertEquals(2 * 3600, h.seconds()); // veio da leitura completa, não do trecho da busca
+        verify(jiraService).listWorklogs("jira.x", "tok", "DDW-2");
+        verify(jiraService, never()).listWorklogs(anyString(), anyString(), eq("DDW-1"));
+    }
+
+    @Test
+    @DisplayName("Falha do Jira registra a falha, preserva o dado antigo e relança")
+    void refreshFailureIsRecorded() {
+        when(jiraService.searchIssues(any())).thenReturn(ResponseEntity.status(401).body("{}"));
+        assertThrows(IllegalStateException.class,
+                () -> service.refreshSquad(squad, new SquadHoursService.Credentials("jira.x", "tok"), WIN_FROM, WIN_TO));
+        verify(store).markFailure(eq("SQ1"), any(), anyString());
+        verify(store, never()).replaceWindow(any(), any(), any(), any(), any());
+    }
+
+    // ---------- visão do gestor ----------
+
+    @Test
+    @DisplayName("Dado fresco: não chama o Jira; pessoas em ordem alfabética, 0h de verdade, capacidade e quem está fora do cadastro")
+    void overviewFromFreshData() {
+        when(syncRepository.findById("SQ1")).thenReturn(Optional.of(freshSync()));
+        when(dayRepository.findBySquadIdAndWorkDayBetween(eq("SQ1"), any(), any())).thenReturn(List.of(
+                row("zeca", "2026-12-09", 6, "DDW-1"), row("zeca", "2026-12-08", 6, "DDW-1"),
+                row("ana", "2026-12-09", 3, "DDW-2"), row("ana", "2026-12-09", 2, "DDW-3"),
+                row("estranho", "2026-12-09", 4, "DDW-2"), // não está no cadastro
+                row("ana", "2026-11-26", 9, "DDW-9")));    // fora dos 5 dias pedidos
+
+        AcompanhamentoDto dto = service.overview(List.of("SQ1"), "lider", 5, NOW);
+
+        verifyNoInteractions(jiraService);
+        assertEquals(List.of("2026-12-03", "2026-12-04", "2026-12-07", "2026-12-08", "2026-12-09"), dto.days());
+        var sq = dto.squads().get(0);
+        assertEquals("OK", sq.status());
+        assertEquals(List.of("Álvaro Beto", "Ana Lima", "Zeca Souza"), sq.people().stream().map(p -> p.name()).toList());
+        var ana = sq.people().get(1);
+        assertEquals(List.of(0.0, 0.0, 0.0, 0.0, 5.0), ana.hours());
+        assertEquals(5.0, ana.total());
+        assertNull(ana.capacityHoursPerDay());
+        assertEquals("BATCH", ana.habit());
+        var zeca = sq.people().get(2);
+        assertEquals(6.0, zeca.capacityHoursPerDay());
+        assertEquals(0, zeca.zeroStreak());
+        var beto = sq.people().get(0);
+        assertEquals(5, beto.zeroStreak());
+        assertEquals("NONE", beto.habit());
+        assertNotNull(sq.outsiders());
+        assertEquals(4.0, sq.outsiders().totalHours());
+        assertEquals("estranho", sq.outsiders().people().get(0).name());
+    }
+
+    @Test
+    @DisplayName("Quem foi excluído do time não conta nem como fora do cadastro")
+    void excludedAreIgnored() {
+        when(exclusionRepository.findBySquadId("SQ1")).thenReturn(List.of(SquadMemberExclusion.builder().jiraAccountId("saiu").build()));
+        when(syncRepository.findById("SQ1")).thenReturn(Optional.of(freshSync()));
+        when(dayRepository.findBySquadIdAndWorkDayBetween(eq("SQ1"), any(), any())).thenReturn(List.of(row("saiu", "2026-12-09", 8, "DDW-1")));
+
+        var sq = service.overview(List.of("SQ1"), "lider", 5, NOW).squads().get(0);
+
+        assertNull(sq.outsiders());
+    }
+
+    @Test
+    @DisplayName("Sem token e sem dado: status NO_TOKEN e horas nulas, nunca 0h")
+    void noTokenNoDataIsUnknownNotZero() {
+        when(syncRepository.findById("SQ1")).thenReturn(Optional.empty());
+        when(projectMemberRoleRepository.findByProjectId("DDWMISSI")).thenReturn(List.of(
+                ProjectMemberRole.builder().userId("lider").isLeadership(true).build()));
+        when(userJiraConfigRepository.findById(anyString())).thenReturn(Optional.empty());
+
+        var sq = service.overview(List.of("SQ1"), "lider", 5, NOW).squads().get(0);
+
+        assertEquals("NO_TOKEN", sq.status());
+        assertNull(sq.asOf());
+        assertEquals(5, sq.people().get(0).hours().size());
+        assertTrue(sq.people().stream().allMatch(p -> p.hours().stream().allMatch(java.util.Objects::isNull)));
+        assertTrue(sq.people().stream().allMatch(p -> "UNKNOWN".equals(p.habit())));
+        verifyNoInteractions(jiraService);
+    }
+
+    @Test
+    @DisplayName("Jira falha com dado antigo: STALE, mostra o último dado e a hora dele")
+    void staleKeepsOldData() {
+        SquadWorklogSync old = SquadWorklogSync.builder().squadId("SQ1").status(SquadWorklogSync.OK)
+                .syncedAt(NOW.minusHours(5)).windowFrom(WIN_FROM).windowTo(WIN_TO).build();
+        when(syncRepository.findById("SQ1")).thenReturn(Optional.of(old));
+        when(projectMemberRoleRepository.findByProjectId("DDWMISSI")).thenReturn(List.of(
+                ProjectMemberRole.builder().userId("lider").isLeadership(true).build()));
+        UserJiraConfig cfg = new UserJiraConfig();
+        cfg.setToken("tok");
+        when(userJiraConfigRepository.findById("lider")).thenReturn(Optional.of(cfg));
+        when(jiraService.searchIssues(any())).thenReturn(ResponseEntity.status(500).body("{}"));
+        when(dayRepository.findBySquadIdAndWorkDayBetween(eq("SQ1"), any(), any())).thenReturn(List.of(row("zeca", "2026-12-09", 6, "DDW-1")));
+
+        var sq = service.overview(List.of("SQ1"), "lider", 5, NOW).squads().get(0);
+
+        assertEquals("STALE", sq.status());
+        assertNotNull(sq.asOf());
+        assertNotNull(sq.message());
+        assertEquals(6.0, sq.people().get(2).hours().get(4));
+    }
+
+    @Test
+    @DisplayName("Dia fora da janela da última leitura fica nulo, não 0h")
+    void daysOutsideCoverageAreUnknown() {
+        SquadWorklogSync old = SquadWorklogSync.builder().squadId("SQ1").status(SquadWorklogSync.OK)
+                .syncedAt(NOW.minusHours(30)).windowFrom(WIN_FROM.minusDays(1)).windowTo(LocalDate.of(2026, 12, 8)).build();
+        when(syncRepository.findById("SQ1")).thenReturn(Optional.of(old));
+        when(projectMemberRoleRepository.findByProjectId("DDWMISSI")).thenReturn(List.of());
+        when(userJiraConfigRepository.findById(anyString())).thenReturn(Optional.empty());
+        when(dayRepository.findBySquadIdAndWorkDayBetween(eq("SQ1"), any(), any())).thenReturn(List.of());
+
+        var ana = service.overview(List.of("SQ1"), "lider", 5, NOW).squads().get(0).people().get(1);
+
+        assertEquals(0.0, ana.hours().get(3));
+        assertNull(ana.hours().get(4)); // 09/12 ainda não foi lido
+    }
+
+    @Test
+    @DisplayName("Squad que o chamador não lidera não aparece; sem projeto do Jira avisa; id repetido não duplica")
+    void onlyRequestedSquads() {
+        Squad noJira = Squad.builder().id("SQ2").name("Sem Jira").build();
+        when(squadRepository.findAll()).thenReturn(List.of(squad, noJira, Squad.builder().id("SQ3").name("Outra").jiraProjectKey("OUT").build()));
+        when(squadMemberRepository.findBySquadIdOrderByDisplayNameAsc("SQ2")).thenReturn(List.of());
+        when(exclusionRepository.findBySquadId("SQ2")).thenReturn(List.of());
+        when(syncRepository.findById("SQ1")).thenReturn(Optional.of(freshSync()));
+        when(dayRepository.findBySquadIdAndWorkDayBetween(eq("SQ1"), any(), any())).thenReturn(List.of());
+
+        var dto = service.overview(List.of("SQ1", "sq2", "SQ1"), "lider", 5, NOW);
+
+        assertEquals(List.of("SQ2", "SQ1"), dto.squads().stream().map(s -> s.squadId()).toList()); // Sem Jira < Squad Um
+        assertEquals("NO_JIRA", dto.squads().get(0).status());
+        verify(syncRepository, never()).findById("SQ3");
+    }
+
+    @Test
+    @DisplayName("Lista vazia de squads: resposta vazia, sem consultar nada")
+    void emptyWhenNoLeadership() {
+        var dto = service.overview(Set.of(), "ninguem", 5, NOW);
+        assertTrue(dto.squads().isEmpty());
+        verifyNoInteractions(jiraService, dayRepository);
+    }
+
+    @Test
+    @DisplayName("O token de quem abriu a tela vem primeiro; depois a liderança; quem sincroniza por último")
+    void credentialsOrder() {
+        Squad s = Squad.builder().id("SQ1").jiraProjectKey("K").syncOwnerUserId("owner").jiraDomain("jira.x").build();
+        UserJiraConfig callerCfg = new UserJiraConfig();
+        callerCfg.setToken("tok-caller");
+        UserJiraConfig leaderCfg = new UserJiraConfig();
+        leaderCfg.setToken("tok-lider");
+        when(userJiraConfigRepository.findById("caller")).thenReturn(Optional.of(callerCfg));
+        when(userJiraConfigRepository.findById("lider")).thenReturn(Optional.of(leaderCfg));
+
+        assertEquals("tok-caller", service.credentialsFor(s, Set.of("lider"), "caller").token());
+        assertEquals("tok-lider", service.credentialsFor(s, Set.of("lider"), null).token());
+        verify(userJiraConfigRepository, never()).findById("owner");
+        assertNull(service.credentialsFor(s, Set.of(), "ninguem"));
+    }
+}

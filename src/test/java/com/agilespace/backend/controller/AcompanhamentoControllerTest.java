@@ -1,0 +1,92 @@
+package com.agilespace.backend.controller;
+
+import com.agilespace.backend.domain.User;
+import com.agilespace.backend.dto.AcompanhamentoDto;
+import com.agilespace.backend.dto.MembershipDto;
+import com.agilespace.backend.repository.UserRepository;
+import com.agilespace.backend.security.JwtAuthenticationFilter;
+import com.agilespace.backend.service.MembershipService;
+import com.agilespace.backend.service.SquadHoursService;
+import jakarta.servlet.http.HttpServletRequest;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.MockitoAnnotations;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.*;
+
+@DisplayName("AcompanhamentoController - horas do Jira por squad, só para liderança")
+class AcompanhamentoControllerTest {
+
+    @Mock UserRepository userRepository;
+    @Mock MembershipService membershipService;
+    @Mock SquadHoursService squadHoursService;
+    AcompanhamentoController controller;
+    HttpServletRequest request;
+
+    @BeforeEach
+    void setup() {
+        MockitoAnnotations.openMocks(this);
+        controller = new AcompanhamentoController(userRepository, membershipService, squadHoursService);
+        request = mock(HttpServletRequest.class);
+        when(request.getAttribute(JwtAuthenticationFilter.ATTR_USER_ID)).thenReturn("ana");
+        when(userRepository.findById("ana")).thenReturn(Optional.of(new User()));
+        when(squadHoursService.overview(any(), any(), anyInt())).thenReturn(new AcompanhamentoDto("t", "z", List.of(), List.of()));
+    }
+
+    private static MembershipDto membership(String squad, boolean leadership) {
+        return new MembershipDto(squad, squad, null, null, "Papel", "KEY", leadership, true, MembershipDto.SCOPE_SQUAD, "JIRA", List.of());
+    }
+
+    @Test
+    @DisplayName("Só as squads em que a pessoa tem liderança entram; a lista nunca vem de parâmetro")
+    @SuppressWarnings("unchecked")
+    void onlyLeadershipSquads() {
+        when(membershipService.membershipsOf(any())).thenReturn(List.of(
+                membership("SQ1", true), membership("SQ2", false), membership("SQ3", true)));
+
+        var resp = controller.acompanhamento(5, request);
+
+        assertEquals(HttpStatus.OK, resp.getStatusCode());
+        assertEquals("no-store", resp.getHeaders().getCacheControl());
+        ArgumentCaptor<Collection<String>> led = ArgumentCaptor.forClass(Collection.class);
+        verify(squadHoursService).overview(led.capture(), eq("ana"), eq(5));
+        assertEquals(List.of("SQ1", "SQ3"), List.copyOf(led.getValue()));
+    }
+
+    @Test
+    @DisplayName("Quem não lidera nada recebe lista vazia (a tela explica)")
+    @SuppressWarnings("unchecked")
+    void noLeadershipGetsEmptyList() {
+        when(membershipService.membershipsOf(any())).thenReturn(List.of(membership("SQ2", false)));
+
+        controller.acompanhamento(5, request);
+
+        ArgumentCaptor<Collection<String>> led = ArgumentCaptor.forClass(Collection.class);
+        verify(squadHoursService).overview(led.capture(), eq("ana"), eq(5));
+        assertTrue(led.getValue().isEmpty());
+    }
+
+    @Test
+    @DisplayName("Sessão inválida ou conta que não existe mais: 401")
+    void unauthorized() {
+        when(request.getAttribute(JwtAuthenticationFilter.ATTR_USER_ID)).thenReturn(null);
+        assertEquals(HttpStatus.UNAUTHORIZED, assertThrows(ResponseStatusException.class, () -> controller.acompanhamento(5, request)).getStatusCode());
+
+        when(request.getAttribute(JwtAuthenticationFilter.ATTR_USER_ID)).thenReturn("fantasma");
+        when(userRepository.findById("fantasma")).thenReturn(Optional.empty());
+        assertEquals(HttpStatus.UNAUTHORIZED, assertThrows(ResponseStatusException.class, () -> controller.acompanhamento(5, request)).getStatusCode());
+        verifyNoInteractions(membershipService);
+    }
+}

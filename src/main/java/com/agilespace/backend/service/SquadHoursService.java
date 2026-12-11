@@ -1,0 +1,524 @@
+package com.agilespace.backend.service;
+
+import com.agilespace.backend.domain.ProjectMemberRole;
+import com.agilespace.backend.domain.Squad;
+import com.agilespace.backend.domain.SquadMember;
+import com.agilespace.backend.domain.SquadMemberExclusion;
+import com.agilespace.backend.domain.SquadWorklogDay;
+import com.agilespace.backend.domain.SquadWorklogSync;
+import com.agilespace.backend.domain.UserJiraConfig;
+import com.agilespace.backend.dto.AcompanhamentoDto;
+import com.agilespace.backend.dto.AcompanhamentoDto.OutsiderView;
+import com.agilespace.backend.dto.AcompanhamentoDto.OutsidersView;
+import com.agilespace.backend.dto.AcompanhamentoDto.PersonView;
+import com.agilespace.backend.dto.AcompanhamentoDto.SquadView;
+import com.agilespace.backend.dto.JiraSearchRequest;
+import com.agilespace.backend.repository.ProjectMemberRoleRepository;
+import com.agilespace.backend.repository.SquadMemberExclusionRepository;
+import com.agilespace.backend.repository.SquadMemberRepository;
+import com.agilespace.backend.repository.SquadRepository;
+import com.agilespace.backend.repository.SquadWorklogDayRepository;
+import com.agilespace.backend.repository.SquadWorklogSyncRepository;
+import com.agilespace.backend.repository.UserJiraConfigRepository;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PreDestroy;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.ResponseEntity;
+import org.springframework.stereotype.Service;
+
+import java.text.Collator;
+import java.time.DayOfWeek;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.locks.ReentrantLock;
+
+/**
+ * Horas lançadas no Jira por dia, pessoa e tarefa: lê do Jira (JQL {@code worklogDate}), guarda em
+ * {@code squad_worklog_day} (V106) e monta a visão do gestor (painel Acompanhamento). O aviso diário
+ * ({@link JiraHoursDigestService}) usa a mesma leitura, então aviso e tela mostram os mesmos números.
+ *
+ * <p>Só lê o Jira, nunca escreve. Uma busca paginada por squad cobre a janela inteira (não uma por dia), e a tela só
+ * volta ao Jira quando o dado tem mais de {@code app.acompanhamento.refresh-ttl-minutes} (padrão 30). O dia de hoje
+ * nunca entra: lançamentos do dia ainda estão abertos. Sem calendário de feriados (só sábado e domingo).
+ */
+@Service
+@Slf4j
+public class SquadHoursService {
+
+    static final int PAGE_SIZE = 100;
+    static final int MAX_PAGES = 20;
+    /** Quantos dias úteis a leitura cobre sempre, para a tela de 5 ou 10 dias e o aviso usarem o mesmo dado. */
+    public static final int WINDOW_BUSINESS_DAYS = 10;
+    public static final int MAX_DAYS = 10;
+
+    /** Uma linha de horas: pessoa, tarefa e dia. */
+    public record WorklogRow(LocalDate day, String authorId, String authorName, String issueKey, String issueType, long seconds) { }
+
+    /** Quem consulta o Jira: domínio e token. */
+    public record Credentials(String domain, String token) { }
+
+    private final SquadRepository squadRepository;
+    private final SquadMemberRepository squadMemberRepository;
+    private final SquadMemberExclusionRepository exclusionRepository;
+    private final ProjectMemberRoleRepository projectMemberRoleRepository;
+    private final UserJiraConfigRepository userJiraConfigRepository;
+    private final JiraService jiraService;
+    private final SquadWorklogStore store;
+    private final SquadWorklogDayRepository dayRepository;
+    private final SquadWorklogSyncRepository syncRepository;
+    private final ObjectMapper objectMapper;
+    private final ZoneId zone;
+    private final long ttlMinutes;
+    private final Map<String, ReentrantLock> locks = new ConcurrentHashMap<>();
+    private final ExecutorService pool = Executors.newFixedThreadPool(3, r -> {
+        Thread t = new Thread(r, "acompanhamento-jira");
+        t.setDaemon(true);
+        return t;
+    });
+
+    @Autowired
+    public SquadHoursService(SquadRepository squadRepository,
+                             SquadMemberRepository squadMemberRepository,
+                             SquadMemberExclusionRepository exclusionRepository,
+                             ProjectMemberRoleRepository projectMemberRoleRepository,
+                             UserJiraConfigRepository userJiraConfigRepository,
+                             JiraService jiraService,
+                             SquadWorklogStore store,
+                             SquadWorklogDayRepository dayRepository,
+                             SquadWorklogSyncRepository syncRepository,
+                             ObjectMapper objectMapper,
+                             @Value("${app.jira-hours-digest.zone:America/Sao_Paulo}") String zone,
+                             @Value("${app.acompanhamento.refresh-ttl-minutes:30}") long ttlMinutes) {
+        this.squadRepository = squadRepository;
+        this.squadMemberRepository = squadMemberRepository;
+        this.exclusionRepository = exclusionRepository;
+        this.projectMemberRoleRepository = projectMemberRoleRepository;
+        this.userJiraConfigRepository = userJiraConfigRepository;
+        this.jiraService = jiraService;
+        this.store = store;
+        this.dayRepository = dayRepository;
+        this.syncRepository = syncRepository;
+        this.objectMapper = objectMapper;
+        this.zone = ZoneId.of(zone);
+        this.ttlMinutes = Math.max(1, ttlMinutes);
+    }
+
+    @PreDestroy
+    void shutdown() {
+        pool.shutdownNow();
+    }
+
+    // ---------- calendário ----------
+
+    public static boolean isBusinessDay(LocalDate day) {
+        return day.getDayOfWeek() != DayOfWeek.SATURDAY && day.getDayOfWeek() != DayOfWeek.SUNDAY;
+    }
+
+    /** Os {@code n} dias úteis anteriores a {@code today} (hoje fica de fora), do mais antigo ao mais recente. */
+    public static List<LocalDate> lastBusinessDays(LocalDate today, int n) {
+        List<LocalDate> out = new ArrayList<>();
+        LocalDate d = today.minusDays(1);
+        while (out.size() < n) {
+            if (isBusinessDay(d)) out.add(0, d);
+            d = d.minusDays(1);
+        }
+        return out;
+    }
+
+    /** O Jira manda "2026-12-09T10:00:00.000-0300"; vira a data no fuso do portal. */
+    public static LocalDate startedDay(String started, ZoneId zone) {
+        if (started == null || started.isBlank()) return null;
+        try {
+            return OffsetDateTime.parse(started, DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSZ"))
+                    .atZoneSameInstant(zone).toLocalDate();
+        } catch (DateTimeParseException ignored) {
+            try {
+                return Instant.parse(started).atZone(zone).toLocalDate();
+            } catch (DateTimeParseException e) {
+                return null;
+            }
+        }
+    }
+
+    // ---------- leitura do Jira ----------
+
+    /**
+     * Lê do Jira as horas entre {@code from} e {@code to} (inclusive), troca a janela guardada e devolve as linhas.
+     * Se falhar, registra a falha (sem apagar o dado antigo) e relança.
+     */
+    public List<WorklogRow> refreshSquad(Squad squad, Credentials creds, LocalDate from, LocalDate to) {
+        LocalDateTime now = LocalDateTime.now(zone);
+        try {
+            List<WorklogRow> rows = fetchRows(creds, squad.getJiraProjectKey(), from, to);
+            store.replaceWindow(squad.getId(), from, to, rows, now);
+            return rows;
+        } catch (RuntimeException e) {
+            try {
+                store.markFailure(squad.getId(), now, e.getMessage());
+            } catch (RuntimeException inner) {
+                log.warn("[acompanhamento] não consegui registrar a falha de {}: {}", squad.getId(), inner.getMessage());
+            }
+            throw e;
+        }
+    }
+
+    List<WorklogRow> fetchRows(Credentials creds, String projectKey, LocalDate from, LocalDate to) {
+        // O worklogDate do Jira usa o fuso de quem consulta: alarga um dia para cada lado e filtra pelo "started" abaixo.
+        String jql = "project = \"" + projectKey.replace("\"", "") + "\" AND worklogDate >= \"" + from.minusDays(1)
+                + "\" AND worklogDate <= \"" + to.plusDays(1) + "\"";
+        Map<String, WorklogRow> acc = new LinkedHashMap<>();
+        int startAt = 0;
+        int total = Integer.MAX_VALUE;
+        int page = 0;
+        for (; page < MAX_PAGES && startAt < total; page++) {
+            JiraSearchRequest req = new JiraSearchRequest();
+            req.setDomain(creds.domain());
+            req.setToken(creds.token());
+            req.setJql(jql);
+            req.setMaxResults(PAGE_SIZE);
+            req.setStartAt(startAt);
+            req.setFields(List.of("worklog", "issuetype"));
+            ResponseEntity<String> resp = jiraService.searchIssues(req);
+            if (!resp.getStatusCode().is2xxSuccessful()) {
+                throw new IllegalStateException("O Jira respondeu " + resp.getStatusCode().value());
+            }
+            JsonNode root;
+            try {
+                root = objectMapper.readTree(resp.getBody());
+            } catch (Exception e) {
+                throw new IllegalStateException("Resposta inválida do Jira", e);
+            }
+            total = root.path("total").asInt(0);
+            JsonNode issues = root.path("issues");
+            if (!issues.isArray() || issues.isEmpty()) break;
+            for (JsonNode issue : issues) {
+                String key = issue.path("key").asText("");
+                JsonNode fields = issue.path("fields");
+                String type = fields.path("issuetype").path("name").asText(null);
+                JsonNode wlNode = fields.path("worklog");
+                JsonNode worklogs = wlNode.path("worklogs");
+                // A busca devolve só os primeiros 20 lançamentos de cada tarefa: se há mais, lê todos (senão subconta).
+                int declared = wlNode.path("total").asInt(worklogs.size());
+                if (declared > worklogs.size() && !key.isBlank()) {
+                    List<JsonNode> all = jiraService.listWorklogs(creds.domain(), creds.token(), key);
+                    addWorklogs(all, key, type, from, to, acc);
+                } else {
+                    List<JsonNode> list = new ArrayList<>();
+                    worklogs.forEach(list::add);
+                    addWorklogs(list, key, type, from, to, acc);
+                }
+            }
+            startAt += issues.size();
+        }
+        if (startAt < total) {
+            log.warn("[acompanhamento] {}: {} de {} tarefas lidas (limite de {} páginas); as horas podem estar incompletas.",
+                    projectKey, startAt, total, MAX_PAGES);
+        }
+        return new ArrayList<>(acc.values());
+    }
+
+    void addWorklogs(List<JsonNode> worklogs, String issueKey, String issueType, LocalDate from, LocalDate to, Map<String, WorklogRow> into) {
+        for (JsonNode wl : worklogs) {
+            LocalDate day = startedDay(wl.path("started").asText(""), zone);
+            if (day == null || day.isBefore(from) || day.isAfter(to)) continue;
+            JsonNode a = wl.path("author");
+            String id = firstNonBlank(a.path("accountId").asText(""), a.path("key").asText(""), a.path("name").asText(""));
+            if (id.isBlank()) continue;
+            String authorId = id.toLowerCase(Locale.ROOT);
+            String name = firstNonBlank(a.path("displayName").asText(""), id);
+            long seconds = wl.path("timeSpentSeconds").asLong(0);
+            String k = day + "|" + authorId + "|" + issueKey;
+            WorklogRow prev = into.get(k);
+            into.put(k, prev == null
+                    ? new WorklogRow(day, authorId, name, issueKey, issueType, seconds)
+                    : new WorklogRow(day, authorId, prev.authorName(), issueKey, issueType, prev.seconds() + seconds));
+        }
+    }
+
+    // ---------- credenciais ----------
+
+    /**
+     * Quem consulta o Jira: primeiro {@code preferredUserId} (quem abriu a tela), depois quem sincroniza a squad se for
+     * da liderança, depois a liderança, e só por último quem sincroniza. Quem aparece nas horas não precisa de token.
+     */
+    public Credentials credentialsFor(Squad squad, Set<String> leaders, String preferredUserId) {
+        List<String> candidates = new ArrayList<>();
+        if (preferredUserId != null && !preferredUserId.isBlank()) candidates.add(preferredUserId);
+        String owner = squad.getSyncOwnerUserId();
+        if (owner != null && leaders.contains(owner) && !candidates.contains(owner)) candidates.add(owner);
+        for (String l : leaders) if (!candidates.contains(l)) candidates.add(l);
+        if (owner != null && !candidates.contains(owner)) candidates.add(owner);
+        for (String uid : candidates) {
+            UserJiraConfig c = userJiraConfigRepository.findById(uid).orElse(null);
+            if (c == null || c.getToken() == null || c.getToken().isBlank()) continue;
+            String domain = c.getDomain() != null && !c.getDomain().isBlank() ? c.getDomain() : squad.getJiraDomain();
+            if (domain == null || domain.isBlank()) continue;
+            return new Credentials(domain, c.getToken());
+        }
+        return null;
+    }
+
+    public Set<String> leadershipUserIds(Squad squad) {
+        Set<String> ids = new LinkedHashSet<>();
+        for (ProjectMemberRole r : projectMemberRoleRepository.findByProjectId(squad.getJiraProjectKey())) {
+            if (r.isLeadership() && r.getUserId() != null && !r.getUserId().isBlank()) ids.add(r.getUserId());
+        }
+        return ids;
+    }
+
+    // ---------- visão do gestor ----------
+
+    /**
+     * Monta a resposta para as squads em que a pessoa é liderança. {@code ledSquadIds} vem da autorização (vínculos com
+     * liderança); aqui não se decide permissão. Atualiza do Jira só as squads com dado velho, em paralelo.
+     */
+    public AcompanhamentoDto overview(Collection<String> ledSquadIds, String callerUserId, int daysRequested) {
+        return overview(ledSquadIds, callerUserId, daysRequested, LocalDateTime.now(zone));
+    }
+
+    AcompanhamentoDto overview(Collection<String> ledSquadIds, String callerUserId, int daysRequested, LocalDateTime nowLocal) {
+        int n = Math.max(1, Math.min(MAX_DAYS, daysRequested));
+        LocalDate today = nowLocal.toLocalDate();
+        List<LocalDate> days = lastBusinessDays(today, n);
+        List<LocalDate> window = lastBusinessDays(today, WINDOW_BUSINESS_DAYS);
+
+        List<Squad> squads = resolveSquads(ledSquadIds);
+        List<CompletableFuture<SquadView>> futures = new ArrayList<>();
+        for (Squad s : squads) {
+            futures.add(CompletableFuture.supplyAsync(() -> viewOf(s, callerUserId, days, window, nowLocal), pool));
+        }
+        List<SquadView> views = new ArrayList<>();
+        for (int i = 0; i < futures.size(); i++) {
+            try {
+                views.add(futures.get(i).join());
+            } catch (RuntimeException e) {
+                Squad s = squads.get(i);
+                log.error("[acompanhamento] falha em {}: {}", s.getId(), e.getMessage());
+                views.add(new SquadView(s.getId(), s.getName(), s.getJiraProjectKey(), "ERROR", null,
+                        "Não foi possível montar esta squad agora. Tente de novo em instantes.", List.of(), null));
+            }
+        }
+        views.sort(Comparator.comparing(v -> v.name() == null ? v.squadId() : v.name(), collator()));
+        return new AcompanhamentoDto(nowLocal.atZone(zone).toOffsetDateTime().toString(), zone.getId(),
+                days.stream().map(LocalDate::toString).toList(), views);
+    }
+
+    private List<Squad> resolveSquads(Collection<String> ids) {
+        if (ids == null || ids.isEmpty()) return List.of();
+        List<Squad> all = squadRepository.findAll();
+        List<Squad> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (String id : ids) {
+            if (id == null || id.isBlank()) continue;
+            Squad found = all.stream().filter(s -> id.equalsIgnoreCase(s.getId())).findFirst()
+                    .orElseGet(() -> all.stream().filter(s -> id.equalsIgnoreCase(s.getJiraProjectKey())).findFirst().orElse(null));
+            if (found != null && seen.add(found.getId())) out.add(found);
+        }
+        return out;
+    }
+
+    private SquadView viewOf(Squad squad, String callerUserId, List<LocalDate> days, List<LocalDate> window, LocalDateTime now) {
+        List<SquadMember> roster = rosterOf(squad);
+        if (squad.getJiraProjectKey() == null || squad.getJiraProjectKey().isBlank()) {
+            return new SquadView(squad.getId(), squad.getName(), null, "NO_JIRA", null,
+                    "Esta squad ainda não tem projeto do Jira configurado.", people(roster, null, days, null, null), null);
+        }
+        LocalDate winFrom = window.get(0);
+        LocalDate winTo = window.get(window.size() - 1);
+        String status = "OK";
+        String message = null;
+
+        SquadWorklogSync sync = syncRepository.findById(squad.getId()).orElse(null);
+        if (!isFresh(sync, winFrom, winTo, now)) {
+            ReentrantLock lock = locks.computeIfAbsent(squad.getId(), k -> new ReentrantLock());
+            if (!lock.tryLock()) {
+                status = "REFRESHING";
+                message = "Outra pessoa está atualizando esta squad. Tente de novo em instantes.";
+            } else {
+                try {
+                    Credentials creds = credentialsFor(squad, leadershipUserIds(squad), callerUserId);
+                    if (creds == null) {
+                        status = "NO_TOKEN";
+                        message = "Ninguém da liderança desta squad tem o token do Jira cadastrado em Configurações.";
+                    } else {
+                        try {
+                            refreshSquad(squad, creds, winFrom, winTo);
+                        } catch (RuntimeException e) {
+                            log.warn("[acompanhamento] {} não atualizou: {}", squad.getId(), e.getMessage());
+                            status = "ERROR";
+                            message = "Não consegui ler o Jira agora. Verifique o token em Configurações e tente de novo.";
+                        }
+                    }
+                } finally {
+                    lock.unlock();
+                }
+            }
+            sync = syncRepository.findById(squad.getId()).orElse(null);
+        }
+
+        boolean known = sync != null && sync.getSyncedAt() != null && sync.getWindowFrom() != null && sync.getWindowTo() != null;
+        String asOf = known ? sync.getSyncedAt().atZone(zone).toOffsetDateTime().toString() : null;
+        // Dado antigo ainda vale, mas a tela precisa saber que ele está velho.
+        if (known && !"OK".equals(status)) status = "STALE";
+        if (!known) {
+            if ("OK".equals(status)) status = "ERROR";
+            return new SquadView(squad.getId(), squad.getName(), squad.getJiraProjectKey(), status, null,
+                    message != null ? message : "As horas desta squad ainda não foram lidas do Jira.", people(roster, null, days, null, null), null);
+        }
+
+        List<SquadWorklogDay> rows = dayRepository.findBySquadIdAndWorkDayBetween(squad.getId(), days.get(0), days.get(days.size() - 1));
+        Set<String> excluded = excludedIds(squad.getId());
+        return new SquadView(squad.getId(), squad.getName(), squad.getJiraProjectKey(), status, asOf, message,
+                people(roster, rows, days, sync.getWindowFrom(), sync.getWindowTo()), outsiders(roster, excluded, rows));
+    }
+
+    private boolean isFresh(SquadWorklogSync sync, LocalDate winFrom, LocalDate winTo, LocalDateTime now) {
+        if (sync == null || sync.getSyncedAt() == null || !SquadWorklogSync.OK.equals(sync.getStatus())) return false;
+        if (sync.getWindowFrom() == null || sync.getWindowTo() == null) return false;
+        if (sync.getWindowFrom().isAfter(winFrom) || sync.getWindowTo().isBefore(winTo)) return false;
+        return sync.getSyncedAt().plusMinutes(ttlMinutes).isAfter(now);
+    }
+
+    private Set<String> excludedIds(String squadId) {
+        Set<String> excluded = new HashSet<>();
+        for (SquadMemberExclusion e : exclusionRepository.findBySquadId(squadId)) {
+            if (e.getJiraAccountId() != null) excluded.add(e.getJiraAccountId().toLowerCase(Locale.ROOT));
+        }
+        return excluded;
+    }
+
+    /** Pessoas do roster (com conta do Jira, sem as excluídas) em ordem alfabética. */
+    List<SquadMember> rosterOf(Squad squad) {
+        Set<String> excluded = excludedIds(squad.getId());
+        List<SquadMember> out = new ArrayList<>();
+        for (SquadMember m : squadMemberRepository.findBySquadIdOrderByDisplayNameAsc(squad.getId())) {
+            String acc = m.getJiraAccountId() == null ? "" : m.getJiraAccountId().toLowerCase(Locale.ROOT);
+            if (acc.isBlank() || excluded.contains(acc)) continue;
+            out.add(m);
+        }
+        out.sort(Comparator.comparing(SquadHoursService::displayName, collator()));
+        return out;
+    }
+
+    /**
+     * {@code rows == null}: dado não lido; as horas ficam nulas (a tela mostra "—", nunca 0h). Dia fora da janela que a
+     * última leitura cobriu também fica nulo.
+     */
+    private List<PersonView> people(List<SquadMember> roster, List<SquadWorklogDay> rows, List<LocalDate> days,
+                                    LocalDate covFrom, LocalDate covTo) {
+        Map<String, Map<LocalDate, Long>> byAuthor = new LinkedHashMap<>();
+        if (rows != null) {
+            for (SquadWorklogDay r : rows) {
+                byAuthor.computeIfAbsent(r.getAuthorId(), k -> new LinkedHashMap<>()).merge(r.getWorkDay(), r.getSeconds(), Long::sum);
+            }
+        }
+        List<PersonView> out = new ArrayList<>();
+        for (SquadMember m : roster) {
+            Double cap = m.getCapacityHoursPerDay() != null ? m.getCapacityHoursPerDay() : m.getSystemCalculatedCapacityHoursPerDay();
+            if (cap != null && cap <= 0) cap = null;
+            if (rows == null) {
+                out.add(new PersonView(m.getJiraAccountId(), displayName(m), cap, nulls(days.size()), 0, "UNKNOWN", 0));
+                continue;
+            }
+            Map<LocalDate, Long> mine = byAuthor.getOrDefault(m.getJiraAccountId().toLowerCase(Locale.ROOT), Map.of());
+            List<Double> hours = new ArrayList<>();
+            for (LocalDate d : days) {
+                boolean covered = !d.isBefore(covFrom) && !d.isAfter(covTo);
+                hours.add(covered ? round(mine.getOrDefault(d, 0L) / 3600.0) : null);
+            }
+            double total = round(hours.stream().filter(java.util.Objects::nonNull).mapToDouble(Double::doubleValue).sum());
+            out.add(new PersonView(m.getJiraAccountId(), displayName(m), cap, hours, total, habitOf(hours), zeroStreak(hours)));
+        }
+        return out;
+    }
+
+    private OutsidersView outsiders(List<SquadMember> roster, Set<String> excluded, List<SquadWorklogDay> rows) {
+        Set<String> inRoster = new HashSet<>();
+        for (SquadMember m : roster) inRoster.add(m.getJiraAccountId().toLowerCase(Locale.ROOT));
+        Map<String, Double> hours = new LinkedHashMap<>();
+        Map<String, String> names = new LinkedHashMap<>();
+        for (SquadWorklogDay r : rows) {
+            String id = r.getAuthorId();
+            if (inRoster.contains(id) || excluded.contains(id)) continue;
+            hours.merge(id, r.getSeconds() / 3600.0, Double::sum);
+            names.putIfAbsent(id, r.getAuthorName() == null || r.getAuthorName().isBlank() ? id : r.getAuthorName());
+        }
+        if (hours.isEmpty()) return null;
+        List<OutsiderView> list = new ArrayList<>();
+        hours.forEach((id, h) -> list.add(new OutsiderView(names.get(id), round(h))));
+        list.sort(Comparator.comparing(OutsiderView::name, collator()));
+        return new OutsidersView(round(list.stream().mapToDouble(OutsiderView::hours).sum()), list);
+    }
+
+    // ---------- regras de leitura (hábito e lacunas) ----------
+
+    /**
+     * Descreve o padrão sem pontuar: DAILY lança em pelo menos 80% dos dias; BATCH concentra tudo em até 2 dias (e é
+     * mais de 1 dia no período); IRREGULAR é o resto; NONE não lançou nada no período.
+     */
+    static String habitOf(List<Double> all) {
+        List<Double> hours = all.stream().filter(java.util.Objects::nonNull).toList();
+        int n = hours.size();
+        if (n == 0) return "UNKNOWN";
+        int withHours = (int) hours.stream().filter(h -> h > 0).count();
+        if (withHours == 0) return "NONE";
+        if (withHours >= Math.ceil(n * 0.8)) return "DAILY";
+        if (withHours <= 2 && n >= 4) return "BATCH";
+        return "IRREGULAR";
+    }
+
+    /** Dias úteis seguidos com 0h até o último dia da janela. */
+    static int zeroStreak(List<Double> hours) {
+        int streak = 0;
+        for (int i = hours.size() - 1; i >= 0 && hours.get(i) != null && hours.get(i) == 0; i--) streak++;
+        return streak;
+    }
+
+    private static List<Double> nulls(int n) {
+        List<Double> l = new ArrayList<>();
+        for (int i = 0; i < n; i++) l.add(null);
+        return l;
+    }
+
+    private static double round(double h) {
+        return Math.round(h * 100.0) / 100.0;
+    }
+
+    static String displayName(SquadMember m) {
+        return m.getDisplayName() != null && !m.getDisplayName().isBlank() ? m.getDisplayName() : m.getJiraAccountId();
+    }
+
+    /** Ordem alfabética do português (sem diferenciar acento nem caixa). */
+    public static Collator collator() {
+        Collator c = Collator.getInstance(new Locale("pt", "BR"));
+        c.setStrength(Collator.PRIMARY);
+        return c;
+    }
+
+    private static String firstNonBlank(String... values) {
+        for (String v : values) if (v != null && !v.isBlank()) return v;
+        return "";
+    }
+}

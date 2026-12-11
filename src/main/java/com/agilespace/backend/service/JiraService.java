@@ -854,6 +854,36 @@ public class JiraService {
         }
     }
 
+    /**
+     * Leitura: todos os lançamentos de horas da issue (a busca devolve só os primeiros 20 por issue). Pagina de 1000
+     * em 1000. Cada item traz {@code author}, {@code started} e {@code timeSpentSeconds}.
+     */
+    public List<JsonNode> listWorklogs(String domain, String token, String issueKey) {
+        String cleanDomain = cleanDomain(domain);
+        String key = assertIssueKey(issueKey);
+        List<JsonNode> out = new java.util.ArrayList<>();
+        int startAt = 0;
+        try {
+            for (int page = 0; page < 20; page++) {
+                URI uri = new URI("https://" + cleanDomain + "/rest/api/2/issue/" + key + "/worklog?startAt=" + startAt + "&maxResults=1000");
+                ResponseEntity<String> response = exchangeSecure(uri, new HttpEntity<>(bearerHeaders(token, cleanDomain)), String.class);
+                JsonNode root = objectMapper.readTree(response.getBody());
+                JsonNode worklogs = root.path("worklogs");
+                if (!worklogs.isArray() || worklogs.isEmpty()) break;
+                worklogs.forEach(out::add);
+                startAt += worklogs.size();
+                if (startAt >= root.path("total").asInt(0)) break;
+            }
+            return out;
+        } catch (org.springframework.web.client.HttpStatusCodeException e) {
+            throw new JiraWriteException(e.getStatusCode().value(), jiraErrorReason(e, "ler as horas de " + key));
+        } catch (JiraWriteException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new JiraWriteException(0, "Erro ao ler as horas de " + key + ": " + describe(e));
+        }
+    }
+
     /** Sub-tarefas já existentes sob a pai (chave + título + tipo): base da checagem anti-duplicação. */
     public List<JsonNode> listSubtasks(String domain, String token, String parentKey) {
         String cleanDomain = cleanDomain(domain);

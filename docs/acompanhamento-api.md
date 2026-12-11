@@ -1,0 +1,49 @@
+# Acompanhamento: horas do Jira por pessoa e dia
+
+Painel para quem lidera squads: horas lançadas no Jira por pessoa e por dia útil, quem ficou com 0h e o hábito de lançamento. A tela é `/acompanhamento` no frontend.
+
+## Endpoint
+
+`GET /api/me/acompanhamento?dias=5` (autenticado; `dias` de 1 a 10, padrão 5; a tela usa 5 e 10).
+
+- A lista de squads vem **sempre dos vínculos da pessoa logada** (`MembershipService.membershipsOf`, vínculos com `leadership`, diretos ou por tribo/segmento). Nenhum parâmetro escolhe squad.
+- Só aparece gente do cadastro da squad (`squad_members` sem `squad_member_exclusions`). Quem lançou nas tarefas da squad e não está no cadastro vem somente em `outsiders` (total e nomes), nunca como linha da tabela.
+- Quem não lidera nada recebe `squads: []`. ADMIN sem vínculo de liderança também (a tela é de liderança de squad).
+- Resposta com `Cache-Control: no-store`.
+
+```jsonc
+{
+  "generatedAt": "2026-12-10T09:00:00-03:00",
+  "zone": "America/Sao_Paulo",
+  "days": ["2026-12-03", "2026-12-04", "2026-12-07", "2026-12-08", "2026-12-09"], // dias úteis, hoje fora
+  "squads": [{
+    "squadId": "DDWMISSI", "name": "...", "jiraProjectKey": "DDWMISSI",
+    "status": "OK",            // OK | STALE | REFRESHING | NO_TOKEN | NO_JIRA | ERROR
+    "asOf": "2026-12-10T08:12:00-03:00", "message": null,
+    "people": [{
+      "accountId": "...", "name": "...", "capacityHoursPerDay": 6.0,
+      "hours": [6.0, 0.0, null, 3.5, 6.0],   // uma por dia; null = não lido (NUNCA 0h por falha)
+      "total": 15.5, "habit": "DAILY",        // DAILY | BATCH | IRREGULAR | NONE | UNKNOWN
+      "zeroStreak": 0                         // dias úteis seguidos com 0h até o último dia
+    }],
+    "outsiders": { "totalHours": 4.0, "people": [{ "name": "...", "hours": 4.0 }] }
+  }]
+}
+```
+
+Pessoas em **ordem alfabética**. O backend não ordena nem pontua por horas: horas lançadas mostram o hábito de lançar, não produtividade.
+
+## De onde vêm os dados
+
+- Tabela `squad_worklog_day` (V106): horas por **squad, dia, autor e tarefa** (com tipo da tarefa, para uma próxima versão somar por tipo e cruzar com o Poker sem outra migration). `squad_worklog_sync` guarda de quando é o dado, a janela que ele cobre e se a última tentativa falhou.
+- `SquadHoursService` lê o Jira com JQL `worklogDate` (uma busca paginada por squad cobrindo os últimos 10 dias úteis, não uma por dia), grava a janela em transação (`SquadWorklogStore`) e só volta ao Jira quando o dado tem mais de `app.acompanhamento.refresh-ttl-minutes` (padrão 30). Uma atualização por squad por vez (trava); squads atualizam em paralelo (3 threads).
+- A busca do Jira devolve só os 20 primeiros lançamentos de cada tarefa: quando `worklog.total` é maior, lê todos em `/issue/{key}/worklog`.
+- Token: o de quem abriu a tela; senão o de quem sincroniza a squad (se for liderança); senão o de outro líder; por último o de quem sincroniza. Quem aparece nas horas não precisa de token. Falha do Jira não apaga o dado antigo: a squad volta `STALE` com `asOf`.
+- O dia é a data do `started` do lançamento no fuso `app.jira-hours-digest.zone` (padrão America/Sao_Paulo). Sábado e domingo ficam fora; feriados ainda não.
+- O aviso diário do sino (`JiraHoursDigestService`) usa a mesma leitura e a mesma tabela, em ordem alfabética, e o link da notificação leva a `/acompanhamento`.
+
+## Limites conhecidos
+
+- Só lança por tarefas do projeto da squad (`project = KEY`); horas em tarefas de outros projetos não entram.
+- Sem calendário de feriados nem de ausências: 0h pode ser férias, folga ou reunião (a tela diz isso).
+- Lançamentos tardios mudam dias passados; por isso a janela de 10 dias úteis é sempre relida.

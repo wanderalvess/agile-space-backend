@@ -43,13 +43,20 @@ class JiraHoursDigestServiceTest {
     @Mock JiraService jiraService;
     @Mock NotificationService notificationService;
 
+    @Mock SquadWorklogStore store;
+    @Mock com.agilespace.backend.repository.SquadWorklogDayRepository dayRepository;
+    @Mock com.agilespace.backend.repository.SquadWorklogSyncRepository syncRepository;
+
     JiraHoursDigestService service;
 
     @BeforeEach
     void setup() {
         MockitoAnnotations.openMocks(this);
+        SquadHoursService hours = new SquadHoursService(squadRepository, squadMemberRepository, exclusionRepository,
+                projectMemberRoleRepository, userJiraConfigRepository, jiraService, store, dayRepository, syncRepository,
+                new ObjectMapper(), "America/Sao_Paulo", 30);
         service = new JiraHoursDigestService(squadRepository, squadMemberRepository, exclusionRepository,
-                projectMemberRoleRepository, userJiraConfigRepository, jiraService, notificationService, new ObjectMapper());
+                notificationService, hours);
     }
 
     @Test
@@ -121,16 +128,19 @@ class JiraHoursDigestServiceTest {
 
         assertNotNull(result);
         assertEquals(3, result.people().size());
+        // ordem alfabética, sem ranking por horas
         assertEquals("Helen Souza", result.people().get(0).name());
         assertEquals(6.0, result.people().get(0).hours());
         assertEquals("Wanderson Alves", result.people().get(1).name());
         assertEquals(3.0, result.people().get(1).hours());
+        assertEquals("Zé Silva", result.people().get(2).name());
         assertEquals(0.0, result.people().get(2).hours()); // Zé lançou em outro dia
         assertEquals(1, result.recipients());
 
         ArgumentCaptor<NotificationService.Draft> draft = ArgumentCaptor.forClass(NotificationService.Draft.class);
         verify(notificationService).notifyUsers(eq(Set.of("lider1")), draft.capture(), any());
         assertTrue(draft.getValue().text().contains("Helen 6h · Wanderson 3h · Zé 0h"), draft.getValue().text());
+        assertEquals("/acompanhamento", draft.getValue().link());
         assertEquals("JIRA_HOURS:SQ1:2026-12-09", draft.getValue().dedupeKey());
     }
 

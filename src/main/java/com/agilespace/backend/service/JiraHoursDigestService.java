@@ -1,31 +1,20 @@
 package com.agilespace.backend.service;
 
 import com.agilespace.backend.domain.Notification;
-import com.agilespace.backend.domain.ProjectMemberRole;
 import com.agilespace.backend.domain.Squad;
 import com.agilespace.backend.domain.SquadMember;
 import com.agilespace.backend.domain.SquadMemberExclusion;
-import com.agilespace.backend.domain.UserJiraConfig;
-import com.agilespace.backend.dto.JiraSearchRequest;
-import com.agilespace.backend.repository.ProjectMemberRoleRepository;
 import com.agilespace.backend.repository.SquadMemberExclusionRepository;
 import com.agilespace.backend.repository.SquadMemberRepository;
 import com.agilespace.backend.repository.SquadRepository;
-import com.agilespace.backend.repository.UserJiraConfigRepository;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 
 import java.time.DayOfWeek;
-import java.time.Instant;
 import java.time.LocalDate;
-import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -38,8 +27,9 @@ import java.util.Set;
  * Aviso diário de horas lançadas no Jira (pedido de 2026-12-10): uma vez por dia, a liderança de cada squad recebe no
  * sino quanto cada pessoa da squad lançou no dia útil anterior, inclusive quem ficou com 0h.
  *
- * <p>Consulta o Jira na hora (JQL {@code worklogDate}) com o token de quem sincroniza a squad, em vez de ler o cache de
- * sync, que guarda só o total por tarefa e não tem a data de cada lançamento. Só lê o Jira: não escreve nada nele.
+ * <p>Lê o Jira (JQL {@code worklogDate}) pelo {@link SquadHoursService}, o mesmo que alimenta o painel Acompanhamento, e
+ * guarda as horas por dia em {@code squad_worklog_day}. Usa o token da liderança. Só lê o Jira: não escreve nada nele.
+ * Os nomes saem em ordem alfabética (não há ranking entre pessoas).
  * Não considera feriados (só sábado e domingo); isso fica para uma próxima versão.
  */
 @Service
@@ -47,9 +37,7 @@ import java.util.Set;
 @Slf4j
 public class JiraHoursDigestService {
 
-    static final int PAGE_SIZE = 100;
-    static final int MAX_PAGES = 20;
-    static final String LINK = "/painel";
+    static final String LINK = "/acompanhamento";
     /** Teto do texto da notificação (NotificationService.MAX_TEXT = 500), com folga para o sufixo "e mais N". */
     static final int TEXT_BUDGET = 460;
     private static final DateTimeFormatter DAY_FMT = DateTimeFormatter.ofPattern("EEE dd/MM", new Locale("pt", "BR"));
@@ -57,11 +45,8 @@ public class JiraHoursDigestService {
     private final SquadRepository squadRepository;
     private final SquadMemberRepository squadMemberRepository;
     private final SquadMemberExclusionRepository exclusionRepository;
-    private final ProjectMemberRoleRepository projectMemberRoleRepository;
-    private final UserJiraConfigRepository userJiraConfigRepository;
-    private final JiraService jiraService;
     private final NotificationService notificationService;
-    private final ObjectMapper objectMapper;
+    private final SquadHoursService squadHoursService;
 
     /** Horas de uma pessoa no dia. */
     public record PersonHours(String name, double hours) { }
@@ -102,15 +87,13 @@ public class JiraHoursDigestService {
         Set<String> recipients = leadershipUserIds(squad);
         if (recipients.isEmpty()) return null; // ninguém para avisar: não gasta chamada no Jira
 
-        UserJiraConfig cfg = tokenFor(squad, recipients);
-        if (cfg == null) {
+        SquadHoursService.Credentials creds = squadHoursService.credentialsFor(squad, recipients, null);
+        if (creds == null) {
             log.warn("[jira-hours-digest] {} sem token do Jira (nem na liderança nem em quem sincroniza); pulando.", squad.getId());
             return null;
         }
-        String domain = cfg.getDomain() != null && !cfg.getDomain().isBlank() ? cfg.getDomain() : squad.getJiraDomain();
-        if (domain == null || domain.isBlank()) return null;
 
-        Map<String, Double> hoursByAuthor = fetchHoursByAuthor(domain, cfg.getToken(), squad.getJiraProjectKey(), day, zone);
+        Map<String, Double> hoursByAuthor = fetchHoursByAuthor(squad, creds, day);
         List<PersonHours> people = rosterHours(squad.getId(), hoursByAuthor);
         if (people.isEmpty()) return null;
 
@@ -124,32 +107,11 @@ public class JiraHoursDigestService {
         return new SquadDigest(squad.getId(), day, people, notified.size());
     }
 
-    /**
-     * Quem consulta o Jira: a própria liderança que vai receber o aviso (quem sincroniza a squad primeiro, se for dela)
-     * e, só se nenhum líder tiver token, quem sincroniza. A pessoa cujas horas aparecem não precisa de token.
-     */
-    private UserJiraConfig tokenFor(Squad squad, Set<String> leaders) {
-        List<String> candidates = new ArrayList<>();
-        String owner = squad.getSyncOwnerUserId();
-        if (owner != null && leaders.contains(owner)) candidates.add(owner);
-        for (String l : leaders) if (!candidates.contains(l)) candidates.add(l);
-        if (owner != null && !candidates.contains(owner)) candidates.add(owner);
-        for (String uid : candidates) {
-            UserJiraConfig c = userJiraConfigRepository.findById(uid).orElse(null);
-            if (c != null && c.getToken() != null && !c.getToken().isBlank()) return c;
-        }
-        return null;
-    }
-
     private Set<String> leadershipUserIds(Squad squad) {
-        Set<String> ids = new java.util.LinkedHashSet<>();
-        for (ProjectMemberRole r : projectMemberRoleRepository.findByProjectId(squad.getJiraProjectKey())) {
-            if (r.isLeadership() && r.getUserId() != null && !r.getUserId().isBlank()) ids.add(r.getUserId());
-        }
-        return ids;
+        return squadHoursService.leadershipUserIds(squad);
     }
 
-    /** Pessoas do roster (sem as excluídas) com as horas do dia; quem não lançou aparece com 0. Maior primeiro. */
+    /** Pessoas do roster (sem as excluídas) com as horas do dia; quem não lançou aparece com 0. Ordem alfabética. */
     private List<PersonHours> rosterHours(String squadId, Map<String, Double> hoursByAuthorLower) {
         Set<String> excluded = new HashSet<>();
         for (SquadMemberExclusion e : exclusionRepository.findBySquadId(squadId)) {
@@ -162,67 +124,25 @@ public class JiraHoursDigestService {
             String name = m.getDisplayName() != null && !m.getDisplayName().isBlank() ? m.getDisplayName() : m.getJiraAccountId();
             out.add(new PersonHours(name, hoursByAuthorLower.getOrDefault(acc, 0.0)));
         }
-        out.sort((a, b) -> Double.compare(b.hours(), a.hours()));
+        out.sort(java.util.Comparator.comparing(PersonHours::name, SquadHoursService.collator()));
         return out;
     }
 
-    /** Soma, por autor (minúsculo), o que foi lançado com {@code started} no dia dado, no fuso informado. */
-    Map<String, Double> fetchHoursByAuthor(String domain, String token, String projectKey, LocalDate day, ZoneId zone) {
+    /**
+     * Lê do Jira, e guarda, as horas dos últimos dias úteis até {@code day} e devolve a soma por autor (minúsculo) do
+     * dia pedido, no fuso informado.
+     */
+    Map<String, Double> fetchHoursByAuthor(Squad squad, SquadHoursService.Credentials creds, LocalDate day) {
+        LocalDate from = SquadHoursService.lastBusinessDays(day.plusDays(1), SquadHoursService.WINDOW_BUSINESS_DAYS).get(0);
         Map<String, Double> hours = new LinkedHashMap<>();
-        String jql = "project = \"" + projectKey.replace("\"", "") + "\" AND worklogDate = \"" + day + "\"";
-        int startAt = 0;
-        int total = Integer.MAX_VALUE;
-        for (int page = 0; page < MAX_PAGES && startAt < total; page++) {
-            JiraSearchRequest req = new JiraSearchRequest();
-            req.setDomain(domain);
-            req.setToken(token);
-            req.setJql(jql);
-            req.setMaxResults(PAGE_SIZE);
-            req.setStartAt(startAt);
-            req.setFields(List.of("worklog"));
-            ResponseEntity<String> resp = jiraService.searchIssues(req);
-            if (!resp.getStatusCode().is2xxSuccessful()) {
-                throw new IllegalStateException("Jira respondeu " + resp.getStatusCode());
-            }
-            JsonNode root;
-            try {
-                root = objectMapper.readTree(resp.getBody());
-            } catch (Exception e) {
-                throw new IllegalStateException("Resposta inválida do Jira", e);
-            }
-            total = root.path("total").asInt(0);
-            JsonNode issues = root.path("issues");
-            if (!issues.isArray() || issues.isEmpty()) break;
-            for (JsonNode issue : issues) addWorklogs(issue.path("fields").path("worklog").path("worklogs"), day, zone, hours);
-            startAt += issues.size();
+        for (SquadHoursService.WorklogRow r : squadHoursService.refreshSquad(squad, creds, from, day)) {
+            if (day.equals(r.day())) hours.merge(r.authorId(), r.seconds() / 3600.0, Double::sum);
         }
         return hours;
     }
 
-    static void addWorklogs(JsonNode worklogs, LocalDate day, ZoneId zone, Map<String, Double> into) {
-        for (JsonNode wl : worklogs) {
-            LocalDate started = startedDay(wl.path("started").asText(""), zone);
-            if (!day.equals(started)) continue;
-            JsonNode a = wl.path("author");
-            String id = firstNonBlank(a.path("accountId").asText(""), a.path("key").asText(""), a.path("name").asText(""));
-            if (id.isBlank()) continue;
-            into.merge(id.toLowerCase(Locale.ROOT), wl.path("timeSpentSeconds").asLong(0) / 3600.0, Double::sum);
-        }
-    }
-
-    /** O Jira manda "2026-12-09T10:00:00.000-0300"; vira a data no fuso do aviso. */
     static LocalDate startedDay(String started, ZoneId zone) {
-        if (started == null || started.isBlank()) return null;
-        try {
-            return OffsetDateTime.parse(started, DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSZ"))
-                    .atZoneSameInstant(zone).toLocalDate();
-        } catch (DateTimeParseException ignored) {
-            try {
-                return Instant.parse(started).atZone(zone).toLocalDate();
-            } catch (DateTimeParseException e) {
-                return null;
-            }
-        }
+        return SquadHoursService.startedDay(started, zone);
     }
 
     static String composeText(LocalDate day, List<PersonHours> people) {
