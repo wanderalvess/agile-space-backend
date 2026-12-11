@@ -11,7 +11,10 @@ import com.agilespace.backend.dto.AcompanhamentoDto;
 import com.agilespace.backend.dto.AcompanhamentoDto.OutsiderView;
 import com.agilespace.backend.dto.AcompanhamentoDto.OutsidersView;
 import com.agilespace.backend.dto.AcompanhamentoDto.PersonView;
+import com.agilespace.backend.dto.AcompanhamentoDto.RiskView;
+import com.agilespace.backend.dto.AcompanhamentoDto.SprintWork;
 import com.agilespace.backend.dto.AcompanhamentoDto.SquadView;
+import com.agilespace.backend.dto.AcompanhamentoDto.TypeHours;
 import com.agilespace.backend.dto.JiraSearchRequest;
 import com.agilespace.backend.repository.ProjectMemberRoleRepository;
 import com.agilespace.backend.repository.SquadMemberExclusionRepository;
@@ -93,6 +96,7 @@ public class SquadHoursService {
     private final ObjectMapper objectMapper;
     private final ZoneId zone;
     private final long ttlMinutes;
+    private final SquadWorkInsightsService insightsService;
     private final Map<String, ReentrantLock> locks = new ConcurrentHashMap<>();
     private final ExecutorService pool = Executors.newFixedThreadPool(3, r -> {
         Thread t = new Thread(r, "acompanhamento-jira");
@@ -110,6 +114,7 @@ public class SquadHoursService {
                              SquadWorklogStore store,
                              SquadWorklogDayRepository dayRepository,
                              SquadWorklogSyncRepository syncRepository,
+                             SquadWorkInsightsService insightsService,
                              ObjectMapper objectMapper,
                              @Value("${app.jira-hours-digest.zone:America/Sao_Paulo}") String zone,
                              @Value("${app.acompanhamento.refresh-ttl-minutes:30}") long ttlMinutes) {
@@ -122,6 +127,7 @@ public class SquadHoursService {
         this.store = store;
         this.dayRepository = dayRepository;
         this.syncRepository = syncRepository;
+        this.insightsService = insightsService;
         this.objectMapper = objectMapper;
         this.zone = ZoneId.of(zone);
         this.ttlMinutes = Math.max(1, ttlMinutes);
@@ -401,8 +407,43 @@ public class SquadHoursService {
 
         List<SquadWorklogDay> rows = dayRepository.findBySquadIdAndWorkDayBetween(squad.getId(), days.get(0), days.get(days.size() - 1));
         Set<String> excluded = excludedIds(squad.getId());
+        SquadWorkInsightsService.Insights insights = insightsService.forSquad(squad);
+        List<PersonView> people = withInsights(people(roster, rows, days, sync.getWindowFrom(), sync.getWindowTo()), rows, insights);
         return new SquadView(squad.getId(), squad.getName(), squad.getJiraProjectKey(), status, asOf, message,
-                people(roster, rows, days, sync.getWindowFrom(), sync.getWindowTo()), outsiders(roster, excluded, rows));
+                people, outsiders(roster, excluded, rows), typeMix(rows, null), insights.sprint(), insights.risks());
+    }
+
+
+    /**
+     * Junta à tabela de horas: tipos de tarefa em que a pessoa lançou no período, tarefas da sprint e entregas em que
+     * ela é a única responsável. Quem não tem leitura do Jira (horas nulas) fica sem esses blocos.
+     */
+    private List<PersonView> withInsights(List<PersonView> base, List<SquadWorklogDay> rows, SquadWorkInsightsService.Insights insights) {
+        List<PersonView> out = new ArrayList<>();
+        for (PersonView p : base) {
+            String id = p.accountId() == null ? "" : p.accountId().toLowerCase(Locale.ROOT);
+            List<TypeHours> types = typeMix(rows, id);
+            SprintWork work = insights.byAccount().get(id);
+            List<String> sole = insights.risks().stream().filter(r -> id.equals(r.ownerAccountId())).map(RiskView::parentKey).toList();
+            out.add(new PersonView(p.accountId(), p.name(), p.capacityHoursPerDay(), p.hours(), p.total(), p.habit(),
+                    p.zeroStreak(), types, work, sole));
+        }
+        return out;
+    }
+
+    /** Horas por tipo de tarefa (maior primeiro; empate em ordem alfabética). {@code authorId == null}: a squad toda. */
+    static List<TypeHours> typeMix(List<SquadWorklogDay> rows, String authorId) {
+        if (rows == null) return List.of();
+        Map<String, Long> seconds = new LinkedHashMap<>();
+        for (SquadWorklogDay r : rows) {
+            if (authorId != null && !authorId.equals(r.getAuthorId())) continue;
+            String type = r.getIssueType() == null || r.getIssueType().isBlank() ? "Sem tipo" : r.getIssueType().trim();
+            seconds.merge(type, r.getSeconds(), Long::sum);
+        }
+        List<TypeHours> out = new ArrayList<>();
+        seconds.forEach((t, sec) -> out.add(new TypeHours(t, round(sec / 3600.0))));
+        out.sort(Comparator.comparingDouble(TypeHours::hours).reversed().thenComparing(TypeHours::type, collator()));
+        return out;
     }
 
     private boolean isFresh(SquadWorklogSync sync, LocalDate winFrom, LocalDate winTo, LocalDateTime now, boolean force) {

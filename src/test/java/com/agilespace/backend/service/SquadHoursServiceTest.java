@@ -52,6 +52,7 @@ class SquadHoursServiceTest {
     @Mock SquadWorklogStore store;
     @Mock SquadWorklogDayRepository dayRepository;
     @Mock SquadWorklogSyncRepository syncRepository;
+    @Mock com.agilespace.backend.repository.SquadIssueSnapshotRepository snapshotRepository;
 
     SquadHoursService service;
     Squad squad;
@@ -61,7 +62,7 @@ class SquadHoursServiceTest {
         MockitoAnnotations.openMocks(this);
         service = new SquadHoursService(squadRepository, squadMemberRepository, exclusionRepository,
                 projectMemberRoleRepository, userJiraConfigRepository, jiraService, store, dayRepository, syncRepository,
-                new ObjectMapper(), "America/Sao_Paulo", 30);
+                new SquadWorkInsightsService(snapshotRepository), new ObjectMapper(), "America/Sao_Paulo", 30);
         squad = Squad.builder().id("SQ1").name("Squad Um").jiraProjectKey("DDWMISSI").jiraDomain("jira.x").build();
         when(squadRepository.findAll()).thenReturn(List.of(squad));
         when(exclusionRepository.findBySquadId("SQ1")).thenReturn(List.of());
@@ -78,6 +79,11 @@ class SquadHoursServiceTest {
     private static SquadWorklogDay row(String author, String day, int hours, String issue) {
         return SquadWorklogDay.builder().squadId("SQ1").workDay(LocalDate.parse(day)).authorId(author).authorName(author)
                 .issueKey(issue).seconds(hours * 3600L).build();
+    }
+
+    private static SquadWorklogDay typed(SquadWorklogDay r, String type) {
+        r.setIssueType(type);
+        return r;
     }
 
     private static SquadWorklogSync freshSync() {
@@ -321,5 +327,52 @@ class SquadHoursServiceTest {
         assertEquals("tok-lider", service.credentialsFor(s, Set.of("lider"), null).token());
         verify(userJiraConfigRepository, never()).findById("owner");
         assertNull(service.credentialsFor(s, Set.of(), "ninguem"));
+    }
+
+    @Test
+    @DisplayName("Esforço por tipo: soma por tipo, maior primeiro, tipo ausente vira 'Sem tipo' e cada pessoa vê o seu")
+    void effortByType() {
+        when(syncRepository.findById("SQ1")).thenReturn(Optional.of(freshSync()));
+        when(dayRepository.findBySquadIdAndWorkDayBetween(eq("SQ1"), any(), any())).thenReturn(List.of(
+                typed(row("ana", "2026-12-08", 2, "DDW-1"), "Bug"),
+                typed(row("ana", "2026-12-09", 3, "DDW-2"), "Subtarefa"),
+                typed(row("ana", "2026-12-09", 1, "DDW-3"), null),
+                typed(row("zeca", "2026-12-09", 4, "DDW-4"), "Bug")));
+
+        var sq = service.overview(List.of("SQ1"), "lider", 5, NOW).squads().get(0);
+        var ana = sq.people().stream().filter(p -> "ana".equals(p.accountId())).findFirst().orElseThrow();
+
+        assertEquals(List.of("Subtarefa", "Bug", "Sem tipo"), ana.byType().stream().map(t -> t.type()).toList());
+        assertEquals(3.0, ana.byType().get(0).hours());
+        assertEquals("Bug", sq.byType().get(0).type());
+        assertEquals(6.0, sq.byType().get(0).hours());
+    }
+
+    @Test
+    @DisplayName("Sprint, estimado x lançado e aviso de entrega com dono único chegam na resposta; sem sprint o bloco some")
+    void sprintInsightsInOverview() {
+        squad.setActiveSprintId("77");
+        when(syncRepository.findById("SQ1")).thenReturn(Optional.of(freshSync()));
+        when(dayRepository.findBySquadIdAndWorkDayBetween(eq("SQ1"), any(), any())).thenReturn(List.of());
+        when(snapshotRepository.findBySquadIdAndSprintId("SQ1", "77")).thenReturn(List.of(
+                com.agilespace.backend.domain.SquadIssueSnapshot.builder().jiraKey("X-1").parentKey("P-1").parentTitle("Entrega")
+                        .assigneeId("Ana").assigneeName("Ana Lima").statusCategory("doing").remainingSec(6 * 3600L).sprintName("Sprint 5").build(),
+                com.agilespace.backend.domain.SquadIssueSnapshot.builder().jiraKey("X-2").parentKey("P-1").parentTitle("Entrega")
+                        .assigneeId("ana").assigneeName("Ana Lima").statusCategory("todo").remainingSec(6 * 3600L).sprintName("Sprint 5").build()));
+
+        var sq = service.overview(List.of("SQ1"), "lider", 5, NOW).squads().get(0);
+        var ana = sq.people().stream().filter(p -> "ana".equals(p.accountId())).findFirst().orElseThrow();
+
+        assertEquals("Sprint 5", sq.sprint().name());
+        assertEquals(2, ana.sprint().openIssues());
+        assertEquals(12.0, ana.sprint().openRemainingHours());
+        assertEquals(List.of("P-1"), ana.soleOwnerOf());
+        assertEquals(1, sq.risks().size());
+        var zeca = sq.people().stream().filter(p -> "zeca".equals(p.accountId())).findFirst().orElseThrow();
+        assertNull(zeca.sprint());
+        assertTrue(zeca.soleOwnerOf().isEmpty());
+
+        squad.setActiveSprintId(null);
+        assertNull(service.overview(List.of("SQ1"), "lider", 5, NOW).squads().get(0).sprint());
     }
 }

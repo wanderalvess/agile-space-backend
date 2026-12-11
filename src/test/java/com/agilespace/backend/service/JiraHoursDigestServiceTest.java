@@ -46,6 +46,7 @@ class JiraHoursDigestServiceTest {
     @Mock SquadWorklogStore store;
     @Mock com.agilespace.backend.repository.SquadWorklogDayRepository dayRepository;
     @Mock com.agilespace.backend.repository.SquadWorklogSyncRepository syncRepository;
+    @Mock com.agilespace.backend.repository.SquadIssueSnapshotRepository snapshotRepository;
 
     JiraHoursDigestService service;
 
@@ -54,7 +55,7 @@ class JiraHoursDigestServiceTest {
         MockitoAnnotations.openMocks(this);
         SquadHoursService hours = new SquadHoursService(squadRepository, squadMemberRepository, exclusionRepository,
                 projectMemberRoleRepository, userJiraConfigRepository, jiraService, store, dayRepository, syncRepository,
-                new ObjectMapper(), "America/Sao_Paulo", 30);
+                new SquadWorkInsightsService(snapshotRepository), new ObjectMapper(), "America/Sao_Paulo", 30);
         service = new JiraHoursDigestService(squadRepository, squadMemberRepository, exclusionRepository,
                 notificationService, hours);
     }

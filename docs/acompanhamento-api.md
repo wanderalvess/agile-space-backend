@@ -31,6 +31,14 @@ Painel para quem lidera squads: horas lançadas no Jira por pessoa e por dia út
 }
 ```
 
+### Blocos da V2 (todos opcionais; vazios quando não há dado)
+
+- `people[].byType` e `squads[].byType`: horas por tipo de tarefa no período mostrado (do `issue_type` dos lançamentos; tipo ausente vira "Sem tipo"; maior primeiro).
+- `squads[].sprint` (`name`, `syncedAt`) e `people[].sprint`: tarefas da **sprint ativa** (`squad.activeSprintId`), lidas da tabela de tarefas da sprint (`squad_issue_snapshot`), sem ir ao Jira de novo. Só as tarefas "folha" entram (a tarefa-pai guarda a soma das filhas). Entregues = categoria `done`; a comparação estimado x lançado só usa as que têm estimativa (`doneWithoutEstimate` conta as outras). `doneOverEstimate` = entregues em que o lançado passou do estimado. O lançado é o total da tarefa, de qualquer autor e dia, não só do período.
+- `squads[].risks` e `people[].soleOwnerOf`: entregas (tarefa-pai) da sprint com pelo menos 2 tarefas abertas em que uma pessoa tem 80% ou mais do que falta (mínimo de 8h restantes; sem nenhuma estimativa, conta tarefas abertas, mínimo 3, e `remainingHours` vem 0). Ordenadas pela chave da entrega. É aviso para pensar em apoio, não medida de pessoa.
+- Falha ao ler a sprint não derruba a tabela: o bloco só vem vazio e `sprint` nulo.
+- O resumo para o 1:1 é montado no frontend a partir desses campos (texto para copiar, só fatos e perguntas abertas).
+
 Pessoas em **ordem alfabética**. O backend não ordena nem pontua por horas: horas lançadas mostram o hábito de lançar, não produtividade.
 
 ## De onde vêm os dados
