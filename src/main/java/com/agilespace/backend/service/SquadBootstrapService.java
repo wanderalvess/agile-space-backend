@@ -40,6 +40,11 @@ import java.util.Locale;
 @Slf4j
 public class SquadBootstrapService {
 
+    /** Mantém o roster (horas) alinhado ao cadastro do projeto depois de gravar (Fase 2 dos papéis). Opcional em testes. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TeamRosterSync teamRosterSync;
+
+
     private final UserRepository userRepository;
     private final SquadService squadService;
     private final ProjectMemberRoleRepository projectMemberRoleRepository;
@@ -149,5 +154,6 @@ public class SquadBootstrapService {
             founder.setDisplayName(caller.getEmail() != null ? caller.getEmail() : caller.getId());
         }
         projectMemberRoleRepository.save(founder);
+        if (teamRosterSync != null) teamRosterSync.afterCommit(squadId);
     }
 }

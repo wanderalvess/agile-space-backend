@@ -187,7 +187,8 @@ public class JiraHoursDigestService {
         List<PersonHours> out = new ArrayList<>();
         for (SquadMember m : squadMemberRepository.findBySquadIdOrderByDisplayNameAsc(squadId)) {
             String acc = m.getJiraAccountId() == null ? "" : m.getJiraAccountId().toLowerCase(Locale.ROOT);
-            if (acc.isBlank() || excluded.contains(acc)) continue;
+            // Sem conta do Jira (chave gerada) não há como ter horas: fora do aviso para não acusar 0h todo dia.
+            if (acc.isBlank() || excluded.contains(acc) || PersonIdentity.isSyntheticId(acc)) continue;
             String name = m.getDisplayName() != null && !m.getDisplayName().isBlank() ? m.getDisplayName() : m.getJiraAccountId();
             double h = hoursByAuthorLower.getOrDefault(acc, 0.0);
             out.add(new PersonHours(name, h, h == 0 && cal.isAbsent(acc, day)));

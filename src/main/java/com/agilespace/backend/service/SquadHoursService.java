@@ -549,7 +549,8 @@ public class SquadHoursService {
         List<SquadMember> out = new ArrayList<>();
         for (SquadMember m : squadMemberRepository.findBySquadIdOrderByDisplayNameAsc(squad.getId())) {
             String acc = m.getJiraAccountId() == null ? "" : m.getJiraAccountId().toLowerCase(Locale.ROOT);
-            if (acc.isBlank() || excluded.contains(acc)) continue;
+            // Sem conta do Jira (chave gerada: e-mail ou manual-...) a pessoa nunca terá horas lançadas: mostrar 0h seria alarme falso.
+            if (acc.isBlank() || excluded.contains(acc) || PersonIdentity.isSyntheticId(acc)) continue;
             out.add(m);
         }
         out.sort(Comparator.comparing(SquadHoursService::displayName, collator()));

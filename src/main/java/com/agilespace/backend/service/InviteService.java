@@ -33,6 +33,11 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class InviteService {
 
+    /** Mantém o roster (horas) alinhado ao cadastro do projeto depois de gravar (Fase 2 dos papéis). Opcional em testes. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TeamRosterSync teamRosterSync;
+
+
     private static final int EXPIRATION_DAYS = 7;
     static final int MAX_ROLE_NAME = 80;
 
@@ -473,6 +478,7 @@ public class InviteService {
                     .source(com.agilespace.backend.domain.MembershipSource.INVITE)
                     .build());
         }
+        if (teamRosterSync != null) teamRosterSync.afterCommit(projectId);
         if (user.getDefaultProjectId() == null || user.getDefaultProjectId().isBlank()) {
             user.setDefaultProjectId(projectId);
         }

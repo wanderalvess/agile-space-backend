@@ -26,6 +26,11 @@ import java.util.stream.Collectors;
 @Slf4j
 public class JiraAdminService {
 
+    /** Mantém o roster (horas) alinhado ao cadastro do projeto depois de gravar (Fase 2 dos papéis). Opcional em testes. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TeamRosterSync teamRosterSync;
+
+
     @Autowired
     private SquadRepository squadRepository;
 
@@ -401,6 +406,8 @@ public class JiraAdminService {
             squadMemberRepository.save(member);
         }
         consolidateRoster(projectKey);
+        // O papel de quem está no cadastro do projeto é o do cadastro, não o que a importação trouxe.
+        if (teamRosterSync != null) teamRosterSync.afterCommit(projectKey);
 
         return JiraSyncResult.builder()
                 .squadId(projectKey)

@@ -31,6 +31,11 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class AuthService {
 
+    /** Mantém o roster (horas) alinhado ao cadastro do projeto depois de gravar (Fase 2 dos papéis). Opcional em testes. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TeamRosterSync teamRosterSync;
+
+
     private final UserRepository userRepository;
     private final ProjectConfigRepository projectConfigRepository;
     private final ProjectMemberRoleRepository projectMemberRoleRepository;
@@ -339,6 +344,7 @@ public class AuthService {
             r.setUserId(user.getId());
             projectMemberRoleRepository.save(r);
         }
+        if (teamRosterSync != null) roles.stream().map(ProjectMemberRole::getProjectId).distinct().forEach(teamRosterSync::afterCommit);
 
         // Auto-vincula squad_members com o id do usuário recém-registrado
         for (SquadMember sm : squadMembers) {

@@ -47,6 +47,11 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class LinkRequestService {
 
+    /** Mantém o roster (horas) alinhado ao cadastro do projeto depois de gravar (Fase 2 dos papéis). Opcional em testes. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TeamRosterSync teamRosterSync;
+
+
     public static final String AUDIT_CREATED = "LINK_REQUEST_CREATED";
     public static final String AUDIT_APPROVED = "LINK_REQUEST_APPROVED";
     public static final String AUDIT_REJECTED = "LINK_REQUEST_REJECTED";
@@ -471,6 +476,7 @@ public class LinkRequestService {
                 .source(MembershipSource.APPROVED)
                 .build();
         projectMemberRoleRepository.save(created);
+        if (teamRosterSync != null) teamRosterSync.afterCommit(request.getProjectKey());
         return created;
     }
 

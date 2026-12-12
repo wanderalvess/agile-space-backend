@@ -36,6 +36,10 @@ public class SquadService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private RosterMergeService rosterMerge;
 
+    /** Papel do roster vem do cadastro do projeto (Fase 2 dos papéis; opcional: ausente em testes unitários). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TeamRosterSync teamRosterSync;
+
     // ----- Squad Config -----
     @Transactional(readOnly = true)
     public List<Squad> getAllSquads() {
@@ -232,7 +236,8 @@ public class SquadService {
     // ----- Members -----
     @Transactional(readOnly = true)
     public List<SquadMember> getMembers(String squadId) {
-        return memberRepository.findBySquadIdOrderByDisplayNameAsc(squadId);
+        List<SquadMember> roster = memberRepository.findBySquadIdOrderByDisplayNameAsc(squadId);
+        return teamRosterSync == null ? roster : teamRosterSync.view(squadId, roster);
     }
 
     /** Contas do Jira que a liderança removeu à mão do time: o sync não as recoloca no roster. */
@@ -297,6 +302,8 @@ public class SquadService {
         SquadMember saved = saveRosterRow(member);
         if (rekeyedFrom != null && rosterMerge != null) rosterMerge.movePersonConfigs(squadId, rekeyedFrom, jiraAccountId);
         clearExclusion(squadId, jiraAccountId); // adicionar/editar à mão (ou aceitar convite) desfaz a exclusão
+        // O papel de quem está no cadastro do projeto é o do cadastro: o que veio no corpo não vale para essas pessoas.
+        if (teamRosterSync != null) teamRosterSync.afterCommit(squadId);
 
         // Sincroniza tabela central de usuários. NUNCA grava em user.role a partir daqui:
         // SquadMember.role é texto livre vindo do corpo da requisição (cargo no board),
@@ -406,6 +413,7 @@ public class SquadService {
             }
         }
         for (SquadMember m : toSave) clearExclusion(squadId, m.getJiraAccountId());
+        if (teamRosterSync != null) teamRosterSync.afterCommit(squadId);
         return savedAll;
     }
 

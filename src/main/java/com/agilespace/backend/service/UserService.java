@@ -262,9 +262,19 @@ public class UserService {
         List<SquadMember> out = new java.util.ArrayList<>();
         for (com.agilespace.backend.dto.MembershipDto m : membershipService.membershipsOf(user)) {
             if (!m.direct()) continue;
-            SquadMember row = jira.isEmpty() || squadMemberRepository == null ? null
-                    : squadMemberRepository.findBySquadIdAndJiraAccountId(m.projectId(), jira).orElse(null);
-            out.add(row != null ? row : SquadMember.builder()
+            // Linha de horas da pessoa: pela conta do Jira ou, na falta, pelo e-mail (quem entrou sem Jira tem a linha
+            // com o e-mail como chave). O papel mostrado é sempre o do cadastro, o mesmo que libera o acesso.
+            SquadMember row = squadMemberRepository == null ? null
+                    : PersonIdentity.resolve(squadMemberRepository.findBySquadIdOrderByDisplayNameAsc(m.projectId()),
+                            jira.isEmpty() ? null : jira, user.getEmail(), null);
+            if (row != null) {
+                out.add(SquadMember.builder().dbId(row.getDbId()).squadId(row.getSquadId()).jiraAccountId(row.getJiraAccountId())
+                        .displayName(row.getDisplayName()).email(row.getEmail()).role(m.roleName())
+                        .capacityHoursPerDay(row.getCapacityHoursPerDay()).claimedByUid(row.getClaimedByUid())
+                        .updatedAt(row.getUpdatedAt()).inTeam(true).build());
+                continue;
+            }
+            out.add(SquadMember.builder()
                     .squadId(m.projectId())
                     .jiraAccountId(jira.isEmpty() ? null : jira)
                     .displayName(user.getName())

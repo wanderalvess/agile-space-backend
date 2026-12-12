@@ -26,6 +26,11 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class JiraProfieldsService {
 
+    /** Mantém o roster (horas) alinhado ao cadastro do projeto depois de gravar (Fase 2 dos papéis). Opcional em testes. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TeamRosterSync teamRosterSync;
+
+
     private final ProjectConfigRepository projectConfigRepository;
     private final ProjectMemberRoleRepository projectMemberRoleRepository;
     private final UserRepository userRepository;
@@ -115,6 +120,7 @@ public class JiraProfieldsService {
             toWrite.addAll(plan.toInsert());
             projectMemberRoleRepository.saveAll(toWrite);
             projectMemberRoleRepository.flush();
+            if (teamRosterSync != null) teamRosterSync.afterCommit(cleanKey);
             log.info("Reimportação do time {}: {} linha(s) nova(s), {} atualizada(s) no lugar, {} removida(s) (do Jira, sem conta), {} no total",
                     cleanKey, plan.toInsert().size(), plan.toUpdate().size(), plan.toDelete().size(), plan.finalRows().size());
             return toDetailDto(saved, plan.finalRows());
@@ -1190,6 +1196,7 @@ public class JiraProfieldsService {
         // (canManageTeams), então não amplia o privilégio de ninguém; e a squad nova nasce com liderança cadastrada.
         ProjectMemberRole founder = founderRow(key, creator, true);
         projectMemberRoleRepository.save(founder);
+        if (teamRosterSync != null) teamRosterSync.afterCommit(key);
 
         return toDetailDto(project, List.of(founder));
     }
@@ -1298,6 +1305,7 @@ public class JiraProfieldsService {
                 .source(com.agilespace.backend.domain.MembershipSource.CLAIM)
                 .build();
         projectMemberRoleRepository.save(member);
+        if (teamRosterSync != null) teamRosterSync.afterCommit(key);
     }
 
     /** O usuário consta no roster do projeto por e-mail ou conta do Jira, numa linha livre (ou já dele)? */

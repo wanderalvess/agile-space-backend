@@ -42,6 +42,11 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class OnboardingService {
 
+    /** Mantém o roster (horas) alinhado ao cadastro do projeto depois de gravar (Fase 2 dos papéis). Opcional em testes. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TeamRosterSync teamRosterSync;
+
+
     private static final int MAX_SUGGESTIONS = 3;
     private static final int MAX_SEARCH_RESULTS = 8;
     private static final int PREVIEW_MEMBERS = 6;
@@ -252,6 +257,7 @@ public class OnboardingService {
         if (!alreadyMine) row.setSource(com.agilespace.backend.domain.MembershipSource.afterLink(row.getSource(), linkSource));
         row.setUserId(user.getId());
         projectMemberRoleRepository.save(row);
+        if (teamRosterSync != null) teamRosterSync.afterCommit(row.getProjectId());
 
         // O accountId do Jira é o que liga a pessoa a issue, worklog e capacidade no
         // resto do sistema. Se a conta ainda não tem um, herda o da linha reivindicada.

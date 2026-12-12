@@ -52,4 +52,11 @@ public class SquadMember {
 
     @Column(name = "updated_at")
     private String updatedAt;
+
+    /**
+     * Só na leitura da Equipe (não é coluna): true quando a pessoa está no cadastro do projeto (tem papel no time),
+     * false quando está só no roster (veio do Jira por ser responsável de tarefa). Nulo fora dessa leitura.
+     */
+    @Transient
+    private Boolean inTeam;
 }

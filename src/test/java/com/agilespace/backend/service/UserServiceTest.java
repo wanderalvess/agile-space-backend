@@ -198,16 +198,41 @@ class UserServiceTest {
             MembershipDto expanded = new MembershipDto("SQ9", "Squad 9", "", "", "Liderança Transversal da Tribo",
                     "TRIBE_LEADER_ACCESS", true, false, MembershipDto.SCOPE_TRIBE, null, List.of());
             when(membershipService.membershipsOf(sampleUser)).thenReturn(List.of(direct, direct2, expanded));
-            SquadMember rosterRow = SquadMember.builder().squadId("SQ1").jiraAccountId("jira-1").displayName("Linha do roster").role("Developer").build();
-            when(squadMemberRepository.findBySquadIdAndJiraAccountId("SQ1", "jira-1")).thenReturn(Optional.of(rosterRow));
-            when(squadMemberRepository.findBySquadIdAndJiraAccountId("SQ2", "jira-1")).thenReturn(Optional.empty());
+            // Linha do roster com papel antigo: a resposta mostra o papel do cadastro (o que libera o acesso).
+            SquadMember rosterRow = SquadMember.builder().dbId("SQ1_jira-1").squadId("SQ1").jiraAccountId("jira-1")
+                    .displayName("Linha do roster").role("SME").build();
+            when(squadMemberRepository.findBySquadIdOrderByDisplayNameAsc("SQ1")).thenReturn(List.of(rosterRow));
+            when(squadMemberRepository.findBySquadIdOrderByDisplayNameAsc("SQ2")).thenReturn(List.of());
 
             List<SquadMember> out = service.getSquadsForUser("user-123");
 
             assertEquals(List.of("SQ1", "SQ2"), out.stream().map(SquadMember::getSquadId).toList(), "só os vínculos diretos");
-            assertSame(rosterRow, out.get(0));
+            assertEquals("SQ1_jira-1", out.get(0).getDbId());
+            assertEquals("Linha do roster", out.get(0).getDisplayName());
+            assertEquals("Developer", out.get(0).getRole());
+            assertNull(out.get(1).getDbId());
             assertEquals("QA", out.get(1).getRole());
             verify(squadMemberRepository, never()).findByClaimedByUid(any());
+        }
+
+        @Test
+        @DisplayName("GET /users/{uid}/squads acha a linha de horas pelo e-mail quando a pessoa não tem conta do Jira")
+        void shouldFindRosterRowByEmailWhenNoJiraAccount() {
+            sampleUser.setJiraAccountId(null);
+            sampleUser.setEmail("pessoa@empresa.com");
+            when(userRepository.findById("user-123")).thenReturn(Optional.of(sampleUser));
+            MembershipDto direct = new MembershipDto("SQ1", "Squad 1", "", "", "Tech Lead", "TECH_LEAD", true, true,
+                    MembershipDto.SCOPE_SQUAD, null, List.of());
+            when(membershipService.membershipsOf(sampleUser)).thenReturn(List.of(direct));
+            SquadMember rosterRow = SquadMember.builder().dbId("SQ1_pessoa@empresa.com").squadId("SQ1")
+                    .jiraAccountId("pessoa@empresa.com").email("pessoa@empresa.com").role("Developer").build();
+            when(squadMemberRepository.findBySquadIdOrderByDisplayNameAsc("SQ1")).thenReturn(List.of(rosterRow));
+
+            SquadMember out = service.getSquadsForUser("user-123").get(0);
+
+            assertEquals("SQ1_pessoa@empresa.com", out.getDbId());
+            assertEquals("pessoa@empresa.com", out.getJiraAccountId());
+            assertEquals("Tech Lead", out.getRole());
         }
 
         @Test
