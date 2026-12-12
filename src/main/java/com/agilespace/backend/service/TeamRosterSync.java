@@ -52,6 +52,10 @@ public class TeamRosterSync {
     private final UserRepository userRepository;
     private final org.springframework.transaction.PlatformTransactionManager transactionManager;
 
+    /** Cargo calculado do papel (Fase 3); opcional em testes unitários. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CargoService cargoService;
+
     public record Result(int created, int roleAligned) {}
 
     /**
@@ -132,16 +136,19 @@ public class TeamRosterSync {
 
         // 2) Papel do roster = papel principal entre TODAS as linhas do cadastro da pessoa (a ordem não importa).
         Map<SquadMember, List<ProjectMemberRole>> byMember = new java.util.IdentityHashMap<>();
+        int linkedByName = 0;
         for (ProjectMemberRole r : rows) {
             User linked = linkedUser(r);
             SquadMember m = match(roster, r, linked);
-            if (m == null && !orphans.isEmpty()) {
-                String email = firstEmail(List.of(r), linked);
-                m = PersonIdentity.resolve(roster, rosterKey(squadId, List.of(r), linked, email, firstName(List.of(r), linked)),
-                        email, firstName(List.of(r), linked));
+            if (m == null) {
+                m = byName(squadId, roster, r, linked);
+                // Reconhecida só pelo nome: grava a chave que faltava dos dois lados (e-mail no roster, conta do Jira no
+                // cadastro) para a pessoa ser achada direto daqui em diante, inclusive na troca de papel da Equipe.
+                if (m != null && link(m, r)) linkedByName++;
             }
             if (m != null) byMember.computeIfAbsent(m, k -> new ArrayList<>()).add(r);
         }
+        if (linkedByName > 0) log.info("[equipe] {}: {} pessoa(s) reconhecida(s) pelo nome e ligada(s) por conta/e-mail", squadId, linkedByName);
         int aligned = 0;
         for (Map.Entry<SquadMember, List<ProjectMemberRole>> e : byMember.entrySet()) {
             String role = primary(e.getValue()).getRoleName();
@@ -153,6 +160,8 @@ public class TeamRosterSync {
                 if (!createdRows.contains(m)) aligned++;
             }
         }
+        // O cargo de quem está no cadastro acompanha o papel (o mais alto entre as squads da pessoa).
+        if (cargoService != null) cargoService.recomputeSquad(rows);
         if (created > 0 || aligned > 0) {
             memberRepository.flush();
             log.info("[equipe] {}: {} linha(s) de horas criada(s), {} papel(is) alinhado(s) ao cadastro", squadId, created, aligned);
@@ -169,7 +178,9 @@ public class TeamRosterSync {
         List<ProjectMemberRole> rows = squadId == null ? List.of() : projectMemberRoleRepository.findByProjectId(squadId);
         Map<SquadMember, List<ProjectMemberRole>> byMember = new LinkedHashMap<>();
         for (ProjectMemberRole r : rows) {
-            SquadMember m = match(roster, r, linkedUser(r));
+            User linked = linkedUser(r);
+            SquadMember m = match(roster, r, linked);
+            if (m == null) m = byName(squadId, roster, r, linked);
             if (m != null) byMember.computeIfAbsent(m, k -> new ArrayList<>()).add(r);
         }
         List<SquadMember> out = new ArrayList<>(roster.size());
@@ -184,6 +195,35 @@ public class TeamRosterSync {
     }
 
     // ---------- regras ----------
+
+    /**
+     * Linha do roster da mesma pessoa reconhecida pelo nome (regra de {@link PersonIdentity#resolve}: nome único na
+     * squad e um dos lados sem e-mail). Usada só quando conta e e-mail não casam.
+     */
+    private SquadMember byName(String squadId, List<SquadMember> roster, ProjectMemberRole r, User linked) {
+        String email = firstEmail(List.of(r), linked);
+        String name = firstName(List.of(r), linked);
+        if (name == null) return null;
+        return PersonIdentity.resolve(roster, rosterKey(squadId, List.of(r), linked, email, name), email, name);
+    }
+
+    /** Completa a chave que falta: e-mail do cadastro no roster e conta do Jira do roster no cadastro. Devolve se mudou. */
+    private boolean link(SquadMember m, ProjectMemberRole r) {
+        boolean changed = false;
+        String email = PersonIdentity.normEmail(r.getEmail());
+        if (email != null && PersonIdentity.normEmail(m.getEmail()) == null) {
+            m.setEmail(email);
+            m.setUpdatedAt(Instant.now().toString());
+            memberRepository.save(m);
+            changed = true;
+        }
+        if (!notBlank(r.getJiraAccountId()) && notBlank(m.getJiraAccountId()) && !PersonIdentity.isSyntheticId(m.getJiraAccountId())) {
+            r.setJiraAccountId(m.getJiraAccountId().trim());
+            projectMemberRoleRepository.save(r);
+            changed = true;
+        }
+        return changed;
+    }
 
     /** Papel principal de quem tem mais de uma linha: gerente > liderança > demais; empate: o trocado à mão, depois o mais novo. */
     static ProjectMemberRole primary(List<ProjectMemberRole> rows) {

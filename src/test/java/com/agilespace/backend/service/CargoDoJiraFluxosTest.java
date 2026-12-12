@@ -159,7 +159,7 @@ class CargoDoJiraFluxosTest {
     // ---------- edição pelo admin (UserService) ----------
 
     @Test
-    @DisplayName("admin que digita Developer/QA grava o nome canônico; vazio limpa; reenviar o mesmo valor não audita")
+    @DisplayName("Fase 3: o cargo é calculado do papel; o que o admin mandar no corpo é ignorado e não audita")
     void adminCanonicaliza() throws Exception {
         UserService service = new UserService();
         ReflectionTestUtils.setField(service, "userRepository", users);
@@ -168,16 +168,11 @@ class CargoDoJiraFluxosTest {
         when(users.findById("m1")).thenReturn(Optional.of(alvo));
         ObjectMapper om = new ObjectMapper();
 
+        alvo.setJobTitle("Tech Lead");
         service.saveUser(om.readValue("{\"id\":\"m1\",\"jobTitle\":\"Developer\"}", User.class), true, null);
-        assertEquals("Desenvolvedor(a)", alvo.getJobTitle());
-
-        service.saveUser(om.readValue("{\"id\":\"m1\",\"jobTitle\":\"  qa \"}", User.class), true, null);
-        assertEquals("Analista de QA", alvo.getJobTitle());
-
-        service.saveUser(om.readValue("{\"id\":\"m1\",\"jobTitle\":\"Analista de QA\"}", User.class), true, null);
-        verify(audit, times(2)).save(any(AuditLog.class));
-
+        assertEquals("Tech Lead", alvo.getJobTitle());
         service.saveUser(om.readValue("{\"id\":\"m1\",\"jobTitle\":\"  \"}", User.class), true, null);
-        assertNull(alvo.getJobTitle());
+        assertEquals("Tech Lead", alvo.getJobTitle());
+        verify(audit, never()).save(any(AuditLog.class));
     }
 }

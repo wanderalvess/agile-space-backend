@@ -179,6 +179,37 @@ class TeamRosterSyncTest {
     }
 
     @Test
+    @DisplayName("Reconhecida só pelo nome: não duplica, alinha o papel, liga as chaves e a Equipe a mostra no time")
+    void nameOnlyMatchIsLinkedAndShownInTeam() {
+        SquadMember jiraRow = SquadMember.builder().dbId(SQ + "_JIRAUSER123").squadId(SQ).jiraAccountId("JIRAUSER123")
+                .displayName("Bruna Alves").role("Developer").build();
+        roster.add(jiraRow);
+        ProjectMemberRole invite = ProjectMemberRole.builder().id("p1").projectId(SQ).roleName("QA").roleKey("QA")
+                .displayName("Bruna Alves").email("bruna@x.com").source("INVITE").updatedAt(LocalDateTime.now()).build();
+        pmr.add(invite);
+        when(pmrRepository.save(any(ProjectMemberRole.class))).thenAnswer(i -> i.getArgument(0));
+
+        TeamRosterSync.Result r = sync.reconcile(SQ);
+
+        assertEquals(0, r.created());
+        assertEquals(1, r.roleAligned());
+        assertEquals("QA", jiraRow.getRole());
+        assertEquals("bruna@x.com", jiraRow.getEmail(), "roster ganha o e-mail do cadastro");
+        assertEquals("JIRAUSER123", invite.getJiraAccountId(), "cadastro ganha a conta do Jira do roster");
+
+        // Mesmo sem as chaves ligadas, a leitura da Equipe reconhece pelo nome.
+        SquadMember semEmail = SquadMember.builder().dbId(SQ + "_JIRAUSER9").squadId(SQ).jiraAccountId("JIRAUSER9")
+                .displayName("Caio Lima").role("Developer").build();
+        ProjectMemberRole caio = ProjectMemberRole.builder().id("p2").projectId(SQ).roleName("Tech Lead").roleKey("TECH_LEAD")
+                .displayName("Caio Lima").email("caio@x.com").isLeadership(true).updatedAt(LocalDateTime.now()).build();
+        pmr.clear();
+        pmr.add(caio);
+        SquadMember view = sync.view(SQ, List.of(semEmail)).get(0);
+        assertTrue(view.getInTeam());
+        assertEquals("Tech Lead", view.getRole());
+    }
+
+    @Test
     @DisplayName("Papel trocado à mão ganha do que veio do Jira no mesmo nível")
     void manualWinsTie() {
         roster.add(member("acc-4", null, "Developer"));

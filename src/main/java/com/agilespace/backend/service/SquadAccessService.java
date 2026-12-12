@@ -128,11 +128,6 @@ public class SquadAccessService {
         // 1+2. Checagem direta por squadId ou defaultProjectId (com o alias DDWMISSI <-> MISSI)
         boolean matches = sessionSquadMatches(caller, squadId);
 
-        // 0.1 Cargos de liderança/governança de squad — só vale se o caller já pertence a este squad
-        // (senão qualquer usuário autodeclarando jobTitle de liderança ganharia acesso a squads alheios)
-        if (matches && SquadLeadership.isLeadershipJobTitle(caller.getJobTitle())) {
-            return true;
-        }
         if (matches) {
             return true;
         }
@@ -258,9 +253,7 @@ public class SquadAccessService {
         if (!legacyMatchesSquad(squadId, userId, role)) {
             return false;
         }
-        if (SquadLeadership.isLeadershipJobTitle(caller.getJobTitle())) {
-            return true;
-        }
+        // O cargo (job_title) não libera mais nada (Fase 3 dos papéis): só o papel de liderança na squad.
         if (userProjectResolverService == null) {
             return false;
         }
@@ -343,9 +336,6 @@ public class SquadAccessService {
         }
         if (!legacyMatchesSquad(squadId, userId, role)) {
             return false;
-        }
-        if (SquadLeadership.isLeadershipJobTitle(caller.getJobTitle())) {
-            return true;
         }
         if (userProjectResolverService == null) {
             return false;
@@ -523,7 +513,7 @@ public class SquadAccessService {
     AuthzRules.Facts factsFor(User caller, String squadId) {
         boolean session = sessionSquadMatches(caller, squadId);
         boolean roster = squadService != null && rosterMatches(caller, squadId);
-        boolean jobTitle = SquadLeadership.isLeadershipJobTitle(caller.getJobTitle());
+        boolean jobTitle = false; // o cargo não libera mais nada (Fase 3 dos papéis)
         boolean legacyLinked = false;
         boolean legacyLeader = false;
         if (userProjectResolverService != null) {

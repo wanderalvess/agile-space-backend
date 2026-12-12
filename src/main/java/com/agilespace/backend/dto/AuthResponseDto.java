@@ -22,7 +22,10 @@ public class AuthResponseDto {
     private String email;
     private String name;
     private String role;
+    /** Cargo: só rótulo, calculado do papel mais alto nas squads (Fase 3). Não libera nada. */
     private String jobTitle;
+    /** Permissões da conta dadas por um administrador (ex.: CRIAR_EQUIPES). Admin pode tudo sem elas. */
+    private List<String> permissions;
     private String authProvider;
     private String jiraAccountId;
     private String avatarSeed;

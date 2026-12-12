@@ -58,7 +58,7 @@ public class InviteController {
      * Liderança é checada de duas formas, porque nenhuma sozinha cobre todo mundo:
      * ProjectMemberRole.isLeadership (fonte oficial, vem do Jira Profields — é o que
      * "Criar Novo Projeto"/"Importar do Jira" realmente grava pro criador/Agile Master)
-     * e User.jobTitle (autodeclarado, usado quando não há sync de Jira nesse squad).
+     * (o cargo, User.jobTitle, deixou de contar na Fase 3 dos papéis: é só rótulo).
      */
     private User requireInviteAccess(String squadId, HttpServletRequest request) {
         String role = (String) request.getAttribute(JwtAuthenticationFilter.ATTR_USER_ROLE);
@@ -79,7 +79,7 @@ public class InviteController {
                 () -> legacyInviteAllowed(squadId, caller),
                 () -> squadAccessService.hasDirectLeadership(caller, squadId),
                 legacyAllowed -> legacyAllowed
-                        ? (SquadLeadership.isLeadershipJobTitle(caller.getJobTitle()) ? "ONLY_JOB_TITLE" : "RESOLVER_ONLY")
+                        ? "RESOLVER_ONLY"
                         : "NEW_ONLY_MEMBERSHIP");
         if (allowed) {
             return caller;
@@ -98,9 +98,7 @@ public class InviteController {
             // Liderança de roster conta mesmo com outra squad ativa (ex.: AM que acabou de criar uma equipe manual).
             return isRosterLeader(squadId, caller);
         }
-        if (SquadLeadership.isLeadershipJobTitle(caller.getJobTitle())) {
-            return true;
-        }
+        // O cargo (job_title) não libera mais nada (Fase 3 dos papéis): só o papel de liderança na squad.
         return isRosterLeader(squadId, caller);
     }
 

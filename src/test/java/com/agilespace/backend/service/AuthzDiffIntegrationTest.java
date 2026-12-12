@@ -140,17 +140,18 @@ class AuthzDiffIntegrationTest {
                 .andExpect(jsonPath("$.usersSkippedPrivileged").value(1))
                 .andExpect(jsonPath("$.usersFailed").value(0))
                 .andExpect(jsonPath("$.usersWithDivergence").value(4))
-                // roster, solto e cargo perdem a leitura de SQ1; roster2 perde a leitura de SQ2
-                .andExpect(jsonPath("$.totals.LOSS").value(7))
+                // roster, solto e cargo perdem a leitura de SQ1; roster2 perde a leitura de SQ2. O cargo não dá mais gestão
+                // nem liderança nem no legado (Fase 3 dos papéis), então essas duas perdas por cargo sumiram.
+                .andExpect(jsonPath("$.totals.LOSS").value(5))
                 .andExpect(jsonPath("$.totals.GAIN").value(0))
                 .andExpect(jsonPath("$.byCheck.matchesSquad.LOSS").value(4))
-                .andExpect(jsonPath("$.byCheck.canManageSquad.LOSS").value(2))
-                .andExpect(jsonPath("$.byCheck.isSquadLeadership.LOSS").value(1))
+                .andExpect(jsonPath("$.byCheck.canManageSquad.LOSS").value(1))
+                .andExpect(jsonPath("$.byCheck.isSquadLeadership.LOSS").doesNotExist())
                 .andExpect(jsonPath("$.byReason['LOSS:ONLY_ROSTER']").value(2))
                 .andExpect(jsonPath("$.byReason['LOSS:ONLY_SQUAD_ID']").value(2))
-                .andExpect(jsonPath("$.byReason['LOSS:ONLY_JOB_TITLE']").value(2))
+                .andExpect(jsonPath("$.byReason['LOSS:ONLY_JOB_TITLE']").doesNotExist())
                 .andExpect(jsonPath("$.byReason['LOSS:NO_LEADERSHIP_FALLBACK']").value(1))
-                .andExpect(jsonPath("$.sample.length()").value(7))
+                .andExpect(jsonPath("$.sample.length()").value(5))
                 .andExpect(jsonPath("$.truncated").value(false))
                 .andReturn().getResponse().getContentAsString();
 
@@ -190,7 +191,7 @@ class AuthzDiffIntegrationTest {
 
         String body = mockMvc.perform(get("/api/admin/membership/report").header("Authorization", token("admin", "ADMIN")))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.categories[?(@.code=='WOULD_LOSE_ACCESS')].count").value(7))
+                .andExpect(jsonPath("$.categories[?(@.code=='WOULD_LOSE_ACCESS')].count").value(5))
                 .andReturn().getResponse().getContentAsString();
 
         JsonNode category = null;
@@ -198,13 +199,13 @@ class AuthzDiffIntegrationTest {
             if ("WOULD_LOSE_ACCESS".equals(c.get("code").asText())) category = c;
         }
         assertNotNull(category);
-        assertEquals(7, category.get("count").asLong());
+        assertEquals(5, category.get("count").asLong());
         assertEquals(2, category.get("breakdown").get("matchesSquad:ONLY_ROSTER").asLong());
         assertEquals(2, category.get("breakdown").get("matchesSquad:ONLY_SQUAD_ID").asLong());
-        assertEquals(1, category.get("breakdown").get("canManageSquad:ONLY_JOB_TITLE").asLong());
+        assertNull(category.get("breakdown").get("canManageSquad:ONLY_JOB_TITLE"), "cargo não é autoridade (Fase 3)");
         assertEquals(1, category.get("breakdown").get("canManageSquad:NO_LEADERSHIP_FALLBACK").asLong());
-        assertEquals(1, category.get("breakdown").get("isSquadLeadership:ONLY_JOB_TITLE").asLong());
-        assertEquals(7, category.get("sample").size());
+        assertNull(category.get("breakdown").get("isSquadLeadership:ONLY_JOB_TITLE"));
+        assertEquals(5, category.get("sample").size());
         assertFalse(category.get("truncated").asBoolean());
         JsonNode row = category.get("sample").get(0);
         assertTrue(row.get("id").asText().length() > 0);

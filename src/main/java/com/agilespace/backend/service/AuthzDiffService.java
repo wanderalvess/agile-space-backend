@@ -175,7 +175,7 @@ public class AuthzDiffService {
         for (SquadMember m : rosterRows) {
             if (m.getSquadId() != null) rosterSquads.add(m.getSquadId());
         }
-        boolean jobTitle = SquadLeadership.isLeadershipJobTitle(user.getJobTitle());
+        boolean jobTitle = false; // o cargo não libera mais nada (Fase 3 dos papéis)
 
         // Universo de squads deste usuário.
         Map<String, String> candidates = new LinkedHashMap<>(projectSquads);

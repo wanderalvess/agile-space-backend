@@ -136,8 +136,8 @@ class SquadAccessServiceAuthzModesTest {
         assertFalse(access.canManageSquad("SQ1", "roster", "MEMBER"));
         assertFalse(access.canManageSquad("SQ1", "session", "MEMBER"));
         assertFalse(access.canManageSquad("SQ1", "outsider", "MEMBER"));
-        // cargo de liderança autodeclarado + users.squad_id (sem vínculo): só o legado
-        assertEquals(pick(mode, true, false), access.canManageSquad("SQ1", "title", "MEMBER"), "jobTitle não é autoridade");
+        // cargo de liderança + users.squad_id (sem vínculo): o cargo não gerencia em nenhum modo (Fase 3 dos papéis)
+        assertFalse(access.canManageSquad("SQ1", "title", "MEMBER"), "jobTitle não é autoridade");
     }
 
     @ParameterizedTest
@@ -190,7 +190,7 @@ class SquadAccessServiceAuthzModesTest {
         assertFalse(access.isSquadLeadership("SQ1", "dev", "MEMBER"));
         assertFalse(access.isSquadLeadership("SQ4", "dev4", "MEMBER"), "sem o fallback de squad sem liderança");
         assertFalse(access.isSquadLeadership("SQ1", "lead", "LEAD"), "LEAD sem pmr não é liderança ESTRITA (igual ao legado)");
-        assertEquals(pick(mode, true, false), access.isSquadLeadership("SQ1", "title", "MEMBER"), "cargo");
+        assertFalse(access.isSquadLeadership("SQ1", "title", "MEMBER"), "cargo não é liderança em nenhum modo (Fase 3)");
         assertFalse(access.isSquadLeadership("", "am", "MEMBER"));
         assertFalse(access.isSquadLeadership("SQ1", null, "MEMBER"));
     }
@@ -204,19 +204,19 @@ class SquadAccessServiceAuthzModesTest {
 
         assertTrue(access.matchesSquad("SQ1", "roster", "MEMBER"), "legado decide");
         assertTrue(access.matchesSquad("SQ1", "session", "MEMBER"));
-        assertTrue(access.canManageSquad("SQ1", "title", "MEMBER"));
+        assertFalse(access.canManageSquad("SQ1", "title", "MEMBER"), "cargo não gerencia nem no legado (Fase 3)");
         assertTrue(access.canManageSquad("SQ4", "roster4", "MEMBER"));
 
         List<String> lines = world.divergenceLines();
         assertTrue(lines.contains("authz_divergence user=roster check=matchesSquad squad=SQ1 legacy=true new=false reason=ONLY_ROSTER"), lines.toString());
         assertTrue(lines.contains("authz_divergence user=session check=matchesSquad squad=SQ1 legacy=true new=false reason=ONLY_SQUAD_ID"), lines.toString());
-        assertTrue(lines.contains("authz_divergence user=title check=canManageSquad squad=SQ1 legacy=true new=false reason=ONLY_JOB_TITLE"), lines.toString());
+        assertTrue(lines.stream().noneMatch(l -> l.contains("ONLY_JOB_TITLE")), lines.toString());
         assertTrue(lines.contains("authz_divergence user=roster4 check=canManageSquad squad=SQ4 legacy=true new=false reason=NO_LEADERSHIP_FALLBACK"), lines.toString());
         assertEquals(world.divergenceCount(Level.WARN), lines.size(), "toda perda é WARN");
         assertTrue(lines.stream().noneMatch(l -> l.contains("@")), "sem e-mail");
 
         assertEquals(2.0, world.meters.counter(AuthzShadow.METRIC, "check", "matchesSquad", "direction", "LOSS").count());
-        assertEquals(2.0, world.meters.counter(AuthzShadow.METRIC, "check", "canManageSquad", "direction", "LOSS").count());
+        assertEquals(1.0, world.meters.counter(AuthzShadow.METRIC, "check", "canManageSquad", "direction", "LOSS").count());
     }
 
     @Test

@@ -243,8 +243,9 @@ class UserServiceTest {
             when(userRepository.findById("user-123")).thenReturn(Optional.of(sampleUser));
             when(userRepository.save(any(User.class))).thenAnswer(i -> i.getArgument(0));
 
+            // Fase 3: o cargo é calculado do papel na squad; nem o admin o grava pelo perfil.
             assertNull(service.saveUser(incoming, false).getJobTitle());
-            assertEquals("Tech Lead", service.saveUser(incoming, true).getJobTitle());
+            assertNull(service.saveUser(incoming, true).getJobTitle());
         }
 
         @Test

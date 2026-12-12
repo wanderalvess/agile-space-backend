@@ -166,7 +166,7 @@ class AuthzNewModeIntegrationTest {
             mockMvc.perform(get("/api/admin/membership/authz-diff").header("Authorization", token("admin", "ADMIN")))
                     .andExpect(status().isOk())
                     .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.mode").value("new"))
-                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.totals.LOSS").value(7));
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.totals.LOSS").value(5)); // o cargo deixou de dar gestão/liderança no legado (Fase 3)
         }
     }
 
@@ -246,7 +246,7 @@ class AuthzNewModeIntegrationTest {
 
             assertEquals(200, read("SQ1", "roster", "MEMBER"), "decisão = legado");
             assertEquals(200, read("SQ1", "solto", "MEMBER"));
-            assertEquals(201, invite("SQ1", "cargo", "MEMBER"));
+            assertEquals(403, invite("SQ1", "cargo", "MEMBER"), "cargo não convida nem no legado (Fase 3)");
             assertEquals(403, read("SQ2", "dev", "MEMBER"));
             assertEquals(200, read("SQ1", "dev", "MEMBER"));
 
@@ -254,7 +254,7 @@ class AuthzNewModeIntegrationTest {
                     .filter(m -> m.startsWith("authz_divergence")).toList();
             assertTrue(lines.contains("authz_divergence user=roster check=matchesSquad squad=SQ1 legacy=true new=false reason=ONLY_ROSTER"), lines.toString());
             assertTrue(lines.contains("authz_divergence user=solto check=matchesSquad squad=SQ1 legacy=true new=false reason=ONLY_SQUAD_ID"), lines.toString());
-            assertTrue(lines.contains("authz_divergence user=cargo check=invite squad=SQ1 legacy=true new=false reason=ONLY_JOB_TITLE"), lines.toString());
+            assertTrue(lines.stream().noneMatch(l -> l.contains("ONLY_JOB_TITLE")), lines.toString());
             assertTrue(lines.stream().noneMatch(l -> l.contains("@")));
             assertTrue(meters.counter(AuthzShadow.METRIC, "check", "matchesSquad", "direction", "LOSS").count() >= 2.0);
         }

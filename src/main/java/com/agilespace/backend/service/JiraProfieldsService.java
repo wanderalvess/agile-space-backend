@@ -148,8 +148,9 @@ public class JiraProfieldsService {
     /** Papéis que podem cadastrar equipes: Agile Master (e o Scrum Master, mesmo cargo) e People Lead. */
     private static final Set<String> TEAM_MANAGER_ROLE_KEYS = Set.of("AGILE_MASTER", "SCRUM_MASTER", "PEOPLE_LEAD");
 
-    /** User.jobTitle só é gravável por ADMIN (ver UserService), então vale como atribuição de cargo. */
-    private static final Set<String> TEAM_MANAGER_JOB_TITLES = Set.of("agile master", "scrum master", "people lead");
+    /** Permissão "Pode criar equipes", dada por um administrador (Fase 3: o cargo deixou de liberar isso). Opcional em testes. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private UserPermissionService userPermissionService;
 
     static boolean isTeamManagerRow(ProjectMemberRole row) {
         return row != null && row.getRoleKey() != null
@@ -173,13 +174,13 @@ public class JiraProfieldsService {
     }
 
     /**
-     * Quem pode criar/importar equipes: ADMIN, quem um admin marcou como Agile Master/People Lead (jobTitle)
-     * ou quem já consta no roster como AM/PL de alguma equipe. Autodeclaração não conta.
+     * Quem pode criar/importar equipes: ADMIN, quem tem a permissão "Pode criar equipes" (dada por um admin) ou quem já
+     * é Agile Master/People Lead (com liderança) de alguma equipe. O cargo não conta (Fase 3 dos papéis).
      */
     boolean canManageTeams(User user) {
         if (user == null) return false;
         if ("ADMIN".equalsIgnoreCase(user.getRole())) return true;
-        if (notBlank(user.getJobTitle()) && TEAM_MANAGER_JOB_TITLES.contains(user.getJobTitle().trim().toLowerCase(java.util.Locale.ROOT))) return true;
+        if (userPermissionService != null && userPermissionService.has(user, UserPermissionService.CRIAR_EQUIPES)) return true;
         List<ProjectMemberRole> rows = new ArrayList<>();
         if (user.getId() != null) rows.addAll(projectMemberRoleRepository.findByUserId(user.getId()));
         if (notBlank(user.getEmail())) rows.addAll(projectMemberRoleRepository.findByEmailIgnoreCase(user.getEmail().trim()));
@@ -203,9 +204,8 @@ public class JiraProfieldsService {
         boolean agile = rows.stream().anyMatch(r -> r.isLeadership() && r.getRoleKey() != null
                 && ("AGILE_MASTER".equalsIgnoreCase(r.getRoleKey()) || "SCRUM_MASTER".equalsIgnoreCase(r.getRoleKey())));
         boolean people = rows.stream().anyMatch(r -> r.isLeadership() && "PEOPLE_LEAD".equalsIgnoreCase(r.getRoleKey()));
-        String title = notBlank(user.getJobTitle()) ? user.getJobTitle().trim().toLowerCase(java.util.Locale.ROOT) : "";
-        if (agile || "agile master".equals(title) || "scrum master".equals(title)) return new String[] {"Agile Master", "AGILE_MASTER"};
-        if (people || "people lead".equals(title)) return new String[] {"People Lead", "PEOPLE_LEAD"};
+        if (agile) return new String[] {"Agile Master", "AGILE_MASTER"};
+        if (people) return new String[] {"People Lead", "PEOPLE_LEAD"};
         return new String[] {"Developer", "DEVELOPER"};
     }
 

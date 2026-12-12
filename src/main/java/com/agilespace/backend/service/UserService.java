@@ -97,8 +97,7 @@ public class UserService {
      * Atualiza o perfil de um usuário já existente. Aceita apenas os campos de perfil
      * (nunca role/active/passwordHash/authProvider/email/ssoId a partir do corpo da requisição)
      * para evitar mass assignment; role/active/defaultProjectId (autorização/acesso a projeto)
-     * só são aplicados quando isAdmin=true. jobTitle ENTRA em checagem de autorização
-     * (InviteController e SquadLeadership usam jobTitle de liderança), então só ADMIN o altera.
+     * só são aplicados quando isAdmin=true. jobTitle é ignorado: o cargo é calculado do papel na squad (CargoService).
      * {@code squadId} recebido no corpo é IGNORADO (Etapa 5 do vínculo: users.squad_id foi aposentada e a squad ativa só
      * troca por /auth/switch-project, que valida o vínculo): cliente antigo que ainda o envia não recebe erro.
      * Campos omitidos no corpo da requisição (null) preservam o valor já existente.
@@ -140,14 +139,8 @@ public class UserService {
         if (incoming.getTribeName() != null) existing.setTribeName(incoming.getTribeName());
 
         if (isAdmin) {
-            if (incoming.getJobTitle() != null) {
-                // Cargo canônico (Developer/Dev -> Desenvolvedor(a); QA -> Analista de QA); vazio limpa o cargo.
-                String novoCargo = CargoNames.canonical(incoming.getJobTitle());
-                if (!java.util.Objects.equals(novoCargo, existing.getJobTitle())) {
-                    audit(actorId, "USER_JOBTITLE_CHANGED", existing, "cargo: " + existing.getJobTitle() + " -> " + novoCargo);
-                    existing.setJobTitle(novoCargo);
-                }
-            }
+            // Cargo (jobTitle) não é mais editado aqui, nem pelo admin: é calculado do papel na squad (CargoService, Fase 3).
+            // O que vier no corpo é ignorado; para mudar o cargo, troque o papel da pessoa na Equipe da squad.
             // LEAD reenviado sem mudança (o painel devolve o valor atual) não é erro nem altera nada, mesmo com lead-level=off.
             boolean leadUnchanged = UserRole.isLegacyLead(incoming.getRole()) && UserRole.isLegacyLead(existing.getRole());
             if (incoming.isRoleExplicit() && incoming.getRole() != null && !leadUnchanged) {

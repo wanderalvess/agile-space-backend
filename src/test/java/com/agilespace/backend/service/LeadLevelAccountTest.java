@@ -150,14 +150,10 @@ class LeadLevelAccountTest {
     // ---------- SquadLeadership ----------
 
     @Test
-    @DisplayName("SquadLeadership: 'lead' (cargo e nome de papel) deixou de ser liderança; os demais seguem")
+    @DisplayName("SquadLeadership: 'lead' deixou de ser nome de papel de liderança; os demais seguem")
     void leadIsNoLongerALeadershipTitle() {
-        assertFalse(SquadLeadership.isLeadershipJobTitle("lead"));
-        assertFalse(SquadLeadership.isLeadershipJobTitle(" Lead "));
         assertFalse(SquadLeadership.isLeadershipRoleName("Lead"));
         assertFalse(SquadLeadership.isLeadershipRoleName("LEAD"));
-        assertTrue(SquadLeadership.isLeadershipJobTitle("Tech Lead"));
-        assertTrue(SquadLeadership.isLeadershipJobTitle("Agile Master"));
         assertTrue(SquadLeadership.isLeadershipRoleName("Tech-Lead"));
         assertTrue(SquadLeadership.isLeadershipRoleName("admin"));
     }

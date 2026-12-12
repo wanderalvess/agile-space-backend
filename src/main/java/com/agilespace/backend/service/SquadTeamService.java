@@ -66,6 +66,13 @@ public class SquadTeamService {
     private final UserRepository userRepository;
     private final AuditLogRepository auditLogRepository;
 
+    /** Roster e cargo acompanham o cadastro depois de gravar (Fases 2 e 3 dos papéis). Opcionais em testes. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TeamRosterSync teamRosterSync;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CargoService cargoService;
+
     public record AddRequest(String userId, String email, String displayName, String roleName) {}
 
     public record Candidate(String userId, String name, String email) {}
@@ -184,6 +191,7 @@ public class SquadTeamService {
         }
 
         exclusionRepository.deleteById(squadId + "_" + jiraAccountId);
+        if (teamRosterSync != null) teamRosterSync.afterCommit(squadId);
         audit(caller, "SQUAD_TEAM_MEMBER_ADDED", squadId, name + " (" + (email != null ? email : jiraAccountId) + ") como " + role.name());
         return member;
     }
@@ -227,6 +235,7 @@ public class SquadTeamService {
             }
             projectMemberRoleRepository.saveAll(rows);
         }
+        if (teamRosterSync != null) teamRosterSync.afterCommit(squadId);
         audit(caller, "SQUAD_TEAM_ROLE_CHANGED", squadId, member.getDisplayName() + ": " + previous + " -> " + role.name());
         return member;
     }
@@ -253,6 +262,8 @@ public class SquadTeamService {
             boolean changed = false;
             if (linked.getDefaultProjectId() != null && squadId.equalsIgnoreCase(linked.getDefaultProjectId())) { linked.setDefaultProjectId(null); changed = true; }
             if (changed) { linked.setUpdatedAt(LocalDateTime.now()); userRepository.save(linked); }
+            // Sem este papel, o cargo passa a ser o papel que sobrar em outra squad (ou fica o atual, se não sobrar nenhum).
+            if (cargoService != null) cargoService.recompute(linked);
         }
 
         // O sync do Jira não recoloca quem foi removido à mão.

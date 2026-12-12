@@ -143,7 +143,7 @@ public class SquadAudienceService {
         if (legacy.leadership() != neu.leadership()) {
             authz.record("audienceLeadership", user.getId(), null, legacy.leadership(), neu.leadership(),
                     legacy.leadership()
-                            ? (SquadLeadership.isLeadershipJobTitle(user.getJobTitle()) ? AuthzRules.ONLY_JOB_TITLE : AuthzRules.RESOLVER_ONLY)
+                            ? AuthzRules.RESOLVER_ONLY
                             : AuthzRules.NEW_ONLY_MEMBERSHIP);
         }
         if (!neu.roleKeys().containsAll(legacy.roleKeys())) {
@@ -190,7 +190,6 @@ public class SquadAudienceService {
         }
 
         boolean leadership = isPrivileged(tokenRole) || isPrivileged(user.getRole())
-                || SquadLeadership.isLeadershipJobTitle(user.getJobTitle())
                 || (access != null && access.isTransversalLeader())
                 || projects.stream().anyMatch(UserProjectAccessDto.ProjectAccessItem::isLeadership);
 

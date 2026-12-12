@@ -69,6 +69,9 @@ public class AuthService {
     private CargoPreenchimento cargoPreenchimento;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private UserPermissionService userPermissionService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private MembershipShadowService membershipShadowService;
 
     /** Opcional (não entra no construtor): só serve para o logout limpar o cache de estado da conta. */
@@ -528,6 +531,7 @@ public class AuthService {
                 .name(user.getName())
                 .role(sessionRole(user.getRole()))
                 .jobTitle(user.getJobTitle())
+                .permissions(userPermissionService == null ? List.of() : userPermissionService.of(user.getId()))
                 .authProvider(user.getAuthProvider())
                 .jiraAccountId(user.getJiraAccountId())
                 .avatarSeed(user.getAvatarSeed())

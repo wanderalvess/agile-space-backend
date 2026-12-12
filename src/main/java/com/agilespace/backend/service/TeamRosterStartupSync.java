@@ -27,6 +27,9 @@ public class TeamRosterStartupSync {
     private final TeamRosterSync teamRosterSync;
     private final PlatformTransactionManager transactionManager;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CargoService cargoService;
+
     @EventListener(ApplicationReadyEvent.class)
     public void onReady() {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
@@ -42,5 +45,13 @@ public class TeamRosterStartupSync {
         }
         log.info("[equipe] roster x cadastro na subida: {} linha(s) de horas criada(s), {} papel(is) alinhado(s), {} squad(s) com erro",
                 created, aligned, failed);
+        if (cargoService != null) {
+            try {
+                Integer n = tx.execute(s -> cargoService.recomputeAll());
+                log.info("[equipe] cargo pelo papel na subida: {} conta(s) com o cargo atualizado", n);
+            } catch (RuntimeException e) {
+                log.warn("[equipe] cargo pelo papel não recalculado na subida: {}", e.getMessage());
+            }
+        }
     }
 }

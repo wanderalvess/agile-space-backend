@@ -90,7 +90,7 @@ class AuthzOtherPointsTest {
         assertEquals(pick(mode, true, false), session.hasSquad("SQ1"), "default_project_id solto");
 
         SquadAudienceService.UserContext title = audience.contextFor("title", "MEMBER").orElseThrow();
-        assertEquals(pick(mode, true, false), title.leadership(), "cargo de liderança não é autoridade");
+        assertFalse(title.leadership(), "cargo de liderança não é autoridade (em nenhum modo, Fase 3)");
 
         SquadAudienceService.UserContext tribe = audience.contextFor("tribe", "MEMBER").orElseThrow();
         assertEquals(List.of("SQ1", "SQ2"), tribe.squadIds().stream().sorted().toList(), "expansão por tribo continua");
@@ -125,13 +125,13 @@ class AuthzOtherPointsTest {
         SquadAudienceService audience = world.audience(AuthzMode.SHADOW);
 
         assertTrue(audience.contextFor("roster", "MEMBER").orElseThrow().hasSquad("SQ1"), "legado decide");
-        assertTrue(audience.contextFor("title", "MEMBER").orElseThrow().leadership());
+        assertFalse(audience.contextFor("title", "MEMBER").orElseThrow().leadership(), "cargo não dá liderança nem no legado");
         audience.contextFor("po-dev", "MEMBER");
 
         List<String> lines = world.divergenceLines();
         assertTrue(lines.contains("authz_divergence user=roster check=audience squad=SQ1 legacy=true new=false reason=ONLY_ROSTER"), lines.toString());
         assertTrue(lines.contains("authz_divergence user=title check=audience squad=SQ1 legacy=true new=false reason=ONLY_SQUAD_ID"), lines.toString());
-        assertTrue(lines.contains("authz_divergence user=title check=audienceLeadership squad=- legacy=true new=false reason=ONLY_JOB_TITLE"), lines.toString());
+        assertTrue(lines.stream().noneMatch(l -> l.contains("ONLY_JOB_TITLE")), lines.toString());
         assertTrue(lines.contains("authz_divergence user=po-dev check=audienceRoles squad=- legacy=false new=true reason=ROLE_KEYS_ADDED"),
                 "o resolvedor antigo mostrava só o papel primário; o novo traz todos: " + lines);
         assertTrue(lines.stream().noneMatch(l -> l.contains("@")));
@@ -252,21 +252,20 @@ class AuthzOtherPointsTest {
         assertEquals(403, createInviteStatus(controller, "SQ1", "dev", "MEMBER"));
         assertEquals(403, createInviteStatus(controller, "SQ2", "tribe", "MEMBER"), "liderança só por expansão de tribo não convida");
         assertEquals(403, createInviteStatus(controller, "SQ1", "roster", "MEMBER"));
-        assertEquals(pick(mode, 201, 403), createInviteStatus(controller, "SQ1", "title", "MEMBER"), "jobTitle não é autoridade");
+        assertEquals(403, createInviteStatus(controller, "SQ1", "title", "MEMBER"), "jobTitle não é autoridade (em nenhum modo, Fase 3)");
     }
 
     @Test
-    @DisplayName("Criar convite (shadow): decisão do legado; perda por cargo vira authz_divergence check=invite")
+    @DisplayName("Criar convite (shadow): o cargo não convida nem no legado, então não há divergência por cargo")
     void inviteShadow() {
         InviteService inviteService = mock(InviteService.class);
         when(inviteService.createInvite(any(), any(), any(), any())).thenReturn(Invite.builder().id("novo").build());
         InviteController controller = inviteController(AuthzMode.SHADOW, inviteService);
 
-        assertEquals(201, createInviteStatus(controller, "SQ1", "title", "MEMBER"));
+        assertEquals(403, createInviteStatus(controller, "SQ1", "title", "MEMBER"));
         assertEquals(403, createInviteStatus(controller, "SQ1", "dev", "MEMBER"));
 
-        assertEquals(List.of("authz_divergence user=title check=invite squad=SQ1 legacy=true new=false reason=ONLY_JOB_TITLE"),
-                world.divergenceLines());
+        assertEquals(List.of(), world.divergenceLines());
     }
 
     // ---------- Jolt ----------

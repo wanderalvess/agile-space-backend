@@ -65,17 +65,18 @@ class AuthzDiffServiceTest {
         assertEquals(0, report.usersFailed());
         assertEquals(20, report.sampleLimit());
         assertEquals(0L, report.totals().get("GAIN"));
-        // roster, session, title, roster4 e ghost perdem a leitura; title, roster4 e ghost perdem a gestão; title perde a liderança estrita
+        // roster, session, title, roster4 e ghost perdem a leitura; roster4 e ghost perdem a gestão. O cargo não dá mais
+        // gestão nem liderança nem no legado (Fase 3 dos papéis), então title não aparece nessas duas.
         assertEquals(5L, report.byCheck().get("matchesSquad").get("LOSS"));
-        assertEquals(3L, report.byCheck().get("canManageSquad").get("LOSS"));
-        assertEquals(1L, report.byCheck().get("isSquadLeadership").get("LOSS"));
-        assertEquals(9L, report.totals().get("LOSS"));
+        assertEquals(2L, report.byCheck().get("canManageSquad").get("LOSS"));
+        assertEquals(0L, report.byCheck().getOrDefault("isSquadLeadership", java.util.Map.of()).getOrDefault("LOSS", 0L));
+        assertEquals(7L, report.totals().get("LOSS"));
         assertEquals(3L, report.byReason().get("LOSS:ONLY_ROSTER"), "roster, roster4 e ghost (squad só do roster)");
         assertEquals(2L, report.byReason().get("LOSS:ONLY_SQUAD_ID"));
-        assertEquals(2L, report.byReason().get("LOSS:ONLY_JOB_TITLE"));
+        assertEquals(0L, report.byReason().getOrDefault("LOSS:ONLY_JOB_TITLE", 0L));
         assertEquals(2L, report.byReason().get("LOSS:NO_LEADERSHIP_FALLBACK"), "roster4 e ghost: squad sem liderança");
         assertEquals(5, report.usersWithDivergence(), "roster, session, title, roster4, ghost");
-        assertEquals(9, report.sample().size());
+        assertEquals(7, report.sample().size());
         assertFalse(report.truncated());
         assertTrue(report.sample().stream().anyMatch(s -> "ghost".equals(s.userId()) && "SO_ROSTER".equals(s.squad())));
         assertTrue(report.sample().stream().noneMatch(s -> "dev".equals(s.userId()) || "am".equals(s.userId()) || "tribe".equals(s.userId())),
@@ -95,7 +96,7 @@ class AuthzDiffServiceTest {
 
         assertEquals(20, report.sample().size());
         assertTrue(report.truncated());
-        assertEquals(39L, report.totals().get("LOSS"));
+        assertEquals(37L, report.totals().get("LOSS"));
         assertEquals(33L, report.byReason().get("LOSS:ONLY_ROSTER"));
     }
 
@@ -120,7 +121,7 @@ class AuthzDiffServiceTest {
     void wouldLoseAccessOnlyLosses() {
         List<AuthzDiffService.Row> rows = world.diff().wouldLoseAccess();
 
-        assertEquals(9, rows.size());
+        assertEquals(7, rows.size());
         assertTrue(rows.stream().allMatch(r -> "LOSS".equals(r.direction())));
         assertTrue(rows.stream().anyMatch(r -> "roster".equals(r.userId()) && "roster@totvs.com.br".equals(r.email())
                 && "SQ1".equals(r.squad()) && "matchesSquad".equals(r.check()) && "ONLY_ROSTER".equals(r.reason())));

@@ -18,6 +18,9 @@ import java.time.LocalDateTime;
 @NoArgsConstructor
 @AllArgsConstructor
 @Builder
+// Grava só as colunas que mudaram. Sem isto, uma cópia da conta lida no começo da requisição regravava TODAS as colunas
+// e desfazia o que outra transação mudou no meio (ex.: o cargo recalculado do papel ao criar uma equipe, Fase 3).
+@org.hibernate.annotations.DynamicUpdate
 public class User {
 
     @Id
