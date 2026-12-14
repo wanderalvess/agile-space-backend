@@ -37,6 +37,14 @@ public class CargoService {
     private final UserRepository userRepository;
     private final AuditLogRepository auditLogRepository;
 
+    /** Cargos trocados desde a última leitura de {@link #drainChanges()} (para o log da subida contar todos, não só a última passada). */
+    private final java.util.concurrent.atomic.AtomicInteger changes = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** Quantos cargos mudaram desde a última chamada, e zera o contador. */
+    public int drainChanges() {
+        return changes.getAndSet(0);
+    }
+
     /** Cargo que a pessoa deve ter, ou o atual se ela não tem papel em nenhuma squad. */
     public String cargoOf(User user) {
         List<ProjectMemberRole> rows = rowsOf(user);
@@ -54,6 +62,7 @@ public class CargoService {
         user.setJobTitle(cargo);
         user.setUpdatedAt(LocalDateTime.now());
         userRepository.save(user);
+        changes.incrementAndGet();
         if (auditLogRepository != null) {
             auditLogRepository.save(AuditLog.builder().id(UUID.randomUUID().toString()).action(ACTION).performedBy("SISTEMA")
                     .details("Conta " + (user.getEmail() != null ? user.getEmail() : user.getId())

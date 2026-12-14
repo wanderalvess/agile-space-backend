@@ -74,6 +74,20 @@ class CargoServiceTest {
     }
 
     @Test
+    @DisplayName("drainChanges conta todos os cargos trocados desde a última leitura e zera")
+    void drainChangesCountsAllAndResets() {
+        User a = User.builder().id("a").jobTitle("X").build();
+        User b = User.builder().id("b").jobTitle("Y").build();
+        when(pmr.findByUserId("a")).thenReturn(List.of(row("S", "QA", false, "a")));
+        when(pmr.findByUserId("b")).thenReturn(List.of(row("S", "Tech Lead", true, "b")));
+        service.recompute(a);
+        service.recompute(b);
+        service.recompute(a); // já está certo: não conta
+        assertEquals(2, service.drainChanges());
+        assertEquals(0, service.drainChanges());
+    }
+
+    @Test
     @DisplayName("Linha com o mesmo e-mail mas de outra conta não conta")
     void ignoresRowOfAnotherAccount() {
         User u = User.builder().id("u4").email("a@x.com").jobTitle("Gerente").build();

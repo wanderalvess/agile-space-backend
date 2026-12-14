@@ -56,6 +56,10 @@ public class TeamRosterSync {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private CargoService cargoService;
 
+    /** Leva as configurações por pessoa para a chave nova ao trocar a chave de uma linha (Fase 4); opcional em testes. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private RosterMergeService rosterMerge;
+
     public record Result(int created, int roleAligned) {}
 
     /**
@@ -160,13 +164,56 @@ public class TeamRosterSync {
                 if (!createdRows.contains(m)) aligned++;
             }
         }
+        // 3) A conta do Jira é a verdade da identidade: linha de horas com chave gerada (e-mail ou manual-...) de quem o
+        //    cadastro conhece pela conta real do Jira passa a usar essa conta, para entrar nas horas e no aviso diário.
+        int rekeyed = adoptJiraKeys(squadId, roster, byMember);
+        if (rekeyed > 0) log.info("[equipe] {}: {} linha(s) de horas passaram a usar a conta do Jira", squadId, rekeyed);
         // O cargo de quem está no cadastro acompanha o papel (o mais alto entre as squads da pessoa).
         if (cargoService != null) cargoService.recomputeSquad(rows);
-        if (created > 0 || aligned > 0) {
+        if (created > 0 || aligned > 0 || rekeyed > 0) {
             memberRepository.flush();
             log.info("[equipe] {}: {} linha(s) de horas criada(s), {} papel(is) alinhado(s) ao cadastro", squadId, created, aligned);
         }
         return new Result(created, aligned);
+    }
+
+    /**
+     * Troca a chave gerada da linha de horas pela conta real do Jira que o cadastro (ou a conta vinculada) já tem.
+     * Só quando a chave atual é gerada, a nova é de verdade e nenhuma outra linha da squad já usa a nova chave (esse
+     * par é trabalho da fusão do roster, não daqui). Devolve quantas linhas mudaram de chave.
+     */
+    private int adoptJiraKeys(String squadId, List<SquadMember> roster, Map<SquadMember, List<ProjectMemberRole>> byMember) {
+        int n = 0;
+        for (Map.Entry<SquadMember, List<ProjectMemberRole>> e : byMember.entrySet()) {
+            SquadMember m = e.getKey();
+            if (!PersonIdentity.isSyntheticId(m.getJiraAccountId())) continue;
+            String jira = null;
+            for (ProjectMemberRole r : e.getValue()) {
+                String cand = notBlank(r.getJiraAccountId()) ? r.getJiraAccountId().trim() : null;
+                if (cand == null) {
+                    User u = linkedUser(r);
+                    cand = u != null && notBlank(u.getJiraAccountId()) ? u.getJiraAccountId().trim() : null;
+                }
+                if (cand != null && !PersonIdentity.isSyntheticId(cand)) { jira = cand; break; }
+            }
+            if (jira == null || !PersonIdentity.shouldAdoptIncomingId(m.getJiraAccountId(), jira)) continue;
+            final String newKey = jira;
+            boolean taken = roster.stream().anyMatch(x -> x != m && x.getJiraAccountId() != null && x.getJiraAccountId().trim().equalsIgnoreCase(newKey));
+            if (taken) continue;
+            String oldKey = m.getJiraAccountId();
+            // Linha nova (cópia) com a chave nova: a antiga sai antes, senão o índice único do e-mail barra a inserção.
+            SquadMember moved = copy(m);
+            moved.setJiraAccountId(newKey);
+            moved.setDbId(squadId + "_" + newKey);
+            moved.setUpdatedAt(Instant.now().toString());
+            memberRepository.delete(m);
+            memberRepository.flush();
+            memberRepository.save(moved);
+            memberRepository.flush();
+            if (rosterMerge != null) rosterMerge.movePersonConfigs(squadId, oldKey, newKey);
+            n++;
+        }
+        return n;
     }
 
     /**

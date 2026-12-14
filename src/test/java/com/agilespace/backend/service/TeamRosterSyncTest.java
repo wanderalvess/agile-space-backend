@@ -139,8 +139,11 @@ class TeamRosterSyncTest {
 
         TeamRosterSync.Result r = sync.reconcile(SQ);
 
+        // Casa pelo e-mail (não cria nem muda papel) e, como a chave do roster é gerada (e-mail), adota a conta do Jira.
         assertEquals(new TeamRosterSync.Result(0, 0), r);
-        verify(memberRepository, never()).save(any());
+        ArgumentCaptor<SquadMember> c = ArgumentCaptor.forClass(SquadMember.class);
+        verify(memberRepository).save(c.capture());
+        assertEquals("acc-2", c.getValue().getJiraAccountId());
     }
 
     @Test
@@ -207,6 +210,70 @@ class TeamRosterSyncTest {
         SquadMember view = sync.view(SQ, List.of(semEmail)).get(0);
         assertTrue(view.getInTeam());
         assertEquals("Tech Lead", view.getRole());
+    }
+
+    @Test
+    @DisplayName("Convite com conta e e-mail próprios e homônimo de e-mail diferente no roster: ganha a sua linha de horas")
+    void inviteWithHomonymGetsOwnRow() {
+        roster.add(SquadMember.builder().dbId(SQ + "_outra@x.com").squadId(SQ).jiraAccountId("outra@x.com")
+                .email("outra@x.com").displayName("Ana Lima").role("Developer").build());
+        ProjectMemberRole inv = ProjectMemberRole.builder().id("p9").projectId(SQ).roleName("Developer").roleKey("DEVELOPER")
+                .jiraAccountId("acc-ana").email("ana@x.com").userId("uid-ana").displayName("Ana Lima")
+                .source("INVITE").updatedAt(LocalDateTime.now()).build();
+        pmr.add(inv);
+        when(userRepository.findById("uid-ana")).thenReturn(Optional.of(User.builder().id("uid-ana").jiraAccountId("acc-ana").email("ana@x.com").name("Ana Lima").build()));
+
+        TeamRosterSync.Result r = sync.reconcile(SQ);
+
+        assertEquals(1, r.created());
+        assertEquals("acc-ana", saved().get(0).getJiraAccountId());
+    }
+
+    @Test
+    @DisplayName("Linha de horas com chave gerada adota a conta do Jira do cadastro, e leva as configurações da pessoa")
+    void generatedKeyAdoptsJiraAccount() {
+        SquadMember gen = SquadMember.builder().dbId(SQ + "_ana@x.com").squadId(SQ).jiraAccountId("ana@x.com")
+                .email("ana@x.com").displayName("Ana").role("Developer").capacityHoursPerDay(6.0).build();
+        roster.add(gen);
+        pmr.add(row("Developer", "acc-ana", "ana@x.com", false, "INVITE"));
+        RosterMergeService merge = mock(RosterMergeService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(sync, "rosterMerge", merge);
+
+        sync.reconcile(SQ);
+
+        ArgumentCaptor<SquadMember> saved = ArgumentCaptor.forClass(SquadMember.class);
+        verify(memberRepository).delete(gen);
+        verify(memberRepository, atLeastOnce()).save(saved.capture());
+        SquadMember moved = saved.getAllValues().get(saved.getAllValues().size() - 1);
+        assertEquals("acc-ana", moved.getJiraAccountId());
+        assertEquals(SQ + "_acc-ana", moved.getDbId());
+        assertEquals(6.0, moved.getCapacityHoursPerDay(), "horas da pessoa ficam");
+        verify(merge).movePersonConfigs(SQ, "ana@x.com", "acc-ana");
+    }
+
+    @Test
+    @DisplayName("Não troca a chave quando outra linha da squad já usa a conta do Jira (isso é a fusão do roster)")
+    void keepsGeneratedKeyWhenJiraKeyTaken() {
+        roster.add(SquadMember.builder().dbId(SQ + "_ana@x.com").squadId(SQ).jiraAccountId("ana@x.com").email("ana@x.com").displayName("Ana").build());
+        roster.add(SquadMember.builder().dbId(SQ + "_acc-ana").squadId(SQ).jiraAccountId("acc-ana").displayName("Outra Ana").build());
+        pmr.add(row("Developer", "acc-ana", "ana@x.com", false, "INVITE"));
+
+        sync.reconcile(SQ);
+
+        verify(memberRepository, never()).delete(any());
+    }
+
+    @Test
+    @DisplayName("Chave que já é a conta do Jira, ou cadastro sem conta do Jira, não mexe na linha")
+    void realOrMissingJiraKeyUntouched() {
+        roster.add(member("acc-1", null, "Developer"));
+        roster.add(SquadMember.builder().dbId(SQ + "_b@x.com").squadId(SQ).jiraAccountId("b@x.com").email("b@x.com").displayName("B").build());
+        pmr.add(row("Developer", "acc-1", null, false, "JIRA"));
+        pmr.add(row("Developer", null, "b@x.com", false, "INVITE"));
+
+        sync.reconcile(SQ);
+
+        verify(memberRepository, never()).delete(any());
     }
 
     @Test

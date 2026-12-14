@@ -33,6 +33,7 @@ public class TeamRosterStartupSync {
     @EventListener(ApplicationReadyEvent.class)
     public void onReady() {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        if (cargoService != null) cargoService.drainChanges();
         int created = 0, aligned = 0, failed = 0;
         for (Squad squad : squadRepository.findAll()) {
             try {
@@ -47,8 +48,9 @@ public class TeamRosterStartupSync {
                 created, aligned, failed);
         if (cargoService != null) {
             try {
-                Integer n = tx.execute(s -> cargoService.recomputeAll());
-                log.info("[equipe] cargo pelo papel na subida: {} conta(s) com o cargo atualizado", n);
+                tx.execute(s -> cargoService.recomputeAll());
+                // Conta os cargos trocados em toda a subida (squad a squad e na passada final), não só na última passada.
+                log.info("[equipe] cargo pelo papel na subida: {} conta(s) com o cargo atualizado", cargoService.drainChanges());
             } catch (RuntimeException e) {
                 log.warn("[equipe] cargo pelo papel não recalculado na subida: {}", e.getMessage());
             }
