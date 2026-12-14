@@ -35,13 +35,14 @@ class AcompanhamentoControllerTest {
     @Mock MembershipService membershipService;
     @Mock SquadHoursService squadHoursService;
     @Mock SquadRepository squadRepository;
+    @Mock com.agilespace.backend.service.AcompanhamentoDesigneeService designeeService;
     AcompanhamentoController controller;
     HttpServletRequest request;
 
     @BeforeEach
     void setup() {
         MockitoAnnotations.openMocks(this);
-        controller = new AcompanhamentoController(userRepository, membershipService, squadHoursService, squadRepository);
+        controller = new AcompanhamentoController(userRepository, membershipService, squadHoursService, squadRepository, designeeService);
         request = mock(HttpServletRequest.class);
         when(request.getAttribute(JwtAuthenticationFilter.ATTR_USER_ID)).thenReturn("ana");
         when(userRepository.findById("ana")).thenReturn(Optional.of(new User()));
@@ -132,5 +133,19 @@ class AcompanhamentoControllerTest {
         controller.acompanhamento(5, false, request);
 
         verify(squadRepository, never()).findAll();
+    }
+
+    @Test
+    @DisplayName("Quem foi designado por uma liderança vê também a squad designada, além das que lidera")
+    @SuppressWarnings("unchecked")
+    void designatedSquadsAreAdded() {
+        when(membershipService.membershipsOf(any())).thenReturn(List.of(membership("SQ1", true)));
+        when(designeeService.squadIdsOf("ana")).thenReturn(java.util.Set.of("SQ9"));
+
+        controller.acompanhamento(5, false, request);
+
+        ArgumentCaptor<Collection<String>> led = ArgumentCaptor.forClass(Collection.class);
+        verify(squadHoursService).overview(led.capture(), eq("ana"), eq(5));
+        assertEquals(List.of("SQ1", "SQ9"), List.copyOf(led.getValue()));
     }
 }

@@ -90,3 +90,15 @@ Cada pessoa da liderança escolhe o que recebe **no sino**; o Google Chat segue 
   - `consolidate`: um aviso de horas por dia juntando as squads ("Horas no Jira — 3 squads", com quem ficou com 0h em cada uma; chave `JIRA_HOURS_ALL:{userId}:{dia}`). Quem lidera só uma squad recebe o aviso normal dela.
 - `POST /api/me/acompanhamento/avisos/{squadId}/enviar-agora`: relê o Jira, avisa **só quem pediu** no sino ("atualizado às HH:mm") e posta no Google Chat da squad (se houver), **sem** o controle de "uma vez por dia" e sem mexer no dia já enviado às 07:30. Mostra o dia útil anterior, o mesmo do aviso diário. Resposta: `{day, people, chat: SENT|NOT_CONFIGURED|FAILED, at}`. Erros (sempre 4xx, para o texto chegar ao navegador): 403 não lidera; 409 sem projeto do Jira, feriado no último dia útil ou sem pessoas com conta do Jira; 424 sem token do Jira; 429 intervalo de 60 s por pessoa e squad.
 
+## Designados: a liderança libera a tela a outras pessoas (V110)
+
+Os gestores podem querer que outra pessoa faça o serviço de acompanhar as horas. A liderança de uma squad **designa** alguém, e essa pessoa passa a ver o `/acompanhamento` daquela squad, **só para ver**: não vira liderança, não recebe os avisos do sino, não configura o Google Chat, não usa o "Enviar status agora" e não designa outras pessoas. Quem lidera a squad não precisa ser designado (409). Cada squad aceita até 10 designados.
+
+- `GET /api/me/acompanhamento/designados`: uma entrada por squad que a pessoa lidera e que tem projeto do Jira: `{squadId, key, name, designees: [{userId, name, email, grantedByName, grantedAt}], candidates: [{userId, name, email}]}`. `candidates` são pessoas do cadastro da squad que já entraram no portal (`claimedByUid`), sem a liderança e sem quem já foi designado.
+- `POST /api/me/acompanhamento/designados/{squadId}` com `{userId}` (pessoa da squad) **ou** `{email}` (conta do portal de fora da squad, pelo e-mail exato; a pessoa precisa já ter entrado uma vez): grava e avisa a pessoa no sino ("X liberou para você ver as horas... É só para ver"). Repetir não faz nada. Erros 4xx com o motivo: 400 sem pessoa, 403 não lidera a squad, 404 pessoa não encontrada ou inativa, 409 já lidera / limite de 10 / squad sem Jira.
+- `DELETE /api/me/acompanhamento/designados/{squadId}/{userId}`: tira o acesso (sem erro se a pessoa não estava na lista). Os dois devolvem a squad atualizada.
+- `GET /api/me/acompanhamento/acesso`: `{designated: [{squadId, key, name, grantedByName}]}`, para qualquer pessoa logada: em que squads ela vê o painel por designação. A Home, a busca e a paleta usam isto para mostrar o cartão do Acompanhamento.
+- `GET /api/me/acompanhamento` passa a incluir as squads designadas da pessoa, além das que ela lidera. Todas com `Cache-Control: no-store`.
+
+Quem vê por designação enxerga as horas de **todas** as pessoas da squad. A tela avisa isso a quem libera e diz ao designado quem liberou. Se o designado não tiver token do Jira, a leitura usa o da liderança, como sempre.
+
