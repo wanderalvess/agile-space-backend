@@ -2,10 +2,13 @@ package com.agilespace.backend.service;
 
 import com.agilespace.backend.domain.Squad;
 import com.agilespace.backend.domain.SquadPersonConfig;
+import com.agilespace.backend.domain.SquadMember;
+import com.agilespace.backend.repository.SquadMemberRepository;
 import com.agilespace.backend.repository.SquadPersonConfigRepository;
 import com.agilespace.backend.repository.SquadRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,6 +39,14 @@ public class SquadCapacityService {
 
     private final SquadPersonConfigRepository repository;
     private final SquadRepository squadRepository;
+
+    /** Opcional (testes unitários antigos não o passam): sem ele, o fim da herança volta a ser as 8h fixas. */
+    @Autowired(required = false)
+    private SquadMemberRepository memberRepository;
+
+    /** Origem das horas quando nenhuma configuração por sprint/global existe: a Equipe, depois o padrão da squad. */
+    public static final String SOURCE_EQUIPE = "EQUIPE";
+    public static final String SOURCE_SQUAD = "SQUAD";
 
     public record ResolvedPersonConfig(
             String jiraAccountId,
@@ -108,6 +119,9 @@ public class SquadCapacityService {
         FieldResolution<Integer> diasRegressivo = resolveField(squadId, currentSprintId, priorSprintIds, jiraAccountId, SquadPersonConfig::getDiasRegressivo);
         FieldResolution<Double> horas = resolveField(squadId, currentSprintId, priorSprintIds, jiraAccountId, SquadPersonConfig::getHorasProdutivas);
 
+        // Sem valor por sprint nem global: a hora padrão da pessoa é a da Equipe, depois a do padrão da squad, depois 8h.
+        if (horas.value() == null) horas = defaultHours(squadId, jiraAccountId);
+
         return new ResolvedPersonConfig(
                 jiraAccountId,
                 papel.value() != null ? papel.value() : "",
@@ -117,6 +131,22 @@ public class SquadCapacityService {
                 papel.inherited(), diasCodTeste.inherited(), diasRegressivo.inherited(), horas.inherited(),
                 papel.source(), diasCodTeste.source(), diasRegressivo.source(), horas.source()
         );
+    }
+
+    /**
+     * Horas por dia da pessoa quando o planner não tem valor próprio: a linha dela na Equipe é a fonte (é o que o
+     * acompanhamento e o aviso diário usam), depois o padrão da squad. Sem nenhum dos dois, as 8h fixas.
+     */
+    private FieldResolution<Double> defaultHours(String squadId, String jiraAccountId) {
+        if (memberRepository != null && jiraAccountId != null) {
+            SquadMember member = memberRepository.findBySquadIdAndJiraAccountId(squadId, jiraAccountId).orElse(null);
+            Double fromTeam = member != null ? member.getCapacityHoursPerDay() : null;
+            if (fromTeam != null && fromTeam > 0) return new FieldResolution<>(fromTeam, true, SOURCE_EQUIPE);
+        }
+        Squad squad = squadRepository.findById(squadId).orElse(null);
+        Double squadDefault = squad != null ? squad.getDefaultDailyCapacityHours() : null;
+        if (squadDefault != null && squadDefault > 0) return new FieldResolution<>(squadDefault, true, SOURCE_SQUAD);
+        return FieldResolution.empty();
     }
 
     private <T> FieldResolution<T> resolveField(String squadId, String currentSprintId, List<String> priorSprintIds,

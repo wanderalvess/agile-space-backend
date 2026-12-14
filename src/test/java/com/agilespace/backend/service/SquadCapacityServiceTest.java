@@ -173,6 +173,52 @@ public class SquadCapacityServiceTest {
         assertEquals("SPRINT-1", resolved.horasProdutivasSource());
     }
 
+    // ---------- fim da herança: Equipe, padrão da squad, 8h ----------
+
+    private void withTeamRepo(Double teamHours, Double squadDefault) {
+        com.agilespace.backend.repository.SquadMemberRepository members = org.mockito.Mockito.mock(com.agilespace.backend.repository.SquadMemberRepository.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "memberRepository", members);
+        when(members.findBySquadIdAndJiraAccountId("SQ1", "acc-1")).thenReturn(teamHours == null ? Optional.empty()
+                : Optional.of(com.agilespace.backend.domain.SquadMember.builder().capacityHoursPerDay(teamHours).build()));
+        Squad squad = Squad.builder().id("SQ1").defaultDailyCapacityHours(squadDefault).build();
+        when(squadRepository.findById("SQ1")).thenReturn(Optional.of(squad));
+    }
+
+    @Test
+    public void resolve_withoutAnyConfig_usesTheHoursFromTheTeam() {
+        withTeamRepo(6.0, 7.0);
+        SquadCapacityService.ResolvedPersonConfig resolved = service.resolve("SQ1", "SPRINT-1", "acc-1");
+        assertEquals(6.0, resolved.horasProdutivas());
+        assertTrue(resolved.horasProdutivasInherited());
+        assertEquals(SquadCapacityService.SOURCE_EQUIPE, resolved.horasProdutivasSource());
+    }
+
+    @Test
+    public void resolve_personNotInTheTeam_usesTheSquadDefault() {
+        withTeamRepo(null, 7.0);
+        SquadCapacityService.ResolvedPersonConfig resolved = service.resolve("SQ1", "SPRINT-1", "acc-1");
+        assertEquals(7.0, resolved.horasProdutivas());
+        assertEquals(SquadCapacityService.SOURCE_SQUAD, resolved.horasProdutivasSource());
+    }
+
+    @Test
+    public void resolve_nothingAnywhere_keepsTheFixed8Hours() {
+        withTeamRepo(null, null);
+        SquadCapacityService.ResolvedPersonConfig resolved = service.resolve("SQ1", "SPRINT-1", "acc-1");
+        assertEquals(8.0, resolved.horasProdutivas());
+        assertFalse(resolved.horasProdutivasInherited());
+    }
+
+    @Test
+    public void resolve_sprintValueStillBeatsTheTeam() {
+        withTeamRepo(6.0, 7.0);
+        when(repository.findBySquadIdAndSprintIdAndJiraAccountId("SQ1", "SPRINT-1", "acc-1"))
+                .thenReturn(Optional.of(config("DEV", 5, 0, 4.0)));
+        SquadCapacityService.ResolvedPersonConfig resolved = service.resolve("SQ1", "SPRINT-1", "acc-1");
+        assertEquals(4.0, resolved.horasProdutivas());
+        assertFalse(resolved.horasProdutivasInherited());
+    }
+
     // ---------- cálculo de capacidade ----------
 
     @Test
