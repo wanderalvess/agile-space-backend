@@ -3,6 +3,8 @@ package com.agilespace.backend.controller;
 import com.agilespace.backend.domain.User;
 import com.agilespace.backend.dto.AcompanhamentoDto;
 import com.agilespace.backend.dto.MembershipDto;
+import com.agilespace.backend.domain.Squad;
+import com.agilespace.backend.repository.SquadRepository;
 import com.agilespace.backend.repository.UserRepository;
 import com.agilespace.backend.security.JwtAuthenticationFilter;
 import com.agilespace.backend.service.MembershipService;
@@ -26,7 +28,8 @@ import java.util.Set;
  * Painel Acompanhamento: horas lançadas no Jira por pessoa e dia útil, nas squads em que quem chama tem liderança
  * (vínculo com {@code is_leadership}, direto ou por tribo/segmento). A lista de squads vem SEMPRE dos vínculos da
  * pessoa logada, nunca de parâmetro, e só entra gente do cadastro da squad. Quem não lidera nenhuma squad recebe lista
- * vazia (a tela mostra o aviso). Ver docs/acompanhamento-api.md.
+ * vazia (a tela mostra o aviso). Administrador da plataforma ({@code users.role = ADMIN}) vê todas as squads que têm projeto
+ * do Jira, sem precisar de vínculo de liderança. Ver docs/acompanhamento-api.md.
  */
 @RestController
 @RequestMapping("/api/me")
@@ -36,6 +39,7 @@ public class AcompanhamentoController {
     private final UserRepository userRepository;
     private final MembershipService membershipService;
     private final SquadHoursService squadHoursService;
+    private final SquadRepository squadRepository;
 
     @GetMapping("/acompanhamento")
     public ResponseEntity<AcompanhamentoDto> acompanhamento(@RequestParam(name = "dias", defaultValue = "5") int dias,
@@ -47,10 +51,17 @@ public class AcompanhamentoController {
         }
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Sessão inválida ou expirada"));
-        List<MembershipDto> memberships = membershipService.membershipsOf(user);
         Set<String> led = new LinkedHashSet<>();
-        for (MembershipDto m : memberships) {
-            if (m.leadership() && m.projectId() != null && !m.projectId().isBlank()) led.add(m.projectId());
+        if ("ADMIN".equalsIgnoreCase(user.getRole())) {
+            // Admin vê tudo: toda squad com projeto do Jira (sem projeto não há horas para mostrar).
+            for (Squad s : squadRepository.findAll()) {
+                if (s.getId() != null && s.getJiraProjectKey() != null && !s.getJiraProjectKey().isBlank()) led.add(s.getId());
+            }
+        } else {
+            List<MembershipDto> memberships = membershipService.membershipsOf(user);
+            for (MembershipDto m : memberships) {
+                if (m.leadership() && m.projectId() != null && !m.projectId().isBlank()) led.add(m.projectId());
+            }
         }
         return ResponseEntity.ok()
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")

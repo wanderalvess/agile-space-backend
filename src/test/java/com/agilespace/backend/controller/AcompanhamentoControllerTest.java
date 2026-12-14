@@ -3,6 +3,8 @@ package com.agilespace.backend.controller;
 import com.agilespace.backend.domain.User;
 import com.agilespace.backend.dto.AcompanhamentoDto;
 import com.agilespace.backend.dto.MembershipDto;
+import com.agilespace.backend.domain.Squad;
+import com.agilespace.backend.repository.SquadRepository;
 import com.agilespace.backend.repository.UserRepository;
 import com.agilespace.backend.security.JwtAuthenticationFilter;
 import com.agilespace.backend.service.MembershipService;
@@ -32,13 +34,14 @@ class AcompanhamentoControllerTest {
     @Mock UserRepository userRepository;
     @Mock MembershipService membershipService;
     @Mock SquadHoursService squadHoursService;
+    @Mock SquadRepository squadRepository;
     AcompanhamentoController controller;
     HttpServletRequest request;
 
     @BeforeEach
     void setup() {
         MockitoAnnotations.openMocks(this);
-        controller = new AcompanhamentoController(userRepository, membershipService, squadHoursService);
+        controller = new AcompanhamentoController(userRepository, membershipService, squadHoursService, squadRepository);
         request = mock(HttpServletRequest.class);
         when(request.getAttribute(JwtAuthenticationFilter.ATTR_USER_ID)).thenReturn("ana");
         when(userRepository.findById("ana")).thenReturn(Optional.of(new User()));
@@ -98,5 +101,36 @@ class AcompanhamentoControllerTest {
         assertEquals(HttpStatus.OK, resp.getStatusCode());
         verify(squadHoursService).overviewForced(any(), eq("ana"), eq(5));
         verify(squadHoursService, never()).overview(any(), any(), anyInt());
+    }
+    @Test
+    @DisplayName("Administrador vê todas as squads com projeto do Jira, sem precisar de vínculo de liderança")
+    @SuppressWarnings("unchecked")
+    void adminSeesEverySquadWithJira() {
+        User admin = new User();
+        admin.setRole("ADMIN");
+        when(userRepository.findById("ana")).thenReturn(Optional.of(admin));
+        when(squadRepository.findAll()).thenReturn(List.of(
+                Squad.builder().id("SQ1").jiraProjectKey("K1").build(),
+                Squad.builder().id("SQ2").jiraProjectKey("  ").build(),   // sem projeto do Jira: sem horas, fica de fora
+                Squad.builder().id("SQ3").jiraProjectKey(null).build(),
+                Squad.builder().id("SQ4").jiraProjectKey("K4").build()));
+        when(membershipService.membershipsOf(any())).thenReturn(List.of()); // nenhum vínculo
+
+        controller.acompanhamento(5, false, request);
+
+        ArgumentCaptor<Collection<String>> led = ArgumentCaptor.forClass(Collection.class);
+        verify(squadHoursService).overview(led.capture(), eq("ana"), eq(5));
+        assertEquals(List.of("SQ1", "SQ4"), List.copyOf(led.getValue()));
+        verify(membershipService, never()).membershipsOf(any());
+    }
+
+    @Test
+    @DisplayName("Quem não é administrador nunca recebe a lista de todas as squads")
+    void nonAdminNeverGetsAllSquads() {
+        when(membershipService.membershipsOf(any())).thenReturn(List.of(membership("SQ2", false)));
+
+        controller.acompanhamento(5, false, request);
+
+        verify(squadRepository, never()).findAll();
     }
 }

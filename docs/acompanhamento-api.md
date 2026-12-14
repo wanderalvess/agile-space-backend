@@ -8,7 +8,8 @@ Painel para quem lidera squads: horas lançadas no Jira por pessoa e por dia út
 
 - A lista de squads vem **sempre dos vínculos da pessoa logada** (`MembershipService.membershipsOf`, vínculos com `leadership`, diretos ou por tribo/segmento). Nenhum parâmetro escolhe squad.
 - Só aparece gente do cadastro da squad (`squad_members` sem `squad_member_exclusions`). Quem lançou nas tarefas da squad e não está no cadastro vem somente em `outsiders` (total e nomes), nunca como linha da tabela.
-- Quem não lidera nada recebe `squads: []`. ADMIN sem vínculo de liderança também (a tela é de liderança de squad).
+- Quem não lidera nada recebe `squads: []`.
+- **Administrador** (`users.role = ADMIN`) vê **todas as squads que têm projeto do Jira**, sem precisar de vínculo de liderança (decisão de 2026-12-14; antes ficava vazio). Só leitura: ligar o Google Chat continua sendo da liderança da squad. A leitura do Jira segue a ordem de sempre (token de quem abriu a tela, ou seja, o do próprio admin, depois o de quem sincroniza a squad e o da liderança); sem nenhum token utilizável a squad volta `NO_TOKEN`. A leitura só acontece quando o dado guardado tem mais de 30 minutos, e o aviso diário das 07:30 já deixa as squads atualizadas pela manhã.
 - Resposta com `Cache-Control: no-store`.
 
 ```jsonc
