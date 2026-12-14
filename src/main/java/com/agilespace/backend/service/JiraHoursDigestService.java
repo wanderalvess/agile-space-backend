@@ -10,6 +10,7 @@ import com.agilespace.backend.repository.SquadMemberRepository;
 import com.agilespace.backend.repository.SquadRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.time.DayOfWeek;
@@ -54,6 +55,11 @@ public class JiraHoursDigestService {
     private final SquadHoursService squadHoursService;
     private final SquadCalendarService calendarService;
     private final SquadWorkInsightsService insightsService;
+    private final SquadChatService chatService;
+
+    /** Endereço do portal (ex.: https://app.exemplo.com.br), para o link nas mensagens do Google Chat. Vazio = sem link. */
+    @Value("${app.public-url:}")
+    private String publicUrl;
 
     /** Horas de uma pessoa no dia. {@code away}: ausência de dia inteiro lançada no Sprint Planner. */
     public record PersonHours(String name, double hours, boolean away) {
@@ -126,6 +132,8 @@ public class JiraHoursDigestService {
                         "JIRA_HOURS:" + squad.getId() + ":" + day),
                 UserSignalService.NOTIFICATION);
         log.info("[jira-hours-digest] {} {}: {} pessoas, {} avisadas", squad.getId(), day, people.size(), notified.size());
+        // Google Chat da squad (se a liderança ligou um webhook). Nunca lança e não depende de o sino ter avisado agora.
+        chatService.postDigest(squad.getId(), day, composeChatText(squad.getJiraProjectKey(), day, people, publicUrl));
         return new SquadDigest(squad.getId(), day, people, notified.size());
     }
 
@@ -151,6 +159,8 @@ public class JiraHoursDigestService {
         if (!notified.isEmpty()) {
             log.info("[jira-hours-digest] {}: aviso de {} entrega(s) com dono único para {} pessoa(s)", squad.getId(), risks.size(), notified.size());
         }
+        chatService.postRisk(squad.getId(), key,
+                composeChatRiskText(squad.getJiraProjectKey(), composeRiskText(sprintName, risks), publicUrl));
         return notified;
     }
 
@@ -226,6 +236,40 @@ public class JiraHoursDigestService {
         }
         if (shown < people.size()) sb.append(" · e mais ").append(people.size() - shown);
         return sb.toString();
+    }
+
+    /** Teto do texto no Google Chat. O limite do Chat é maior, mas a lista não precisa passar disso. */
+    static final int CHAT_TEXT_BUDGET = 3500;
+    private static final int CHAT_MORE_RESERVE = 20;
+
+    /**
+     * Texto do aviso de horas no Google Chat: a lista inteira em ordem alfabética (sem ranking), com "ausente" no lugar
+     * de 0h para quem tem ausência lançada. Usa a marcação do Chat: *negrito*.
+     */
+    static String composeChatText(String projectKey, LocalDate day, List<PersonHours> people, String publicUrl) {
+        StringBuilder sb = new StringBuilder("*Horas no Jira — ").append(projectKey).append("* · ").append(DAY_FMT.format(day));
+        String footer = portalLink(publicUrl);
+        int shown = 0;
+        for (PersonHours p : people) {
+            String line = "\n• " + firstName(p.name()) + " — " + (p.away() && p.hours() == 0 ? "ausente" : formatHours(p.hours()));
+            // reserva espaço para a linha "… e mais N"
+            if (sb.length() + line.length() + footer.length() + CHAT_MORE_RESERVE > CHAT_TEXT_BUDGET) break;
+            sb.append(line);
+            shown++;
+        }
+        if (shown < people.size()) sb.append("\n… e mais ").append(people.size() - shown);
+        return sb.append(footer).toString();
+    }
+
+    static String composeChatRiskText(String projectKey, String riskText, String publicUrl) {
+        return "*Entregas que dependem de uma pessoa só — " + projectKey + "*\n" + riskText + portalLink(publicUrl);
+    }
+
+    private static String portalLink(String publicUrl) {
+        if (publicUrl == null || publicUrl.isBlank()) return "";
+        String base = publicUrl.trim();
+        while (base.endsWith("/")) base = base.substring(0, base.length() - 1);
+        return "\nAbrir o painel: " + base + LINK;
     }
 
     static String formatHours(double h) {

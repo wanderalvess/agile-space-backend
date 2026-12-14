@@ -183,6 +183,11 @@ app:
     enabled: ${JIRA_HOURS_DIGEST_ENABLED:false}
     time: ${JIRA_HOURS_DIGEST_TIME:07:30}
     zone: ${JIRA_HOURS_DIGEST_ZONE:America/Sao_Paulo}
+  # Endereço do portal para o link "Abrir o painel" nas mensagens do Google Chat. Vazio = a mensagem sai sem link.
+  public-url: ${APP_PUBLIC_URL:}
+  google-chat:
+    # Hosts em que o servidor aceita postar webhook (a liderança cola a URL, então não pode ser um endereço qualquer).
+    allowed-hosts: ${GOOGLE_CHAT_ALLOWED_HOSTS:chat.googleapis.com}
   squad:
     scheduled-sync:
       # Desligado por padrão: ligar isso é uma mudança de comportamento real (um processo

@@ -42,6 +42,7 @@ class JiraHoursDigestServiceTest {
     @Mock UserJiraConfigRepository userJiraConfigRepository;
     @Mock JiraService jiraService;
     @Mock NotificationService notificationService;
+    @Mock SquadChatService chatService;
 
     @Mock SquadWorklogStore store;
     @Mock com.agilespace.backend.repository.SquadWorklogDayRepository dayRepository;
@@ -64,7 +65,7 @@ class JiraHoursDigestServiceTest {
                 projectMemberRoleRepository, userJiraConfigRepository, jiraService, store, dayRepository, syncRepository,
                 insights, calendar, new ObjectMapper(), "America/Sao_Paulo", 30);
         service = new JiraHoursDigestService(squadRepository, squadMemberRepository, exclusionRepository,
-                notificationService, hours, calendar, insights);
+                notificationService, hours, calendar, insights, chatService);
     }
 
     @Test
@@ -99,6 +100,36 @@ class JiraHoursDigestServiceTest {
         String text = JiraHoursDigestService.composeText(LocalDate.of(2026, 12, 9), many);
         assertTrue(text.length() <= 500, "tamanho " + text.length());
         assertTrue(text.contains("e mais"));
+    }
+
+    @Test
+    @DisplayName("Texto do Google Chat: lista inteira em ordem, negrito no título, 'ausente' e link só se houver endereço")
+    void composeChatText() {
+        var people = List.of(
+                new JiraHoursDigestService.PersonHours("Ana Lima", 6),
+                new JiraHoursDigestService.PersonHours("Bruno Dias", 0, true),
+                new JiraHoursDigestService.PersonHours("Carla Reis", 0));
+        String text = JiraHoursDigestService.composeChatText("DDWMISSI", LocalDate.of(2026, 12, 9), people, "https://app.x.com.br/");
+        assertEquals("*Horas no Jira — DDWMISSI* · qua. 09/12\n• Ana — 6h\n• Bruno — ausente\n• Carla — 0h\nAbrir o painel: https://app.x.com.br/acompanhamento", text);
+        assertFalse(JiraHoursDigestService.composeChatText("DDWMISSI", LocalDate.of(2026, 12, 9), people, "").contains("Abrir o painel"));
+        assertFalse(JiraHoursDigestService.composeChatText("DDWMISSI", LocalDate.of(2026, 12, 9), people, null).contains("Abrir o painel"));
+    }
+
+    @Test
+    @DisplayName("Texto do Google Chat com muita gente cabe no teto e diz quantos ficaram de fora")
+    void composeChatTextTruncates() {
+        List<JiraHoursDigestService.PersonHours> many = new java.util.ArrayList<>();
+        for (int i = 0; i < 400; i++) many.add(new JiraHoursDigestService.PersonHours("Fulano" + i + " Sobrenome", 1));
+        String text = JiraHoursDigestService.composeChatText("K", LocalDate.of(2026, 12, 9), many, "https://app.x.com.br");
+        assertTrue(text.length() <= JiraHoursDigestService.CHAT_TEXT_BUDGET, "tamanho " + text.length());
+        assertTrue(text.contains("… e mais"));
+        assertTrue(text.endsWith("/acompanhamento"));
+    }
+
+    @Test
+    @DisplayName("Aviso de entregas no Google Chat leva o título em negrito e o texto do sino")
+    void composeChatRiskText() {
+        assertEquals("*Entregas que dependem de uma pessoa só — K*\nSprint 5: K-1 (Ana).", JiraHoursDigestService.composeChatRiskText("K", "Sprint 5: K-1 (Ana).", null));
     }
 
     private static String issues(String... worklogs) {
@@ -142,6 +173,11 @@ class JiraHoursDigestServiceTest {
         assertEquals("Wanderson Alves", result.people().get(1).name());
         assertEquals(3.0, result.people().get(1).hours());
         assertEquals("Zé Silva", result.people().get(2).name());
+        // o mesmo aviso também vai ao Google Chat da squad (se houver webhook), com a lista em ordem alfabética
+        ArgumentCaptor<String> chat = ArgumentCaptor.forClass(String.class);
+        verify(chatService).postDigest(eq("SQ1"), eq(LocalDate.of(2026, 12, 9)), chat.capture());
+        assertTrue(chat.getValue().startsWith("*Horas no Jira — DDWMISSI*"), chat.getValue());
+        assertTrue(chat.getValue().indexOf("Helen — 6h") < chat.getValue().indexOf("Wanderson — 3h"), chat.getValue());
         assertEquals(0.0, result.people().get(2).hours()); // Zé lançou em outro dia
         assertEquals(1, result.recipients());
 
@@ -268,6 +304,7 @@ class JiraHoursDigestServiceTest {
         assertNull(service.digestForSquad(squad, LocalDate.of(2026, 12, 9), SP));
         verifyNoInteractions(jiraService);
         verify(notificationService, never()).notifyUsers(any(), any(), any());
+        verifyNoInteractions(chatService); // feriado da squad: nada vai ao Google Chat também
     }
 
     @Test
@@ -290,6 +327,10 @@ class JiraHoursDigestServiceTest {
         assertTrue(draft.getValue().dedupeKey().startsWith("SPRINT_RISK:SQ1:77:"));
         assertEquals("/acompanhamento", draft.getValue().link());
         assertTrue(draft.getValue().text().length() <= 500);
+        // e o Google Chat da squad recebe o mesmo aviso, com a mesma chave de repetição
+        ArgumentCaptor<String> chat = ArgumentCaptor.forClass(String.class);
+        verify(chatService).postRisk(eq("SQ1"), eq(draft.getValue().dedupeKey()), chat.capture());
+        assertTrue(chat.getValue().contains("Sprint 5: P-1 (Ana)"), chat.getValue());
     }
 
     @Test
@@ -298,6 +339,7 @@ class JiraHoursDigestServiceTest {
         Squad squad = Squad.builder().id("SQ1").jiraProjectKey("DDWMISSI").build(); // sem sprint ativa
         assertTrue(service.riskAlertForSquad(squad).isEmpty());
         verify(notificationService, never()).notifyUsers(any(), any(), any());
+        verifyNoInteractions(chatService);
     }
 
     @Test

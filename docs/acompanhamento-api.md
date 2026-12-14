@@ -49,6 +49,21 @@ Painel para quem lidera squads: horas lançadas no Jira por pessoa e por dia út
 
 Pessoas em **ordem alfabética**. O backend não ordena nem pontua por horas: horas lançadas mostram o hábito de lançar, não produtividade.
 
+## Google Chat da squad (webhook de entrada)
+
+A liderança liga um espaço do Google Chat por squad; o aviso diário de horas e o aviso de entregas com dono único passam a chegar também lá (o sino continua). **O espaço precisa ser só da liderança**: o webhook posta no espaço inteiro, então todo membro dele vê as horas de cada pessoa.
+
+Rotas (só quem tem liderança da squad; a lista vem dos vínculos de quem chama; resposta `Cache-Control: no-store`):
+
+- `GET /api/me/acompanhamento/chat`: uma entrada por squad liderada: `{squadId, configured, spaceHint, lastDigestDay, lastError, lastErrorAt}`.
+- `PUT /api/me/acompanhamento/chat/{squadId}` com `{"url": "https://chat.googleapis.com/v1/spaces/ESPACO/messages?key=...&token=..."}`: valida e grava (troca o webhook se já houver; recomeça o controle do que já foi enviado). `400` com o motivo se a URL não serve; `403` se a pessoa não lidera a squad.
+- `DELETE /api/me/acompanhamento/chat/{squadId}`: remove (`204`).
+- `POST /api/me/acompanhamento/chat/{squadId}/teste`: posta uma frase fixa no espaço. `404` sem webhook, `429` se houve outro teste há menos de 10 s, `424` com o motivo se o Chat recusou (4xx de propósito: só o texto das 4xx chega ao navegador).
+
+Segurança da URL (`key` e `token` são segredo): guardada **criptografada** em `squad_chat_webhook.webhook_url` (V108, mesmo `CryptoConverter` dos tokens do Jira, chave `APP_ENCRYPTION_SECRET`); a API nunca a devolve, só `spaceHint` (final do id do espaço); nenhum log nem mensagem de erro a repete. Como quem cola a URL é liderança de squad e não admin, o servidor só aceita `https://chat.googleapis.com/v1/spaces/{id}/messages?key=..&token=..` (host em `app.google-chat.allowed-hosts` / `GOOGLE_CHAT_ALLOWED_HOSTS`; `http` e porta só para `localhost`/`127.0.0.1` quando listado, para teste local) e nunca segue redirecionamento.
+
+Envio (`GoogleChatClient`, `SquadChatService`): POST JSON `{"text": ...}`; no máximo 1 envio por segundo por espaço (cota do Chat); 429, 5xx e falha de rede são repetidos até 3 vezes com espera crescente, 4xx não. Falha do Chat só vira `last_error` (sem URL) e nunca derruba o sino nem as outras squads. O último dia de horas e a última assinatura de risco enviados ficam em `last_digest_day` e `last_risk_key`: reiniciar o backend depois das 07:30 não repete a mensagem. Em feriado da squad nada vai ao Chat. Texto: lista inteira em ordem alfabética, "ausente" no lugar de 0h, sem ranking, em *negrito* do Chat; o link "Abrir o painel" só aparece se `APP_PUBLIC_URL` (`app.public-url`) estiver definido.
+
 ## De onde vêm os dados
 
 - Tabela `squad_worklog_day` (V106): horas por **squad, dia, autor e tarefa** (com tipo da tarefa, para uma próxima versão somar por tipo e cruzar com o Poker sem outra migration). `squad_worklog_sync` guarda de quando é o dado, a janela que ele cobre e se a última tentativa falhou.

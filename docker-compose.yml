@@ -75,6 +75,8 @@ services:
       JIRA_HOURS_DIGEST_ENABLED: ${JIRA_HOURS_DIGEST_ENABLED:-false}
       JIRA_HOURS_DIGEST_TIME: ${JIRA_HOURS_DIGEST_TIME:-07:30}
       JIRA_HOURS_DIGEST_ZONE: ${JIRA_HOURS_DIGEST_ZONE:-America/Sao_Paulo}
+      # Link "Abrir o painel" nas mensagens do Google Chat (webhook que a liderança liga no /acompanhamento). Vazio = sem link.
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-}
       # Pedido de vínculo aprovado pela liderança da squad (Etapa 3): on (padrão) | off (só ADMIN aprova; rotas por squad 404).
       # Ver docs/link-requests-squad-api.md.
       APP_LINK_REQUESTS_SQUAD_APPROVAL: ${APP_LINK_REQUESTS_SQUAD_APPROVAL:-on}
