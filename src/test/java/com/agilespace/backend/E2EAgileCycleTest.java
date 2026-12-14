@@ -67,10 +67,9 @@ public class E2EAgileCycleTest {
 
     @Test
     public void testAgileCycle() throws Exception {
-        // 1. Sync Jira via JiraAdminController (Triggers AuditLog via interceptor)
-        mockMvc.perform(post("/api/admin/jira/sync-project")
-                .header("Authorization", "Bearer " + token)
-                .param("projectKey", "TESTPROJ"))
+        // 1. Chamada de admin que falha com 4xx (pedido inexistente): o interceptor de /api/admin/** grava a auditoria
+        mockMvc.perform(post("/api/admin/link-requests/nao-existe/reject")
+                .header("Authorization", "Bearer " + token))
                 .andExpect(status().is4xxClientError());
 
         List<AuditLog> auditLogs = auditLogRepository.findByOrderByCreatedAtDesc();

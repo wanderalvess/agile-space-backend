@@ -5,7 +5,6 @@ import com.agilespace.backend.domain.ProjectMemberRole;
 import com.agilespace.backend.domain.SquadMember;
 import com.agilespace.backend.domain.SquadMemberExclusion;
 import com.agilespace.backend.domain.User;
-import com.agilespace.backend.dto.JiraConfirmSyncRequest;
 import com.agilespace.backend.dto.JiraMemberCandidateDto;
 import com.agilespace.backend.repository.*;
 import org.junit.jupiter.api.BeforeEach;
@@ -89,41 +88,6 @@ class SquadExclusionImportsTest {
         when(projectMemberRoleRepository.save(any(ProjectMemberRole.class))).thenAnswer(i -> i.getArgument(0));
         service.joinProject("DDW", "Developer", User.builder().id("u2").name("Outro").email("outro@x.com").jiraAccountId("outro").build());
         verify(projectMemberRoleRepository).save(any(ProjectMemberRole.class));
-    }
-
-    @Test
-    @DisplayName("Importação de quadro (JiraAdminService): membro removido à mão é pulado")
-    void boardImportSkipsRemoved() {
-        SquadRepository squadRepository = mock(SquadRepository.class);
-        SquadMemberRepository memberRepository = mock(SquadMemberRepository.class);
-        SquadMetricsRollupRepository rollupRepository = mock(SquadMetricsRollupRepository.class);
-        JiraAdminService admin = new JiraAdminService();
-        ReflectionTestUtils.setField(admin, "squadRepository", squadRepository);
-        ReflectionTestUtils.setField(admin, "squadMemberRepository", memberRepository);
-        ReflectionTestUtils.setField(admin, "userRepository", userRepository);
-        ReflectionTestUtils.setField(admin, "squadMetricsRollupRepository", rollupRepository);
-        ReflectionTestUtils.setField(admin, "squadMemberExclusions", exclusions);
-        when(squadRepository.findById("DDW")).thenReturn(Optional.empty());
-        when(squadRepository.save(any())).thenAnswer(i -> i.getArgument(0));
-        when(rollupRepository.findById("DDW")).thenReturn(Optional.empty());
-        when(rollupRepository.save(any())).thenAnswer(i -> i.getArgument(0));
-        when(memberRepository.findById(any())).thenReturn(Optional.empty());
-        when(memberRepository.save(any())).thenAnswer(i -> i.getArgument(0));
-
-        JiraConfirmSyncRequest request = JiraConfirmSyncRequest.builder().squadId("DDW").squadName("DDW")
-                .jiraDomain("empresa.atlassian.net").replaceExisting(false).syncUsers(false)
-                .members(List.of(candidate("saiu", "x@y.com"), candidate("fica", "fica@x.com"))).build();
-
-        admin.confirmSync(request);
-
-        ArgumentCaptor<SquadMember> saved = ArgumentCaptor.forClass(SquadMember.class);
-        verify(memberRepository, atLeastOnce()).save(saved.capture());
-        assertEquals(List.of("fica"), saved.getAllValues().stream().map(SquadMember::getJiraAccountId).distinct().toList());
-    }
-
-    private JiraMemberCandidateDto candidate(String acc, String email) {
-        return JiraMemberCandidateDto.builder().jiraAccountId(acc).displayName(acc).email(email).role("Developer")
-                .score(50).selected(true).capacityHoursPerDay(6.0).build();
     }
 
     @Test

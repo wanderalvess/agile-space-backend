@@ -6,7 +6,6 @@ import com.agilespace.backend.domain.Squad;
 import com.agilespace.backend.domain.SquadMember;
 import com.agilespace.backend.domain.SquadMetricsRollup;
 import com.agilespace.backend.domain.User;
-import com.agilespace.backend.dto.JiraConfirmSyncRequest;
 import com.agilespace.backend.dto.JiraMemberCandidateDto;
 import com.agilespace.backend.repository.AuditLogRepository;
 import com.agilespace.backend.repository.ProjectConfigRepository;
@@ -45,74 +44,6 @@ class CargoDoJiraFluxosTest {
         audit = mock(AuditLogRepository.class);
         when(users.save(any(User.class))).thenAnswer(i -> i.getArgument(0));
         preenchimento = new CargoPreenchimento(users, audit);
-    }
-
-    // ---------- sincronização do Jira (JiraAdminService) ----------
-
-    private JiraAdminService adminService(User existente) {
-        SquadRepository squads = mock(SquadRepository.class);
-        SquadMemberRepository members = mock(SquadMemberRepository.class);
-        SquadMetricsRollupRepository rollups = mock(SquadMetricsRollupRepository.class);
-        when(squads.findById(anyString())).thenReturn(Optional.empty());
-        when(squads.save(any(Squad.class))).thenAnswer(i -> i.getArgument(0));
-        when(rollups.findById(anyString())).thenReturn(Optional.empty());
-        when(rollups.save(any(SquadMetricsRollup.class))).thenAnswer(i -> i.getArgument(0));
-        when(members.findById(anyString())).thenReturn(Optional.empty());
-        when(members.save(any(SquadMember.class))).thenAnswer(i -> i.getArgument(0));
-        when(users.findById("acc1")).thenReturn(Optional.ofNullable(existente));
-        when(users.findByEmail(anyString())).thenReturn(Optional.empty());
-        when(users.findByJiraAccountId(anyString())).thenReturn(Optional.empty());
-        JiraAdminService service = new JiraAdminService();
-        ReflectionTestUtils.setField(service, "squadRepository", squads);
-        ReflectionTestUtils.setField(service, "squadMemberRepository", members);
-        ReflectionTestUtils.setField(service, "userRepository", users);
-        ReflectionTestUtils.setField(service, "squadMetricsRollupRepository", rollups);
-        ReflectionTestUtils.setField(service, "cargoPreenchimento", preenchimento);
-        return service;
-    }
-
-    private JiraConfirmSyncRequest syncComRole(String role) {
-        return JiraConfirmSyncRequest.builder().squadId("proj1").replaceExisting(false).syncUsers(true)
-                .members(Collections.singletonList(JiraMemberCandidateDto.builder().jiraAccountId("acc1")
-                        .displayName("Ana").email("acc1@empresa.com").role(role).score(50).selected(true)
-                        .capacityHoursPerDay(6.0).build()))
-                .build();
-    }
-
-    @Test
-    @DisplayName("sync de conta nova grava o cargo canônico do Jira")
-    void syncContaNovaGravaCanonico() {
-        adminService(null).confirmSync(syncComRole("Developer"));
-
-        ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
-        verify(users).save(captor.capture());
-        assertEquals("Desenvolvedor(a)", captor.getValue().getJobTitle());
-    }
-
-    @Test
-    @DisplayName("sync NÃO sobrescreve o cargo definido na administração")
-    void syncNaoSobrescreveCargoDefinido() {
-        User existente = User.builder().id("acc1").email("acc1@empresa.com").role("MEMBER").jobTitle("Agile Master").build();
-        adminService(existente).confirmSync(syncComRole("Developer"));
-
-        assertEquals("Agile Master", existente.getJobTitle());
-        verify(audit, never()).save(any(AuditLog.class));
-    }
-
-    @Test
-    @DisplayName("sync preenche conta sem cargo (nulo ou em branco), canonicaliza e audita; nível de acesso intacto")
-    void syncPreencheVazio() {
-        User semCargo = User.builder().id("acc1").email("acc1@empresa.com").role("ADMIN").build();
-        adminService(semCargo).confirmSync(syncComRole("QA"));
-        assertEquals("Analista de QA", semCargo.getJobTitle());
-        assertEquals("ADMIN", semCargo.getRole());
-        ArgumentCaptor<AuditLog> log = ArgumentCaptor.forClass(AuditLog.class);
-        verify(audit).save(log.capture());
-        assertEquals("USER_JOBTITLE_FILLED_FROM_JIRA", log.getValue().getAction());
-
-        User emBranco = User.builder().id("acc1").email("acc1@empresa.com").role("MEMBER").jobTitle("   ").build();
-        adminService(emBranco).confirmSync(syncComRole("Tech Lead"));
-        assertEquals("Tech Lead", emBranco.getJobTitle(), "liderança não é mapeada: passa como veio");
     }
 
     // ---------- "Sou eu" (OnboardingService) ----------

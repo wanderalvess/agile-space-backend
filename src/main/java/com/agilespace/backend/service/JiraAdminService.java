@@ -1,57 +1,25 @@
 package com.agilespace.backend.service;
 
-import com.agilespace.backend.domain.Squad;
-import com.agilespace.backend.domain.SquadMember;
-import com.agilespace.backend.domain.SquadMetricsRollup;
 import com.agilespace.backend.domain.User;
 import com.agilespace.backend.dto.*;
-import com.agilespace.backend.repository.SquadMemberRepository;
-import com.agilespace.backend.repository.SquadMetricsRollupRepository;
-import com.agilespace.backend.repository.SquadRepository;
-import com.agilespace.backend.repository.UserRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Instant;
-import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
 
+/**
+ * Descoberta de pessoas e papéis pela API padrão do Jira (só leitura): usada pelo importador por Profields como
+ * plano B quando o Profields não devolve o time. Quem GRAVA o time é o JiraProfieldsService (cadastro do projeto).
+ * Os endpoints /api/admin/jira/* e a gravação direta do roster por aqui foram retirados.
+ */
 @Service
 @Slf4j
 public class JiraAdminService {
-
-    /** Mantém o roster (horas) alinhado ao cadastro do projeto depois de gravar (Fase 2 dos papéis). Opcional em testes. */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private TeamRosterSync teamRosterSync;
-
-
-    @Autowired
-    private SquadRepository squadRepository;
-
-    @Autowired
-    private SquadMemberRepository squadMemberRepository;
-
-    @Autowired(required = false)
-    private SquadMemberExclusions squadMemberExclusions;
-
-    @Autowired(required = false)
-    private RosterMergeService rosterMerge;
-
-    @Autowired
-    private UserRepository userRepository;
-
-    /** Auditoria do cargo preenchido pelo Jira. Opcional: sem ele o preenchimento acontece, só não é auditado. */
-    @Autowired(required = false)
-    private CargoPreenchimento cargoPreenchimento;
-
-    @Autowired
-    private SquadMetricsRollupRepository squadMetricsRollupRepository;
 
     @Autowired
     private JiraService jiraService;
@@ -234,215 +202,6 @@ public class JiraAdminService {
                 .totalCandidates(members.size())
                 .members(members)
                 .build();
-    }
-
-    /**
-     * Passo 2: O usuário revisou, alterou cargos ou removeu pessoas e confirmou.
-     * Persiste a Squad, sincroniza os membros e atualiza de forma atômica a tabela `users`.
-     */
-    @Transactional
-    public JiraSyncResult confirmSync(JiraConfirmSyncRequest request) {
-        String projectKey = request.getSquadId().trim().toUpperCase();
-        String domain = request.getJiraDomain() != null ? request.getJiraDomain().trim() : "";
-        String projectName = request.getSquadName() != null && !request.getSquadName().isBlank()
-                ? request.getSquadName().trim()
-                : projectKey;
-
-        // 1. Salva ou atualiza a Squad
-        Squad squad = squadRepository.findById(projectKey).orElse(new Squad());
-        squad.setId(projectKey);
-        squad.setName(projectName);
-        squad.setJiraProjectKey(projectKey);
-        if (!domain.isBlank()) squad.setJiraDomain(domain);
-        squad.setLastSyncAt(Instant.now().toString());
-        squad.setLastSyncStatus("success");
-        squadRepository.save(squad);
-
-        // 1.1 Salva ou atualiza o Rollup de Métricas da Squad
-        SquadMetricsRollup rollup = squadMetricsRollupRepository.findById(projectKey).orElse(new SquadMetricsRollup());
-        rollup.setSquadId(projectKey);
-        // A PK é atribuída à mão: sem ela o save falha no Postgres ("Identifier ... must be manually assigned").
-        // O rollup provisório da importação usa a chave da squad, o que também o faz ser achado pelo findById acima.
-        if (rollup.getDbId() == null || rollup.getDbId().isBlank()) rollup.setDbId(projectKey);
-        if (rollup.getSprintName() == null || rollup.getSprintName().isBlank()) {
-            rollup.setSprintName("Sprint Ativa (" + projectKey + ")");
-        }
-        if (rollup.getTotalIssues() == null) rollup.setTotalIssues(0);
-        if (rollup.getDoneIssues() == null) rollup.setDoneIssues(0);
-        if (rollup.getInProgressIssues() == null) rollup.setInProgressIssues(0);
-        if (rollup.getBugIssues() == null) rollup.setBugIssues(0);
-        if (rollup.getStaleIssues() == null) rollup.setStaleIssues(0);
-        if (rollup.getDueSoonIssues() == null) rollup.setDueSoonIssues(0);
-        if (rollup.getOverdueIssues() == null) rollup.setOverdueIssues(0);
-        if (rollup.getEstimateTotalSec() == null) rollup.setEstimateTotalSec(0L);
-        if (rollup.getRemainingTotalSec() == null) rollup.setRemainingTotalSec(0L);
-        if (rollup.getLoggedTotalSec() == null) rollup.setLoggedTotalSec(0L);
-        if (rollup.getWorkdaysTotal() == null) rollup.setWorkdaysTotal(10);
-        if (rollup.getWorkdaysRemaining() == null) rollup.setWorkdaysRemaining(10);
-        rollup.setComputedAt(Instant.now().toString());
-        squadMetricsRollupRepository.save(rollup);
-
-        // Quem a liderança removeu à mão do time não volta por esta importação.
-        SquadMemberExclusions.Removed removedByHand = SquadMemberExclusions.of(squadMemberExclusions, projectKey);
-        List<JiraMemberCandidateDto> approvedMembers = request.getMembers() != null
-                ? request.getMembers().stream()
-                        .filter(JiraMemberCandidateDto::isSelected)
-                        .filter(m -> {
-                            boolean skip = removedByHand.matches(m.getJiraAccountId(), m.getEmail());
-                            if (skip) log.info("Importação da Squad {}: {} foi removido(a) à mão do time e não será recolocado(a).", projectKey, m.getDisplayName());
-                            return !skip;
-                        })
-                        .collect(Collectors.toList())
-                : Collections.emptyList();
-
-        Set<String> approvedAccountIds = approvedMembers.stream()
-                .map(JiraMemberCandidateDto::getJiraAccountId)
-                .collect(Collectors.toSet());
-
-        // 2. Se replaceExisting = true, remove membros antigos da squad que não foram aprovados
-        if (request.isReplaceExisting()) {
-            List<SquadMember> currentMembers = squadMemberRepository.findBySquadIdOrderByDisplayNameAsc(projectKey);
-            for (SquadMember current : currentMembers) {
-                if (!approvedAccountIds.contains(current.getJiraAccountId())) {
-                    log.info("Removendo membro não confirmado da Squad {}: {}", projectKey, current.getDisplayName());
-                    squadMemberRepository.delete(current);
-                    // Etapa 5 do vínculo: a conta não é mais "desvinculada" aqui (users.squad_id foi aposentada; o
-                    // vínculo de acesso vive em project_member_roles e não é tocado pelo roster).
-                }
-            }
-        }
-
-        // 3. Salva todos os membros aprovados e atualiza a base central de usuários
-        int membersSaved = 0;
-        for (JiraMemberCandidateDto m : approvedMembers) {
-            membersSaved++;
-            String dbId = projectKey + "_" + m.getJiraAccountId();
-            SquadMember member = squadMemberRepository.findById(dbId).orElse(null);
-            boolean sameOtherKey = false; // a pessoa já está no roster com outra chave: dados existentes valem mais
-            if (member == null) {
-                // Conta nova do Jira para quem já está no roster com outra chave (mesmo e-mail, ou pré-cadastro por nome):
-                // funde na linha existente em vez de criar uma segunda pessoa. Id gerado vira a conta real do Jira.
-                SquadMember same = PersonIdentity.resolve(squadMemberRepository.findBySquadIdOrderByDisplayNameAsc(projectKey),
-                        m.getJiraAccountId(), m.getEmail(), m.getDisplayName());
-                if (same != null && PersonIdentity.shouldAdoptIncomingId(same.getJiraAccountId(), m.getJiraAccountId())) {
-                    squadMemberRepository.delete(same);
-                    squadMemberRepository.flush();
-                    if (rosterMerge != null) rosterMerge.movePersonConfigs(projectKey, same.getJiraAccountId(), m.getJiraAccountId());
-                    member = new SquadMember();
-                    member.setClaimedByUid(same.getClaimedByUid());
-                    member.setCalibrationNotes(same.getCalibrationNotes());
-                    member.setOverrideType(same.getOverrideType());
-                    member.setCapacityHoursPerDay(same.getCapacityHoursPerDay());
-                    member.setClaimedByUid(same.getClaimedByUid() != null ? same.getClaimedByUid() : member.getClaimedByUid());
-                } else if (same != null) {
-                    member = same;
-                    dbId = same.getDbId();
-                    sameOtherKey = true;
-                }
-            }
-            if (member == null) member = new SquadMember();
-            member.setDbId(dbId);
-            member.setSquadId(projectKey);
-            if (member.getJiraAccountId() == null || dbId.equals(projectKey + "_" + m.getJiraAccountId())) {
-                member.setJiraAccountId(m.getJiraAccountId());
-            }
-            // A chave interna do Jira (JIRAUSER) não traz e-mail: não apaga o que a linha existente já tem.
-            if (!sameOtherKey || member.getDisplayName() == null) member.setDisplayName(PersonIdentity.cleanName(m.getDisplayName()));
-            String incomingEmail = PersonIdentity.normEmail(m.getEmail());
-            if (incomingEmail != null || member.getEmail() == null) member.setEmail(incomingEmail);
-            if (!sameOtherKey || member.getRole() == null) member.setRole(m.getRole());
-            // Horas calibradas à mão valem mais que o padrão da prévia: reimportar não pode zerar a calibração.
-            boolean calibrated = RosterMergeService.MANUAL.equalsIgnoreCase(member.getOverrideType()) && member.getCapacityHoursPerDay() != null;
-            if (!calibrated) member.setCapacityHoursPerDay(m.getCapacityHoursPerDay() != null ? m.getCapacityHoursPerDay() : 8.0);
-            member.setUpdatedAt(Instant.now().toString());
-
-            if (request.isSyncUsers() && !(sameOtherKey && member.getClaimedByUid() != null)) {
-                try {
-                    boolean cargoFilled = false;
-                    User user = userRepository.findById(m.getJiraAccountId()).orElse(null);
-                    if (user == null && m.getEmail() != null && !m.getEmail().isBlank()) {
-                        user = userRepository.findByEmail(m.getEmail()).orElse(null);
-                    }
-                    if (user == null) {
-                        user = userRepository.findByJiraAccountId(m.getJiraAccountId()).orElse(null);
-                    }
-
-                    if (user == null) {
-                        user = new User();
-                        user.setId(m.getJiraAccountId());
-                        user.setName(m.getDisplayName());
-                        user.setEmail(m.getEmail() != null && !m.getEmail().isBlank() ? m.getEmail() : m.getJiraAccountId() + "@empresa.com");
-                        // Cargo inicial = role do Jira (canônica). Não é tier de autorização.
-                        user.setJobTitle(CargoNames.canonical(m.getRole()));
-                        user.setJiraAccountId(m.getJiraAccountId());
-                        user.setAvatarSeed(m.getDisplayName());
-                        user.setDailyHours(m.getCapacityHoursPerDay() != null ? m.getCapacityHoursPerDay().intValue() : 8);
-                        user.setCreatedAt(LocalDateTime.now());
-                        user.setUpdatedAt(LocalDateTime.now());
-                        user = userRepository.save(user);
-                    } else {
-                        // Atualiza dados. NUNCA grava em user.role: esse campo é o tier de autorização
-                        // (ver User.role/UserRole) e sincronizar squad não deve poder rebaixar/elevar o
-                        // acesso admin de alguém a partir de um texto de cargo do Jira.
-                        // Cargo (users.job_title): o definido na administração vale de ponta a ponta, então a
-                        // sincronização NUNCA o sobrescreve; só preenche quem está sem cargo (role do Jira, canônica).
-                        user.setName(m.getDisplayName());
-                        cargoFilled = CargoNames.fillIfBlank(user, m.getRole());
-                        user.setJiraAccountId(m.getJiraAccountId());
-                        if (m.getCapacityHoursPerDay() != null) {
-                            user.setDailyHours(m.getCapacityHoursPerDay().intValue());
-                        }
-                        user.setUpdatedAt(LocalDateTime.now());
-                        user = userRepository.save(user);
-                        if (cargoFilled && cargoPreenchimento != null) cargoPreenchimento.registrar(user, "sincronização do Jira");
-                    }
-
-                    member.setClaimedByUid(user.getId());
-                } catch (Exception ex) {
-                    log.warn("Erro ao sincronizar usuário {} na tabela users: {}", m.getJiraAccountId(), ex.getMessage());
-                }
-            }
-
-            squadMemberRepository.save(member);
-        }
-        consolidateRoster(projectKey);
-        // O papel de quem está no cadastro do projeto é o do cadastro, não o que a importação trouxe.
-        if (teamRosterSync != null) teamRosterSync.afterCommit(projectKey);
-
-        return JiraSyncResult.builder()
-                .squadId(projectKey)
-                .squadName(projectName)
-                .membersFound(membersSaved)
-                .syncedAt(Instant.now().toString())
-                .build();
-    }
-
-    /** Funde pares da mesma pessoa que já estavam no roster (ex.: chave interna JIRAUSER x nome de usuário). Nunca derruba a importação. */
-    private void consolidateRoster(String squadId) {
-        if (rosterMerge == null) return;
-        try {
-            int n = rosterMerge.consolidate(squadId);
-            if (n > 0) log.info("Importação da Squad {}: {} linha(s) duplicada(s) do roster fundida(s).", squadId, n);
-        } catch (Exception e) {
-            log.warn("Importação da Squad {}: não foi possível fundir duplicatas do roster: {}", squadId, e.getMessage());
-        }
-    }
-
-    /**
-     * Sincronização direta legado / compatibilidade.
-     */
-    @Transactional
-    public JiraSyncResult syncProject(JiraSyncRequest request) {
-        JiraProjectPreviewDto preview = previewProject(request);
-        JiraConfirmSyncRequest confirm = JiraConfirmSyncRequest.builder()
-                .squadId(preview.getSquadId())
-                .squadName(preview.getSquadName())
-                .jiraDomain(preview.getJiraDomain())
-                .replaceExisting(true)
-                .syncUsers(true)
-                .members(preview.getMembers())
-                .build();
-        return confirmSync(confirm);
     }
 
     private void collectMembersFromJql(String searchUrl, HttpEntity<Void> entity, java.util.function.BiConsumer<MemberInfo, String> recordMember, String domain) {
