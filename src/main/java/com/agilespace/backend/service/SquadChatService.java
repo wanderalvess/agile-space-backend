@@ -94,6 +94,27 @@ public class SquadChatService {
         }
     }
 
+    /** Resultado de um envio pedido pela liderança. */
+    public enum Delivery { SENT, NOT_CONFIGURED, FAILED }
+
+    /**
+     * Envia agora, a pedido da liderança, sem o controle de "uma vez por dia": serve para reenviar o status depois de
+     * alguém ajustar as horas. Não mexe no dia já enviado pelo aviso das 07:30. Nunca lança.
+     */
+    public Delivery postNow(String squadId, String text) {
+        try {
+            Optional<SquadChatWebhook> found = repository.findById(squadId);
+            if (found.isEmpty()) return Delivery.NOT_CONFIGURED;
+            SquadChatWebhook w = found.get();
+            GoogleChatClient.Result r = client.send(w.getWebhookUrl(), text);
+            record(w, r);
+            return r.ok() ? Delivery.SENT : Delivery.FAILED;
+        } catch (RuntimeException e) {
+            log.error("[google-chat] squad {}: envio imediato falhou: {}", squadId, e.getClass().getSimpleName());
+            return Delivery.FAILED;
+        }
+    }
+
     /** Envia o aviso de entregas com dono único uma vez por assinatura. Devolve true se postou agora. */
     public boolean postRisk(String squadId, String key, String text) {
         try {

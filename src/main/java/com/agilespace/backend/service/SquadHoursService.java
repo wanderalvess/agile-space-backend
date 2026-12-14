@@ -297,6 +297,11 @@ public class SquadHoursService {
         return null;
     }
 
+    /** Fuso em que os dias úteis do painel e dos avisos são contados. */
+    public ZoneId zone() {
+        return zone;
+    }
+
     public Set<String> leadershipUserIds(Squad squad) {
         Set<String> ids = new LinkedHashSet<>();
         for (ProjectMemberRole r : projectMemberRoleRepository.findByProjectId(squad.getJiraProjectKey())) {

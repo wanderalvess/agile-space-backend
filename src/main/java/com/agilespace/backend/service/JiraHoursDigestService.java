@@ -15,12 +15,14 @@ import org.springframework.stereotype.Service;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -56,6 +58,7 @@ public class JiraHoursDigestService {
     private final SquadCalendarService calendarService;
     private final SquadWorkInsightsService insightsService;
     private final SquadChatService chatService;
+    private final AcompanhamentoPrefService prefService;
 
     /** Endereço do portal (ex.: https://app.exemplo.com.br), para o link nas mensagens do Google Chat. Vazio = sem link. */
     @Value("${app.public-url:}")
@@ -70,6 +73,15 @@ public class JiraHoursDigestService {
 
     /** Resultado de uma squad: quem aparece e quem foi avisado. */
     public record SquadDigest(String squadId, LocalDate day, List<PersonHours> people, int recipients) { }
+
+    /** Horas de uma squad num dia, guardadas para o aviso único de quem pediu para juntar as squads. */
+    record SquadDay(Squad squad, LocalDate day, List<PersonHours> people) { }
+
+    /** Como terminou um "Enviar agora". */
+    public enum SendOutcome { SENT, HOLIDAY, NO_TOKEN, NO_PEOPLE }
+
+    /** Resultado de um "Enviar agora": o que foi enviado e para onde ({@code chat} só vale quando {@code outcome == SENT}). */
+    public record SendNow(SendOutcome outcome, LocalDate day, int people, SquadChatService.Delivery chat, String at) { }
 
     /** Dia útil anterior a {@code today} (segunda olha a sexta). Sem calendário de feriados. */
     public static LocalDate previousBusinessDay(LocalDate today) {
@@ -88,10 +100,11 @@ public class JiraHoursDigestService {
     public List<SquadDigest> runForAllSquads(LocalDate today, ZoneId zone) {
         LocalDate day = previousBusinessDay(today);
         List<SquadDigest> done = new ArrayList<>();
+        Map<String, List<SquadDay>> consolidated = new LinkedHashMap<>();
         for (Squad squad : squadRepository.findAll()) {
             if (squad.getJiraProjectKey() == null || squad.getJiraProjectKey().isBlank()) continue;
             try {
-                SquadDigest d = digestForSquad(squad, day, zone);
+                SquadDigest d = digestForSquad(squad, day, zone, consolidated);
                 if (d != null) done.add(d);
             } catch (Exception e) {
                 log.error("[jira-hours-digest] falha em {}: {}", squad.getId(), e.getMessage());
@@ -102,12 +115,28 @@ public class JiraHoursDigestService {
                 log.error("[jira-hours-digest] aviso de risco falhou em {}: {}", squad.getId(), e.getMessage());
             }
         }
+        try {
+            flushConsolidated(consolidated, day);
+        } catch (Exception e) {
+            log.error("[jira-hours-digest] aviso único falhou: {}", e.getMessage());
+        }
         return done;
     }
 
     SquadDigest digestForSquad(Squad squad, LocalDate day, ZoneId zone) {
-        Set<String> recipients = leadershipUserIds(squad);
-        if (recipients.isEmpty()) return null; // ninguém para avisar: não gasta chamada no Jira
+        Map<String, List<SquadDay>> consolidated = new LinkedHashMap<>();
+        SquadDigest d = digestForSquad(squad, day, zone, consolidated);
+        flushConsolidated(consolidated, day);
+        return d;
+    }
+
+    /**
+     * Lê o Jira e avisa. {@code consolidated} recebe, por pessoa, as squads de quem pediu um aviso só por dia: o aviso
+     * delas sai em {@link #flushConsolidated}, depois que todas as squads foram lidas.
+     */
+    SquadDigest digestForSquad(Squad squad, LocalDate day, ZoneId zone, Map<String, List<SquadDay>> consolidated) {
+        Set<String> leaders = leadershipUserIds(squad);
+        if (leaders.isEmpty()) return null; // ninguém para avisar: não gasta chamada no Jira
 
         SquadCalendarService.Calendar cal = calendarService.forSquad(squad.getId(), day, day);
         if (cal.isHoliday(day)) {
@@ -115,7 +144,7 @@ public class JiraHoursDigestService {
             return null;
         }
 
-        SquadHoursService.Credentials creds = squadHoursService.credentialsFor(squad, recipients, null);
+        SquadHoursService.Credentials creds = squadHoursService.credentialsFor(squad, leaders, null);
         if (creds == null) {
             log.warn("[jira-hours-digest] {} sem token do Jira (nem na liderança nem em quem sincroniza); pulando.", squad.getId());
             return null;
@@ -125,12 +154,13 @@ public class JiraHoursDigestService {
         List<PersonHours> people = rosterHours(squad.getId(), hoursByAuthor, cal, day);
         if (people.isEmpty()) return null;
 
-        String title = "Horas no Jira — " + squad.getJiraProjectKey();
-        String text = composeText(day, people);
-        Set<String> notified = notificationService.notifyUsers(recipients,
-                new NotificationService.Draft(Notification.REMINDER, title, text, LINK, null, squad.getId(),
-                        "JIRA_HOURS:" + squad.getId() + ":" + day),
-                UserSignalService.NOTIFICATION);
+        // O sino respeita o que cada pessoa escolheu (V109); o Google Chat é da squad e não depende disso.
+        Set<String> wanting = prefService.wantingHours(squad.getId(), leaders);
+        Set<String> together = prefService.consolidating(wanting);
+        Set<String> direct = new LinkedHashSet<>(wanting);
+        direct.removeAll(together);
+        Set<String> notified = notifySquadHours(squad, day, people, direct);
+        for (String u : together) consolidated.computeIfAbsent(u, k -> new ArrayList<>()).add(new SquadDay(squad, day, people));
         log.info("[jira-hours-digest] {} {}: {} pessoas, {} avisadas", squad.getId(), day, people.size(), notified.size());
         // Google Chat da squad (se a liderança ligou um webhook). Nunca lança e não depende de o sino ter avisado agora.
         chatService.postDigest(squad.getId(), day, composeChatText(squad.getJiraProjectKey(), day, people, publicUrl));
@@ -145,14 +175,15 @@ public class JiraHoursDigestService {
     Set<String> riskAlertForSquad(Squad squad) {
         SquadWorkInsightsService.Insights insights = insightsService.forSquad(squad);
         if (insights.risks().isEmpty()) return Set.of();
-        Set<String> recipients = leadershipUserIds(squad);
-        if (recipients.isEmpty()) return Set.of();
+        Set<String> leaders = leadershipUserIds(squad);
+        if (leaders.isEmpty()) return Set.of();
+        Set<String> recipients = prefService.wantingRisk(squad.getId(), leaders);
         List<RiskView> risks = new ArrayList<>(insights.risks());
         risks.sort(Comparator.comparing(RiskView::parentKey));
         String sprintName = insights.sprint() != null && insights.sprint().name() != null ? insights.sprint().name() : "";
         String title = "Entregas que dependem de uma pessoa só — " + squad.getJiraProjectKey();
         String key = "SPRINT_RISK:" + squad.getId() + ":" + squad.getActiveSprintId() + ":" + riskSignature(risks);
-        Set<String> notified = notificationService.notifyUsers(recipients,
+        Set<String> notified = recipients.isEmpty() ? Set.of() : notificationService.notifyUsers(recipients,
                 new NotificationService.Draft(Notification.REMINDER, title, composeRiskText(sprintName, risks), LINK, null,
                         squad.getId(), key),
                 UserSignalService.NOTIFICATION);
@@ -162,6 +193,77 @@ public class JiraHoursDigestService {
         chatService.postRisk(squad.getId(), key,
                 composeChatRiskText(squad.getJiraProjectKey(), composeRiskText(sprintName, risks), publicUrl));
         return notified;
+    }
+
+    private Set<String> notifySquadHours(Squad squad, LocalDate day, List<PersonHours> people, Set<String> recipients) {
+        if (recipients.isEmpty()) return Set.of();
+        return notificationService.notifyUsers(recipients,
+                new NotificationService.Draft(Notification.REMINDER, "Horas no Jira — " + squad.getJiraProjectKey(),
+                        composeText(day, people), LINK, null, squad.getId(), "JIRA_HOURS:" + squad.getId() + ":" + day),
+                UserSignalService.NOTIFICATION);
+    }
+
+    /**
+     * Um aviso de horas por dia para quem pediu para juntar as squads. Quem lidera uma squad só recebe o aviso normal
+     * dela (juntar uma squad não muda nada).
+     */
+    void flushConsolidated(Map<String, List<SquadDay>> consolidated, LocalDate day) {
+        for (Map.Entry<String, List<SquadDay>> e : consolidated.entrySet()) {
+            List<SquadDay> squads = e.getValue();
+            if (squads.isEmpty()) continue;
+            if (squads.size() == 1) {
+                SquadDay one = squads.get(0);
+                notifySquadHours(one.squad(), one.day(), one.people(), Set.of(e.getKey()));
+                continue;
+            }
+            notificationService.notifyUsers(Set.of(e.getKey()),
+                    new NotificationService.Draft(Notification.REMINDER, "Horas no Jira — " + squads.size() + " squads",
+                            composeConsolidatedText(day, squads), LINK, null, null, "JIRA_HOURS_ALL:" + e.getKey() + ":" + day),
+                    UserSignalService.NOTIFICATION);
+        }
+    }
+
+    /** "Seg 14/12 — DDWMISSI: todos lançaram · DDWPRIME: 2 com 0h (Ana, Caio)". Quem tem ausência lançada não conta como 0h. */
+    static String composeConsolidatedText(LocalDate day, List<SquadDay> squads) {
+        StringBuilder sb = new StringBuilder(DAY_FMT.format(day)).append(" — ");
+        int shown = 0;
+        for (SquadDay s : squads) {
+            List<String> zero = new ArrayList<>();
+            for (PersonHours p : s.people()) if (p.hours() == 0 && !p.away()) zero.add(firstName(p.name()));
+            String what = zero.isEmpty() ? "todos lançaram" : zero.size() + " com 0h (" + String.join(", ", zero) + ")";
+            String part = (shown == 0 ? "" : " · ") + s.squad().getJiraProjectKey() + ": " + what;
+            if (sb.length() + part.length() > TEXT_BUDGET - 30) break;
+            sb.append(part);
+            shown++;
+        }
+        if (shown < squads.size()) sb.append(" · e mais ").append(squads.size() - shown).append(" squad(s)");
+        return sb.toString();
+    }
+
+    /**
+     * "Enviar agora": a liderança pede o status de novo (por exemplo, depois de alguém ajustar as horas). Relê o Jira,
+     * manda para o sino de quem pediu e para o Google Chat da squad, se houver, sem o controle de "uma vez por dia".
+     * Mostra o dia útil anterior, o mesmo do aviso das 07:30.
+     */
+    public SendNow sendNow(Squad squad, String callerId, LocalDate today, ZoneId zone) {
+        LocalDate day = previousBusinessDay(today);
+        SquadCalendarService.Calendar cal = calendarService.forSquad(squad.getId(), day, day);
+        if (cal.isHoliday(day)) return new SendNow(SendOutcome.HOLIDAY, day, 0, null, null);
+        SquadHoursService.Credentials creds = squadHoursService.credentialsFor(squad, leadershipUserIds(squad), callerId);
+        if (creds == null) return new SendNow(SendOutcome.NO_TOKEN, day, 0, null, null);
+        List<PersonHours> people = rosterHours(squad.getId(), fetchHoursByAuthor(squad, creds, day), cal, day);
+        if (people.isEmpty()) return new SendNow(SendOutcome.NO_PEOPLE, day, 0, null, null);
+
+        String at = LocalTime.now(zone).withSecond(0).withNano(0).toString(); // HH:mm
+        notificationService.notifyUsers(Set.of(callerId),
+                new NotificationService.Draft(Notification.REMINDER,
+                        "Horas no Jira — " + squad.getJiraProjectKey() + " · atualizado às " + at, composeText(day, people), LINK,
+                        null, squad.getId(), "JIRA_HOURS_NOW:" + squad.getId() + ":" + day + ":" + System.currentTimeMillis()),
+                UserSignalService.NOTIFICATION);
+        SquadChatService.Delivery chat = chatService.postNow(squad.getId(),
+                composeChatText(squad.getJiraProjectKey(), day, people, publicUrl, at));
+        log.info("[jira-hours-digest] {} {}: envio imediato ({} pessoas, chat {})", squad.getId(), day, people.size(), chat);
+        return new SendNow(SendOutcome.SENT, day, people.size(), chat, at);
     }
 
     static String riskSignature(List<RiskView> risks) {
@@ -247,7 +349,13 @@ public class JiraHoursDigestService {
      * de 0h para quem tem ausência lançada. Usa a marcação do Chat: *negrito*.
      */
     static String composeChatText(String projectKey, LocalDate day, List<PersonHours> people, String publicUrl) {
+        return composeChatText(projectKey, day, people, publicUrl, null);
+    }
+
+    /** Igual ao aviso normal; com {@code updatedAt} (HH:mm) o cabeçalho diz que é uma atualização pedida pela liderança. */
+    static String composeChatText(String projectKey, LocalDate day, List<PersonHours> people, String publicUrl, String updatedAt) {
         StringBuilder sb = new StringBuilder("*Horas no Jira — ").append(projectKey).append("* · ").append(DAY_FMT.format(day));
+        if (updatedAt != null && !updatedAt.isBlank()) sb.append(" · atualizado às ").append(updatedAt);
         String footer = portalLink(publicUrl);
         int shown = 0;
         for (PersonHours p : people) {

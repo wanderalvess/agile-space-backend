@@ -79,3 +79,14 @@ Envio (`GoogleChatClient`, `SquadChatService`): POST JSON `{"text": ...}`; no m�
 - Só lança por tarefas do projeto da squad (`project = KEY`); horas em tarefas de outros projetos não entram.
 - Feriados e ausências só existem quando lançados no Sprint Planner (por plano de sprint). Fora disso, 0h pode ser férias, folga ou reunião (a tela diz isso).
 - Lançamentos tardios mudam dias passados; por isso a janela de 10 dias úteis é sempre relida.
+
+## Avisos do gestor e "Enviar agora" (V109)
+
+Cada pessoa da liderança escolhe o que recebe **no sino**; o Google Chat segue sendo da squad (liga ou desliga pelo webhook). Sem escolha gravada = tudo ligado e um aviso por squad, como antes. Só quem lidera a squad lê ou muda (admin sem liderança recebe lista vazia). Respostas com `Cache-Control: no-store`.
+
+- `GET /api/me/acompanhamento/avisos`: `{consolidate, squads: [{squadId, key, name, hoursDigest, riskAlert}]}`, só as squads que a pessoa lidera e que têm projeto do Jira.
+- `PUT /api/me/acompanhamento/avisos` com `{consolidate?, squads?: [{squadId, hoursDigest?, riskAlert?}]}`: muda só o que veio; squad que a pessoa não lidera é ignorada. Devolve o mesmo formato do `GET`.
+  - `hoursDigest`: aviso diário de horas no sino. `riskAlert`: aviso de entregas que dependem de uma pessoa só.
+  - `consolidate`: um aviso de horas por dia juntando as squads ("Horas no Jira — 3 squads", com quem ficou com 0h em cada uma; chave `JIRA_HOURS_ALL:{userId}:{dia}`). Quem lidera só uma squad recebe o aviso normal dela.
+- `POST /api/me/acompanhamento/avisos/{squadId}/enviar-agora`: relê o Jira, avisa **só quem pediu** no sino ("atualizado às HH:mm") e posta no Google Chat da squad (se houver), **sem** o controle de "uma vez por dia" e sem mexer no dia já enviado às 07:30. Mostra o dia útil anterior, o mesmo do aviso diário. Resposta: `{day, people, chat: SENT|NOT_CONFIGURED|FAILED, at}`. Erros (sempre 4xx, para o texto chegar ao navegador): 403 não lidera; 409 sem projeto do Jira, feriado no último dia útil ou sem pessoas com conta do Jira; 424 sem token do Jira; 429 intervalo de 60 s por pessoa e squad.
+

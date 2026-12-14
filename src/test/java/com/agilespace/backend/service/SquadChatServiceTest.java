@@ -163,4 +163,34 @@ class SquadChatServiceTest {
         verify(repository).deleteById("SQ1");
         verify(repository, never()).deleteById("SQ2");
     }
+
+    @Test
+    @DisplayName("Envio imediato: manda mesmo depois do aviso do dia, sem gastar o controle de uma vez por dia")
+    void postNowBypassesDailyControl() {
+        SquadChatWebhook w = existing();
+        w.setLastDigestDay(LocalDate.of(2026, 12, 9));
+        when(repository.findById("SQ1")).thenReturn(Optional.of(w));
+        when(client.send(eq(URL), any())).thenReturn(GoogleChatClient.Result.success(200));
+
+        assertEquals(SquadChatService.Delivery.SENT, service.postNow("SQ1", "texto"));
+
+        verify(client).send(URL, "texto");
+        assertEquals(LocalDate.of(2026, 12, 9), w.getLastDigestDay()); // inalterado
+    }
+
+    @Test
+    @DisplayName("Envio imediato: sem webhook não envia; com falha, guarda o motivo sem a URL e diz FAILED")
+    void postNowWithoutWebhookOrWithFailure() {
+        when(repository.findById("SQ1")).thenReturn(Optional.empty());
+        assertEquals(SquadChatService.Delivery.NOT_CONFIGURED, service.postNow("SQ1", "texto"));
+        verifyNoInteractions(client);
+
+        SquadChatWebhook w = existing();
+        when(repository.findById("SQ1")).thenReturn(Optional.of(w));
+        when(client.send(any(), any())).thenReturn(GoogleChatClient.Result.failure(400, "O Google Chat recusou."));
+
+        assertEquals(SquadChatService.Delivery.FAILED, service.postNow("SQ1", "texto"));
+        assertEquals("O Google Chat recusou.", w.getLastError());
+        assertFalse(w.getLastError().contains("SECRETTOKEN"));
+    }
 }

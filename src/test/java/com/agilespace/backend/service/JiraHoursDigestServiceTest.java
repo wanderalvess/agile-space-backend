@@ -43,6 +43,7 @@ class JiraHoursDigestServiceTest {
     @Mock JiraService jiraService;
     @Mock NotificationService notificationService;
     @Mock SquadChatService chatService;
+    @Mock AcompanhamentoPrefService prefService;
 
     @Mock SquadWorklogStore store;
     @Mock com.agilespace.backend.repository.SquadWorklogDayRepository dayRepository;
@@ -65,7 +66,11 @@ class JiraHoursDigestServiceTest {
                 projectMemberRoleRepository, userJiraConfigRepository, jiraService, store, dayRepository, syncRepository,
                 insights, calendar, new ObjectMapper(), "America/Sao_Paulo", 30);
         service = new JiraHoursDigestService(squadRepository, squadMemberRepository, exclusionRepository,
-                notificationService, hours, calendar, insights, chatService);
+                notificationService, hours, calendar, insights, chatService, prefService);
+        // Sem escolha da pessoa, tudo ligado e um aviso por squad (o comportamento de antes).
+        when(prefService.wantingHours(any(), any())).thenAnswer(i -> new java.util.LinkedHashSet<String>(i.<java.util.Collection<String>>getArgument(1)));
+        when(prefService.wantingRisk(any(), any())).thenAnswer(i -> new java.util.LinkedHashSet<String>(i.<java.util.Collection<String>>getArgument(1)));
+        when(prefService.consolidating(any())).thenReturn(Set.of());
     }
 
     @Test
@@ -351,5 +356,160 @@ class JiraHoursDigestServiceTest {
         assertEquals(JiraHoursDigestService.riskSignature(List.of(a)), JiraHoursDigestService.riskSignature(List.of(a)));
         assertNotEquals(JiraHoursDigestService.riskSignature(List.of(a)), JiraHoursDigestService.riskSignature(List.of(a, b)));
         assertNotEquals(JiraHoursDigestService.riskSignature(List.of(a)), JiraHoursDigestService.riskSignature(List.of(a2)));
+    }
+
+    // ---------- preferências do gestor (V109) e "Enviar agora" ----------
+
+    private Squad squadWithJira() {
+        return Squad.builder().id("SQ1").jiraProjectKey("DDWMISSI").syncOwnerUserId("owner").jiraDomain("jira.x").build();
+    }
+
+    private void jiraReturnsHours() {
+        when(jiraService.searchIssues(any())).thenReturn(ResponseEntity.ok(issues(
+                wl("ana", "2026-12-09T10:00:00.000-0300", 6 * 3600))));
+    }
+
+    @Test
+    @DisplayName("Quem desligou o aviso de horas não recebe no sino, mas o Google Chat da squad continua")
+    void hoursOptOutKeepsChat() {
+        Squad squad = squadWithJira();
+        leaderSetup(squad);
+        jiraReturnsHours();
+        doReturn(Set.of()).when(prefService).wantingHours(eq("SQ1"), any());
+
+        var result = service.digestForSquad(squad, LocalDate.of(2026, 12, 9), SP);
+
+        assertNotNull(result);
+        assertEquals(0, result.recipients());
+        verify(notificationService, never()).notifyUsers(any(), any(), any());
+        verify(chatService).postDigest(eq("SQ1"), eq(LocalDate.of(2026, 12, 9)), any());
+    }
+
+    @Test
+    @DisplayName("Quem desligou o aviso de entregas com dono único não recebe no sino, mas o Chat da squad continua")
+    void riskOptOutKeepsChat() {
+        Squad squad = Squad.builder().id("SQ1").jiraProjectKey("DDWMISSI").activeSprintId("77").build();
+        leaderSetup(squad);
+        when(snapshotRepository.findBySquadIdAndSprintId("SQ1", "77")).thenReturn(List.of(
+                com.agilespace.backend.domain.SquadIssueSnapshot.builder().jiraKey("X-1").parentKey("P-1").assigneeId("ana")
+                        .assigneeName("Ana Lima").statusCategory("doing").remainingSec(6 * 3600L).sprintName("Sprint 5").build(),
+                com.agilespace.backend.domain.SquadIssueSnapshot.builder().jiraKey("X-2").parentKey("P-1").assigneeId("ana")
+                        .assigneeName("Ana Lima").statusCategory("todo").remainingSec(6 * 3600L).sprintName("Sprint 5").build()));
+        doReturn(Set.of()).when(prefService).wantingRisk(eq("SQ1"), any());
+
+        assertTrue(service.riskAlertForSquad(squad).isEmpty());
+
+        verify(notificationService, never()).notifyUsers(any(), any(), any());
+        verify(chatService).postRisk(eq("SQ1"), any(), any());
+    }
+
+    @Test
+    @DisplayName("Quem pediu um aviso só por dia não recebe o da squad: ela vai para a lista do aviso único")
+    void consolidatingUserIsHeldBack() {
+        Squad squad = squadWithJira();
+        leaderSetup(squad);
+        jiraReturnsHours();
+        doReturn(Set.of("lider1")).when(prefService).consolidating(any());
+        java.util.Map<String, List<JiraHoursDigestService.SquadDay>> held = new java.util.LinkedHashMap<>();
+
+        var result = service.digestForSquad(squad, LocalDate.of(2026, 12, 9), SP, held);
+
+        assertEquals(0, result.recipients());
+        verify(notificationService, never()).notifyUsers(any(), any(), any());
+        assertEquals(1, held.get("lider1").size());
+        assertEquals("SQ1", held.get("lider1").get(0).squad().getId());
+    }
+
+    @Test
+    @DisplayName("Aviso único: uma notificação com todas as squads, quem não lançou por squad e chave por pessoa e dia")
+    void consolidatedNotice() {
+        Squad a = Squad.builder().id("SQ1").jiraProjectKey("DDWMISSI").build();
+        Squad b = Squad.builder().id("SQ2").jiraProjectKey("DDWPRIME").build();
+        LocalDate day = LocalDate.of(2026, 12, 9);
+        java.util.Map<String, List<JiraHoursDigestService.SquadDay>> held = new java.util.LinkedHashMap<>();
+        held.put("lider1", List.of(
+                new JiraHoursDigestService.SquadDay(a, day, List.of(new JiraHoursDigestService.PersonHours("Ana Lima", 6))),
+                new JiraHoursDigestService.SquadDay(b, day, List.of(
+                        new JiraHoursDigestService.PersonHours("Beto Souza", 0),
+                        new JiraHoursDigestService.PersonHours("Caio Reis", 0, true),
+                        new JiraHoursDigestService.PersonHours("Duda Alves", 3)))));
+
+        service.flushConsolidated(held, day);
+
+        ArgumentCaptor<NotificationService.Draft> draft = ArgumentCaptor.forClass(NotificationService.Draft.class);
+        verify(notificationService).notifyUsers(eq(Set.of("lider1")), draft.capture(), any());
+        assertEquals("Horas no Jira — 2 squads", draft.getValue().title());
+        assertEquals("qua. 09/12 — DDWMISSI: todos lançaram · DDWPRIME: 1 com 0h (Beto)", draft.getValue().text());
+        assertEquals("JIRA_HOURS_ALL:lider1:2026-12-09", draft.getValue().dedupeKey());
+        assertNull(draft.getValue().squadId());
+    }
+
+    @Test
+    @DisplayName("Aviso único de quem lidera só uma squad sai como o aviso normal dela")
+    void consolidatedWithOneSquadIsTheNormalNotice() {
+        Squad a = Squad.builder().id("SQ1").jiraProjectKey("DDWMISSI").build();
+        LocalDate day = LocalDate.of(2026, 12, 9);
+        java.util.Map<String, List<JiraHoursDigestService.SquadDay>> held = new java.util.LinkedHashMap<>();
+        held.put("lider1", List.of(new JiraHoursDigestService.SquadDay(a, day,
+                List.of(new JiraHoursDigestService.PersonHours("Ana Lima", 6)))));
+
+        service.flushConsolidated(held, day);
+
+        ArgumentCaptor<NotificationService.Draft> draft = ArgumentCaptor.forClass(NotificationService.Draft.class);
+        verify(notificationService).notifyUsers(eq(Set.of("lider1")), draft.capture(), any());
+        assertEquals("Horas no Jira — DDWMISSI", draft.getValue().title());
+        assertEquals("JIRA_HOURS:SQ1:2026-12-09", draft.getValue().dedupeKey());
+    }
+
+    @Test
+    @DisplayName("Enviar agora: relê o Jira, avisa só quem pediu no sino e manda ao Chat com a hora da atualização")
+    void sendNowReadsJiraAndSends() {
+        Squad squad = squadWithJira();
+        leaderSetup(squad);
+        jiraReturnsHours();
+        when(chatService.postNow(eq("SQ1"), any())).thenReturn(SquadChatService.Delivery.SENT);
+
+        var r = service.sendNow(squad, "lider1", LocalDate.of(2026, 12, 10), SP);
+
+        assertEquals(JiraHoursDigestService.SendOutcome.SENT, r.outcome());
+        assertEquals(LocalDate.of(2026, 12, 9), r.day());
+        assertEquals(2, r.people());
+        assertEquals(SquadChatService.Delivery.SENT, r.chat());
+        assertTrue(r.at().matches("\\d{2}:\\d{2}"), r.at());
+        ArgumentCaptor<NotificationService.Draft> draft = ArgumentCaptor.forClass(NotificationService.Draft.class);
+        verify(notificationService).notifyUsers(eq(Set.of("lider1")), draft.capture(), any());
+        assertTrue(draft.getValue().title().startsWith("Horas no Jira — DDWMISSI · atualizado às "), draft.getValue().title());
+        assertTrue(draft.getValue().dedupeKey().startsWith("JIRA_HOURS_NOW:SQ1:2026-12-09:"));
+        assertTrue(draft.getValue().text().contains("Ana 6h"), draft.getValue().text());
+        ArgumentCaptor<String> chat = ArgumentCaptor.forClass(String.class);
+        verify(chatService).postNow(eq("SQ1"), chat.capture());
+        assertTrue(chat.getValue().contains(" · atualizado às " + r.at()), chat.getValue());
+        verify(chatService, never()).postDigest(any(), any(), any()); // não gasta o controle de "uma vez por dia"
+    }
+
+    @Test
+    @DisplayName("Enviar agora: feriado da squad, sem token e sem pessoas não enviam nada")
+    void sendNowRefusals() {
+        Squad squad = squadWithJira();
+        leaderSetup(squad);
+        planWith(LocalDate.of(2026, 12, 9), null);
+        assertEquals(JiraHoursDigestService.SendOutcome.HOLIDAY,
+                service.sendNow(squad, "lider1", LocalDate.of(2026, 12, 10), SP).outcome());
+
+        planWith(null, null);
+        when(userJiraConfigRepository.findById("lider1")).thenReturn(Optional.empty());
+        assertEquals(JiraHoursDigestService.SendOutcome.NO_TOKEN,
+                service.sendNow(squad, "lider1", LocalDate.of(2026, 12, 10), SP).outcome());
+
+        UserJiraConfig cfg = new UserJiraConfig();
+        cfg.setToken("tok");
+        when(userJiraConfigRepository.findById("lider1")).thenReturn(Optional.of(cfg));
+        when(squadMemberRepository.findBySquadIdOrderByDisplayNameAsc("SQ1")).thenReturn(List.of());
+        jiraReturnsHours();
+        assertEquals(JiraHoursDigestService.SendOutcome.NO_PEOPLE,
+                service.sendNow(squad, "lider1", LocalDate.of(2026, 12, 10), SP).outcome());
+
+        verify(notificationService, never()).notifyUsers(any(), any(), any());
+        verify(chatService, never()).postNow(any(), any());
     }
 }
