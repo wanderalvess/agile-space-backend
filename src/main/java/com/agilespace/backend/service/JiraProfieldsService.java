@@ -206,7 +206,7 @@ public class JiraProfieldsService {
         boolean people = rows.stream().anyMatch(r -> r.isLeadership() && "PEOPLE_LEAD".equalsIgnoreCase(r.getRoleKey()));
         if (agile) return new String[] {"Agile Master", "AGILE_MASTER"};
         if (people) return new String[] {"People Lead", "PEOPLE_LEAD"};
-        return new String[] {"Developer", "DEVELOPER"};
+        return new String[] {RoleNames.SEM_PAPEL, RoleNames.SEM_PAPEL_KEY};
     }
 
     /** Pode importar esta equipe: gerencia equipes em geral, ou o Jira lista a pessoa como AM/PL nela. */
@@ -220,7 +220,8 @@ public class JiraProfieldsService {
 
     /** Cargos sem governança: qualquer um pode ser escolhido na prévia da importação. */
     private static final Set<String> SELF_ASSIGNABLE_ROLES = Set.of(
-            "DEVELOPER", "DESENVOLVEDOR(A)", "QA", "ANALISTA DE QA", "DESIGNER", "UX", "SME", "STAKEHOLDER / OBSERVADOR");
+            "DEVELOPER", "DESENVOLVEDOR(A)", "QA", "ANALISTA DE QA", "DESIGNER", "UX", "SME", "STAKEHOLDER / OBSERVADOR",
+            "SEM PAPEL DEFINIDO");
 
     /**
      * Confirma a importação com as escolhas do usuário na prévia. Reconsulta o Jira (fonte de verdade) e só aceita:
@@ -280,11 +281,11 @@ public class JiraProfieldsService {
             if (!taken.add(dedupe)) continue;
 
             String requestedRole = req.getRoleName() == null ? "" : req.getRoleName().trim();
-            String finalRole = base.getRoleName();
+            String finalRole = RoleNames.canonical(base.getRoleName());
             if (!requestedRole.isEmpty()) {
                 boolean sameAsJira = requestedRole.equalsIgnoreCase(base.getRoleName());
                 boolean selfAssignable = SELF_ASSIGNABLE_ROLES.contains(requestedRole.toUpperCase(java.util.Locale.ROOT));
-                if (sameAsJira || selfAssignable) finalRole = requestedRole;
+                if (sameAsJira || selfAssignable) finalRole = RoleNames.canonical(requestedRole);
             }
             String upper = finalRole.toUpperCase(java.util.Locale.ROOT);
             String userId = base.getUserId();
@@ -299,7 +300,7 @@ public class JiraProfieldsService {
             chosen.add(ProjectMemberRole.builder()
                     .projectId(cleanKey)
                     .roleName(finalRole)
-                    .roleKey(upper.replaceAll("[^A-Z0-9]+", "_"))
+                    .roleKey(RoleNames.keyOf(finalRole))
                     .jiraAccountId(base.getJiraAccountId())
                     .displayName(base.getDisplayName())
                     .email(base.getEmail())
@@ -313,8 +314,8 @@ public class JiraProfieldsService {
         if (creator != null && !creatorLinked) {
             chosen.add(ProjectMemberRole.builder()
                     .projectId(cleanKey)
-                    .roleName("Developer")
-                    .roleKey("DEVELOPER")
+                    .roleName(RoleNames.SEM_PAPEL)
+                    .roleKey(RoleNames.SEM_PAPEL_KEY)
                     .jiraAccountId(creator.getJiraAccountId())
                     .displayName(creator.getName())
                     .email(creator.getEmail())
@@ -681,11 +682,11 @@ public class JiraProfieldsService {
             List<ProjectMemberRole> found = new ArrayList<>();
             if (preview != null && preview.getMembers() != null) {
                 for (com.agilespace.backend.dto.JiraMemberCandidateDto c : preview.getMembers()) {
-                    String role = (c.getRole() == null || c.getRole().isBlank()) ? "Developer" : c.getRole();
+                    String role = RoleNames.canonical(c.getRole());
                     found.add(ProjectMemberRole.builder()
                             .projectId(projectKey)
                             .roleName(role)
-                            .roleKey(role.toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z0-9]+", "_"))
+                            .roleKey(RoleNames.keyOf(role))
                             .jiraAccountId(c.getJiraAccountId())
                             .displayName(c.getDisplayName())
                             .email(c.getEmail())
@@ -1203,13 +1204,13 @@ public class JiraProfieldsService {
 
     /**
      * Linha de vínculo (pmr) do fundador de uma squad, a mesma que {@link #createManualProject} grava: papel que a pessoa já
-     * tem como AM/PL (ou Developer sem liderança), origem MANUAL. Com {@code ensureLeadership} (criação de equipe e
+     * tem como AM/PL (ou "Sem papel definido", sem liderança), origem MANUAL. Com {@code ensureLeadership} (criação de equipe e
      * bootstrap de squad vazia) quem não tem papel de gestão entra como Agile Master com liderança, porque a squad nova
      * não tem mais ninguém para configurá-la.
      */
     ProjectMemberRole founderRow(String projectKey, User creator, boolean ensureLeadership) {
         String[] founderRole = founderRoleFor(creator);
-        if (ensureLeadership && "DEVELOPER".equals(founderRole[1])) {
+        if (ensureLeadership && RoleNames.SEM_PAPEL_KEY.equals(founderRole[1])) {
             founderRole = new String[] {"Agile Master", "AGILE_MASTER"};
         }
         return ProjectMemberRole.builder()
@@ -1250,7 +1251,7 @@ public class JiraProfieldsService {
 
     /** Chave do papel a partir do nome (mesma regra do join/convite): "Analista de QA" -> "ANALISTA_DE_QA". */
     static String roleKeyOf(String roleName) {
-        return roleName.trim().toUpperCase().replace(" ", "_").replaceAll("[^A-Z_]", "");
+        return RoleNames.keyOf(roleName);
     }
 
     /**
@@ -1285,7 +1286,7 @@ public class JiraProfieldsService {
                     "Você não consta na lista deste time. Peça um link de convite a quem lidera o time ou fale com um administrador.");
         }
 
-        String cleanRoleName = roleName.trim();
+        String cleanRoleName = RoleNames.canonical(roleName.trim());
         if (!SELF_SERVICE_JOIN_ROLE_NAMES.contains(cleanRoleName.toUpperCase())) {
             throw new org.springframework.web.server.ResponseStatusException(
                     org.springframework.http.HttpStatus.FORBIDDEN,

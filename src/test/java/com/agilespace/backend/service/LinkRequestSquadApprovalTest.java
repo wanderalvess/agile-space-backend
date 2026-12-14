@@ -506,8 +506,8 @@ class LinkRequestSquadApprovalTest {
         assertEquals("dev1", created.getUserId());
         assertEquals(MembershipSource.APPROVED, created.getSource());
         assertFalse(created.isLeadership());
-        assertEquals("Analista de QA", created.getRoleName());
-        assertEquals("ANALISTA_DE_QA", created.getRoleKey());
+        assertEquals("QA", created.getRoleName());
+        assertEquals("QA", created.getRoleKey());
         assertEquals("Dev Um", created.getDisplayName());
         assertEquals("dev1@totvs.com.br", created.getEmail());
         assertEquals("acc-dev", created.getJiraAccountId());

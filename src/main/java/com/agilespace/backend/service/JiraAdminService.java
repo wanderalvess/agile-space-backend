@@ -79,7 +79,7 @@ public class JiraAdminService {
             MemberInfo leadInfo = extractMemberInfo(projectNode.get("lead"));
             if (leadInfo != null) {
                 log.debug("Project Lead detectado no projeto {}", projectKey);
-                recordMember.accept(leadInfo, "Tech Lead");
+                recordMember.accept(leadInfo, null);
             }
         }
 
@@ -155,7 +155,7 @@ public class JiraAdminService {
                     if (comp.has("lead") && !comp.get("lead").isNull()) {
                         MemberInfo compLead = extractMemberInfo(comp.get("lead"));
                         if (compLead != null) {
-                            recordMember.accept(compLead, "Tech Lead");
+                            recordMember.accept(compLead, null);
                         }
                     }
                 }
@@ -228,10 +228,10 @@ public class JiraAdminService {
                     String rawRoleName = fieldNamesMap.getOrDefault(fieldKey, fieldKey);
 
                     if ("project".equalsIgnoreCase(fieldKey) || "issuetype".equalsIgnoreCase(fieldKey)) continue;
-                    if ("assignee".equalsIgnoreCase(fieldKey)) {
-                        rawRoleName = "Developer";
-                    } else if ("reporter".equalsIgnoreCase(fieldKey) || "creator".equalsIgnoreCase(fieldKey)) {
-                        rawRoleName = "Solicitante";
+                    // Responsável, relator e criador são só pessoas que apareceram nas tarefas: sem papel (não se adivinha).
+                    if ("assignee".equalsIgnoreCase(fieldKey) || "reporter".equalsIgnoreCase(fieldKey)
+                            || "creator".equalsIgnoreCase(fieldKey)) {
+                        rawRoleName = null;
                     }
 
                     if (fieldValue.isArray()) {
@@ -420,92 +420,17 @@ public class JiraAdminService {
                 .matcher(name).find();
     }
 
+    /**
+     * Papel de quem o Jira devolveu: só vale o que o Jira diz com o nome de um papel conhecido (por nome exato, ver
+     * {@link RoleNames#fromJira}). O resto vira "Sem papel definido": a liderança acerta na prévia da importação, o
+     * sistema não adivinha papel pelo texto do campo (acesso de liderança nunca vem de palpite).
+     */
     static RoleScore evaluateRole(String rawRoleName) {
-        if (rawRoleName == null || rawRoleName.isBlank()) return new RoleScore("Developer", 10);
-        String name = rawRoleName.toLowerCase(java.util.Locale.ROOT).trim();
-
-        // 1. Gestão de Produto (Product Owner, PM, GPM, Dono do Produto) -> Score 100
-        if (name.contains("product owner") || name.equals("po") || name.equals("p.o") || 
-            name.equals("p.o.") || name.contains("dono do produto") || name.contains("product manager") || 
-            hasWord(name, "gpm") || name.contains("líder de produto") || name.contains("lider de produto") ||
-            name.contains("lead product") || name.contains("analista de produto") || name.contains("product lead") ||
-            name.contains("gerente de produto")) {
-            return new RoleScore("Product Owner", 100);
-        }
-
-        // 2. Gestão de Pessoas, Gerência & Liderança Executiva / Gestão de Projetos -> Score 96
-        if (name.contains("gestor") || name.contains("gestora") || name.contains("gerente") || 
-            name.contains("gestão") || name.contains("gestao") || name.contains("project manager") || 
-            name.equals("gp") || name.equals("pm") || name.contains("coordenador") || 
-            name.contains("coordenadora") || name.contains("coordenação") || name.contains("coordenacao") ||
-            name.contains("engineering manager") || name.equals("em") || name.contains("diretor") || 
-            hasWord(name, "head") || name.contains("management") || name.contains("administrators") ||
-            name.contains("administrador") || name.contains("administradora") || name.contains("people lead") ||
-            name.equals("pl") || name.contains("líder de pessoas") || name.contains("lider de pessoas")) {
-            return new RoleScore("People Lead", 96);
-        }
-
-        // 3. Agile Coach / Agile Coaching é cargo próprio (liderança transversal da tribo), não Agile Master.
-        // Vem antes do bloco do AM porque "agile coaching" não pode cair no "scrum"/"agile" mais abaixo.
-        if (name.contains("agile coach") || name.contains("coaching") || name.equals("coach") || name.equals("ac")) {
-            return new RoleScore("Agile Coach", 94);
-        }
-
-        // 4. Gestão Ágil / Facilitação (Agile Master / Scrum Master / Agilista / RTE) -> Score 95
-        if (name.contains("agile master") || name.contains("scrum master") || name.equals("am") ||
-            name.equals("sm") || name.contains("agilista") || name.contains("facilitador") ||
-            name.contains("facilitadora") || hasWord(name, "rte") || name.contains("release train") ||
-            name.contains("scrum")) {
-            return new RoleScore("Agile Master", 95);
-        }
-
-        // 4. Liderança Técnica / Arquitetura (Tech Lead / Arquiteto) -> Score 90
-        if (name.contains("tech lead") || name.contains("líder técnico") || name.contains("lider tecnico") || 
-            name.contains("tech leader") || name.contains("technical lead") || name.contains("arquiteto") || 
-            name.contains("arquiteta") || name.contains("lead developer") || name.contains("lead dev") ||
-            name.contains("líder de desenvolvimento") || name.contains("lider de desenvolvimento") ||
-            name.contains("líder de equipe") || name.contains("lider de equipe") || name.contains("team lead") ||
-            name.contains("project lead") || name.contains("component lead") || name.contains("líder") || 
-            name.contains("lider") || name.contains("leader") || name.equals("lead")) {
-            return new RoleScore("Tech Lead", 90);
-        }
-
-        // 5. Tribe Lead / Liderança da Tribo -> Score 85
-        if (name.contains("tribe lead") || name.equals("tl") || name.contains("líder da tribo") || 
-            name.contains("lider da tribo") || name.contains("líder de tribo") || name.contains("lider de tribo") ||
-            name.contains("tribo") || name.contains("tribe")) {
-            return new RoleScore("Tribe Lead", 85);
-        }
-
-        // 6. QA / Qualidade -> Score 70
-        if (hasWord(name, "qa") || name.contains("teste") || name.contains("test") || 
-            name.contains("qualidade") || name.contains("tester") || name.contains("quality")) {
-            return new RoleScore("QA", 70);
-        }
-
-        // 7. Design / UX / UI -> Score 65
-        if (hasWord(name, "ux") || hasWord(name, "ui") || name.contains("design") || 
-            name.contains("designer") || name.contains("produto visual")) {
-            return new RoleScore("UX/Designer", 65);
-        }
-
-        // 8. Especialista de Negócio / SME -> Score 60
-        if (hasWord(name, "sme") || name.contains("subject matter expert") || name.contains("especialista") ||
-            name.contains("business owner") || name.contains("analista de negócio") || name.contains("analista de negocio") ||
-            name.contains("business analyst") || name.equals("ba") || name.contains("consultor") || name.contains("consultora")) {
-            return new RoleScore("SME", 60);
-        }
-
-        // 9. Desenvolvedores -> Score 50
-        if (name.contains("desenvolvedor") || name.contains("desenvolvedora") || name.contains("developer") || 
-            hasWord(name, "dev") || name.contains("programador") || name.contains("programadora") || 
-            name.contains("engenheiro") || name.contains("engenheira") || name.contains("software") || 
-            name.contains("analista") || name.contains("assignee") || name.contains("responsável") || 
-            name.contains("responsavel")) {
-            return new RoleScore("Developer", 50);
-        }
-
-        return new RoleScore("Developer", 10);
+        String role = RoleNames.fromJira(rawRoleName);
+        if (RoleNames.SEM_PAPEL.equals(role)) return new RoleScore(role, 0);
+        boolean lead = role.equals("Agile Master") || role.equals("Scrum Master") || role.equals("People Lead")
+                || role.equals("Product Owner") || role.equals("Tech Lead");
+        return new RoleScore(role, lead ? 90 : 50);
     }
 
     static class RoleScore {

@@ -91,7 +91,7 @@ public class InviteService {
 
     @Transactional
     public Invite createInvite(String squadId, String roleName, String email, String invitedByUserId) {
-        roleName = roleName == null ? "" : roleName.trim();
+        roleName = roleName == null || roleName.isBlank() ? "" : RoleNames.canonical(roleName.trim());
         if (roleName.isEmpty() || roleName.length() > MAX_ROLE_NAME) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Informe o papel do convite (até " + MAX_ROLE_NAME + " caracteres).");
         }
@@ -317,7 +317,7 @@ public class InviteService {
      */
     @Transactional
     public Invite createTeamInvite(String squadId, String roleName, Integer maxUses, Integer validityDays, String invitedByUserId, boolean admin) {
-        roleName = roleName == null ? "" : roleName.trim();
+        roleName = roleName == null || roleName.isBlank() ? "" : RoleNames.canonical(roleName.trim());
         if (roleName.isEmpty() || roleName.length() > MAX_ROLE_NAME) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Informe o papel do convite (até " + MAX_ROLE_NAME + " caracteres).");
         }
@@ -469,7 +469,7 @@ public class InviteService {
             projectMemberRoleRepository.save(ProjectMemberRole.builder()
                     .projectId(projectId)
                     .roleName(roleName)
-                    .roleKey(roleName.toUpperCase().replace(" ", "_").replaceAll("[^A-Z_]", ""))
+                    .roleKey(RoleNames.keyOf(roleName))
                     .jiraAccountId(user.getJiraAccountId())
                     .displayName(user.getName())
                     .email(user.getEmail())

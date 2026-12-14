@@ -45,6 +45,7 @@ public class SquadTeamService {
     private static final Map<String, RoleDef> CATALOG = Map.ofEntries(
             entry(new RoleDef("Developer", "DEVELOPER", false, false)),
             entry(new RoleDef("QA", "QA", false, false)),
+            entry(new RoleDef(RoleNames.SEM_PAPEL, RoleNames.SEM_PAPEL_KEY, false, false)),
             entry(new RoleDef("Designer", "DESIGNER", false, false)),
             entry(new RoleDef("UX/Designer", "UX_DESIGNER", false, false)),
             entry(new RoleDef("UX", "UX", false, false)),
@@ -276,7 +277,7 @@ public class SquadTeamService {
     // ---------- regras ----------
 
     private RoleDef roleFor(String roleName, User caller) {
-        RoleDef def = roleName == null ? null : CATALOG.get(roleName.trim().toUpperCase(Locale.ROOT));
+        RoleDef def = roleName == null ? null : CATALOG.get(RoleNames.canonical(roleName.trim()).toUpperCase(Locale.ROOT));
         if (def == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Papel inválido para o time. Escolha um da lista.");
         }

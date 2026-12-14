@@ -473,12 +473,12 @@ class JiraProfieldsServiceTest {
             assertNull(applied.project().getLocality());          // vazio vira "não informado"
             assertEquals("Projeto Missisauga - Winthor", applied.project().getName());
             assertEquals(2, applied.project().getDevTeamSize()); // sem liderança: Caio(QA) + o próprio usuário
-            // PO + Caio(QA) + o próprio usuário como Developer (não se selecionou)
+            // PO + Caio(QA) + o próprio usuário sem papel definido (não se selecionou: não se adivinha papel)
             assertEquals(3, applied.members().size());
             assertTrue(applied.members().stream().anyMatch(m -> "dev2".equals(m.getJiraAccountId()) && "QA".equals(m.getRoleName()) && !m.isLeadership()));
             assertTrue(applied.members().stream().noneMatch(m -> "dev1".equals(m.getJiraAccountId())));
             ProjectMemberRole self = applied.members().stream().filter(m -> "u-me".equals(m.getUserId())).findFirst().orElseThrow();
-            assertEquals("Developer", self.getRoleName());
+            assertEquals("Sem papel definido", self.getRoleName());
             assertFalse(self.isLeadership());
         }
 

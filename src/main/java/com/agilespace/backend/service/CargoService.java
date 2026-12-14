@@ -47,7 +47,8 @@ public class CargoService {
 
     /** Cargo que a pessoa deve ter, ou o atual se ela não tem papel em nenhuma squad. */
     public String cargoOf(User user) {
-        List<ProjectMemberRole> rows = rowsOf(user);
+        // "Sem papel definido" não é cargo: quem só tem isso mantém o cargo que já tinha.
+        List<ProjectMemberRole> rows = rowsOf(user).stream().filter(r -> !RoleNames.isSemPapel(r.getRoleName())).toList();
         if (rows.isEmpty()) return user.getJobTitle();
         return CargoNames.canonical(TeamRosterSync.primary(rows).getRoleName());
     }

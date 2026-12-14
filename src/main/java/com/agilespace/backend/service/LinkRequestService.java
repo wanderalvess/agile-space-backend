@@ -450,7 +450,7 @@ public class LinkRequestService {
      * mesmo já validada na criação), nunca liderança; reaproveita linha idêntica já ligada à conta (idempotente).
      */
     private ProjectMemberRole createContributorRow(LinkRequest request, User requester) {
-        String roleName = blankToNull(request.getRequestedRoleName());
+        String roleName = RoleNames.canonical(blankToNull(request.getRequestedRoleName()));
         if (roleName == null || !JiraProfieldsService.isSelfServiceRoleName(roleName)) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Informe a linha do roster");
         }

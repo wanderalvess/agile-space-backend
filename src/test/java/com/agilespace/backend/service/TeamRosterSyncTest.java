@@ -182,25 +182,23 @@ class TeamRosterSyncTest {
     }
 
     @Test
-    @DisplayName("Reconhecida só pelo nome: não duplica, alinha o papel, liga as chaves e a Equipe a mostra no time")
-    void nameOnlyMatchIsLinkedAndShownInTeam() {
+    @DisplayName("Só o nome igual não vincula: sem conta nem e-mail em comum a pessoa ganha a sua linha (a liderança junta à mão)")
+    void nameOnlyDoesNotLink() {
         SquadMember jiraRow = SquadMember.builder().dbId(SQ + "_JIRAUSER123").squadId(SQ).jiraAccountId("JIRAUSER123")
                 .displayName("Bruna Alves").role("Developer").build();
         roster.add(jiraRow);
         ProjectMemberRole invite = ProjectMemberRole.builder().id("p1").projectId(SQ).roleName("QA").roleKey("QA")
                 .displayName("Bruna Alves").email("bruna@x.com").source("INVITE").updatedAt(LocalDateTime.now()).build();
         pmr.add(invite);
-        when(pmrRepository.save(any(ProjectMemberRole.class))).thenAnswer(i -> i.getArgument(0));
 
         TeamRosterSync.Result r = sync.reconcile(SQ);
 
-        assertEquals(0, r.created());
-        assertEquals(1, r.roleAligned());
-        assertEquals("QA", jiraRow.getRole());
-        assertEquals("bruna@x.com", jiraRow.getEmail(), "roster ganha o e-mail do cadastro");
-        assertEquals("JIRAUSER123", invite.getJiraAccountId(), "cadastro ganha a conta do Jira do roster");
+        assertEquals(1, r.created(), "o convite vira linha própria");
+        assertEquals("Developer", jiraRow.getRole(), "a linha de mesmo nome não é alterada");
+        assertEquals(null, jiraRow.getEmail());
+        assertEquals(null, invite.getJiraAccountId());
 
-        // Mesmo sem as chaves ligadas, a leitura da Equipe reconhece pelo nome.
+        // A leitura da Equipe também não reconhece pelo nome.
         SquadMember semEmail = SquadMember.builder().dbId(SQ + "_JIRAUSER9").squadId(SQ).jiraAccountId("JIRAUSER9")
                 .displayName("Caio Lima").role("Developer").build();
         ProjectMemberRole caio = ProjectMemberRole.builder().id("p2").projectId(SQ).roleName("Tech Lead").roleKey("TECH_LEAD")
@@ -208,8 +206,8 @@ class TeamRosterSyncTest {
         pmr.clear();
         pmr.add(caio);
         SquadMember view = sync.view(SQ, List.of(semEmail)).get(0);
-        assertTrue(view.getInTeam());
-        assertEquals("Tech Lead", view.getRole());
+        assertEquals(false, view.getInTeam());
+        assertEquals("Developer", view.getRole());
     }
 
     @Test

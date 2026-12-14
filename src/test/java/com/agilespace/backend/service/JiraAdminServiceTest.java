@@ -236,18 +236,19 @@ class JiraAdminServiceTest {
         }
 
         @Test
-        @DisplayName("Siglas continuam reconhecidas quando são a palavra inteira")
-        void acronymsStillRecognised() {
-            assertEquals("Agile Master", JiraAdminService.evaluateRole("RTE").canonicalRole);
-            assertEquals("Agile Master", JiraAdminService.evaluateRole("Release Train Engineer (RTE)").canonicalRole);
-            assertEquals("UX/Designer", JiraAdminService.evaluateRole("UX").canonicalRole);
-            assertEquals("UX/Designer", JiraAdminService.evaluateRole("Time de UI").canonicalRole);
-            assertEquals("QA", JiraAdminService.evaluateRole("QA").canonicalRole);
-            assertEquals("SME", JiraAdminService.evaluateRole("SME").canonicalRole);
-            assertEquals("Developer", JiraAdminService.evaluateRole("Dev").canonicalRole);
-            assertEquals("Product Owner", JiraAdminService.evaluateRole("GPM").canonicalRole);
-            assertEquals("Agile Master", JiraAdminService.evaluateRole("Scrum Master").canonicalRole);
-            assertEquals("Agile Coach", JiraAdminService.evaluateRole("Agile Coaching").canonicalRole);
+        @DisplayName("Só vale o papel que o Jira diz com nome conhecido; o resto fica sem papel definido (sem palpite)")
+        void onlyKnownNamesCount() {
+            assertEquals("Agile Master", JiraAdminService.evaluateRole("Agile Master").canonicalRole);
+            assertEquals("Scrum Master", JiraAdminService.evaluateRole("Scrum Master").canonicalRole);
+            assertEquals("People Lead", JiraAdminService.evaluateRole("People Lead").canonicalRole);
+            assertEquals("QA", JiraAdminService.evaluateRole("Analista de QA").canonicalRole);
+            assertEquals("QA", JiraAdminService.evaluateRole("qa").canonicalRole);
+            assertEquals("Developer", JiraAdminService.evaluateRole("Desenvolvedor(a)").canonicalRole);
+            // Palpites que o sistema fazia e não faz mais:
+            for (String guess : new String[] {"Administrators", "Gerente de Projetos", "Líder", "Analista", "Consultor", "RTE",
+                    "Time de UI", "GPM", "Agile Coaching", "Solicitante", "", null}) {
+                assertEquals("Sem papel definido", JiraAdminService.evaluateRole(guess).canonicalRole, "palpite: " + guess);
+            }
         }
     }
 

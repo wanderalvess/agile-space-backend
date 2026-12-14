@@ -62,6 +62,17 @@ class CargoServiceTest {
     }
 
     @Test
+    @DisplayName("\"Sem papel definido\" não é cargo: mantém o atual, e perde para qualquer papel de verdade")
+    void semPapelIsNotACargo() {
+        User u = User.builder().id("u9").jobTitle("Gerente").build();
+        when(pmr.findByUserId("u9")).thenReturn(List.of(row("A", "Sem papel definido", false, "u9")));
+        assertEquals("Gerente", service.cargoOf(u));
+
+        when(pmr.findByUserId("u9")).thenReturn(List.of(row("A", "Sem papel definido", false, "u9"), row("B", "QA", false, "u9")));
+        assertEquals(CargoNames.QA, service.cargoOf(u));
+    }
+
+    @Test
     @DisplayName("Recalcular grava, audita e devolve true só quando muda")
     void recomputeSavesAndAudits() {
         User u = User.builder().id("u3").email("a@x.com").jobTitle("Tech Lead").build();

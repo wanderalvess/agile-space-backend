@@ -125,8 +125,8 @@ public class TeamRosterSync {
             String name = firstName(group, linked);
             String key = rosterKey(squadId, group, linked, email, name);
             if (excludedIds.contains(key.toLowerCase(Locale.ROOT)) || (email != null && excludedEmails.contains(email))) continue;
-            // Outra linha do roster com o mesmo nome e sem e-mail pode ser a mesma pessoa: não duplica (o papel vem no passo 2).
-            if (PersonIdentity.resolve(roster, key, email, name) != null) continue;
+            // Vínculo só por conta do Jira ou e-mail (nunca pelo nome): quem não casa vira linha própria e a liderança junta à mão.
+            if (PersonIdentity.resolve(roster, key, email, null) != null) continue;
             SquadMember row = SquadMember.builder()
                     .dbId(squadId + "_" + key).squadId(squadId).jiraAccountId(key)
                     .displayName(name).email(email).role(p.getRoleName())
@@ -140,19 +140,15 @@ public class TeamRosterSync {
 
         // 2) Papel do roster = papel principal entre TODAS as linhas do cadastro da pessoa (a ordem não importa).
         Map<SquadMember, List<ProjectMemberRole>> byMember = new java.util.IdentityHashMap<>();
-        int linkedByName = 0;
         for (ProjectMemberRole r : rows) {
             User linked = linkedUser(r);
             SquadMember m = match(roster, r, linked);
-            if (m == null) {
-                m = byName(squadId, roster, r, linked);
-                // Reconhecida só pelo nome: grava a chave que faltava dos dois lados (e-mail no roster, conta do Jira no
-                // cadastro) para a pessoa ser achada direto daqui em diante, inclusive na troca de papel da Equipe.
-                if (m != null && link(m, r)) linkedByName++;
+            if (m != null) {
+                // Completa a chave que faltava dos dois lados (e-mail no roster, conta do Jira no cadastro).
+                link(m, r);
+                byMember.computeIfAbsent(m, k -> new ArrayList<>()).add(r);
             }
-            if (m != null) byMember.computeIfAbsent(m, k -> new ArrayList<>()).add(r);
         }
-        if (linkedByName > 0) log.info("[equipe] {}: {} pessoa(s) reconhecida(s) pelo nome e ligada(s) por conta/e-mail", squadId, linkedByName);
         int aligned = 0;
         for (Map.Entry<SquadMember, List<ProjectMemberRole>> e : byMember.entrySet()) {
             String role = primary(e.getValue()).getRoleName();
@@ -227,7 +223,6 @@ public class TeamRosterSync {
         for (ProjectMemberRole r : rows) {
             User linked = linkedUser(r);
             SquadMember m = match(roster, r, linked);
-            if (m == null) m = byName(squadId, roster, r, linked);
             if (m != null) byMember.computeIfAbsent(m, k -> new ArrayList<>()).add(r);
         }
         List<SquadMember> out = new ArrayList<>(roster.size());
@@ -242,17 +237,6 @@ public class TeamRosterSync {
     }
 
     // ---------- regras ----------
-
-    /**
-     * Linha do roster da mesma pessoa reconhecida pelo nome (regra de {@link PersonIdentity#resolve}: nome único na
-     * squad e um dos lados sem e-mail). Usada só quando conta e e-mail não casam.
-     */
-    private SquadMember byName(String squadId, List<SquadMember> roster, ProjectMemberRole r, User linked) {
-        String email = firstEmail(List.of(r), linked);
-        String name = firstName(List.of(r), linked);
-        if (name == null) return null;
-        return PersonIdentity.resolve(roster, rosterKey(squadId, List.of(r), linked, email, name), email, name);
-    }
 
     /** Completa a chave que falta: e-mail do cadastro no roster e conta do Jira do roster no cadastro. Devolve se mudou. */
     private boolean link(SquadMember m, ProjectMemberRole r) {
@@ -275,7 +259,7 @@ public class TeamRosterSync {
     /** Papel principal de quem tem mais de uma linha: gerente > liderança > demais; empate: o trocado à mão, depois o mais novo. */
     static ProjectMemberRole primary(List<ProjectMemberRole> rows) {
         return rows.stream().min(Comparator
-                .comparingInt((ProjectMemberRole r) -> isManager(r) ? 0 : r.isLeadership() ? 1 : 2)
+                .comparingInt((ProjectMemberRole r) -> isManager(r) ? 0 : r.isLeadership() ? 1 : RoleNames.isSemPapel(r.getRoleName()) ? 3 : 2)
                 .thenComparingInt(r -> "MANUAL".equalsIgnoreCase(r.getSource()) ? 0 : 1)
                 .thenComparing(r -> r.getUpdatedAt() == null ? LocalDateTime.MIN : r.getUpdatedAt(), Comparator.reverseOrder()))
                 .orElseThrow();
