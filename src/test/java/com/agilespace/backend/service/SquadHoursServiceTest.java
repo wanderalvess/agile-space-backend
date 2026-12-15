@@ -229,6 +229,25 @@ class SquadHoursServiceTest {
     }
 
     @Test
+    @DisplayName("PL, PO, SME e Agile Master não aparecem no painel (não lançam horas); os demais saem com o papel")
+    void rolesThatDoNotLogHoursAreLeftOut() {
+        SquadMember pl = member("pl1", "Paula PL", null); pl.setRole("People Lead");
+        SquadMember po = member("po1", "Paulo PO", null); po.setRole("product owner");
+        SquadMember sme = member("sme1", "Sonia SME", null); sme.setRole("SME");
+        SquadMember am = member("am1", "Ari AM", null); am.setRole("Agile Master");
+        SquadMember dev = member("dev1", "Davi Dev", null); dev.setRole("Desenvolvedor");
+        SquadMember semPapel = member("sp1", "Sem Papel", null);
+        when(squadMemberRepository.findBySquadIdOrderByDisplayNameAsc("SQ1")).thenReturn(List.of(pl, po, sme, am, dev, semPapel));
+        when(syncRepository.findById("SQ1")).thenReturn(Optional.of(freshSync()));
+        when(dayRepository.findBySquadIdAndWorkDayBetween(eq("SQ1"), any(), any())).thenReturn(List.of());
+
+        var sq = service.overview(List.of("SQ1"), "lider", 5, NOW).squads().get(0);
+
+        assertEquals(List.of("Davi Dev", "Sem Papel"), sq.people().stream().map(p -> p.name()).toList());
+        assertEquals(List.of("Developer", "Sem papel definido"), sq.people().stream().map(p -> p.role()).toList());
+    }
+
+    @Test
     @DisplayName("Atualizar força nova leitura do Jira só depois do intervalo mínimo; leitura de 5 min atrás é relida, a de 1 min não")
     void forcedRefreshRespectsCooldown() {
         SquadWorklogSync fiveMin = freshSync();

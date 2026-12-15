@@ -541,7 +541,7 @@ public class SquadHoursService {
             SprintWork work = insights.byAccount().get(id);
             List<String> sole = insights.risks().stream().filter(r -> id.equals(r.ownerAccountId())).map(RiskView::parentKey).toList();
             out.add(new PersonView(p.accountId(), p.name(), p.capacityHoursPerDay(), p.hours(), p.total(), p.habit(),
-                    p.zeroStreak(), types, work, sole, p.marks()));
+                    p.zeroStreak(), types, work, sole, p.marks(), p.role()));
         }
         return out;
     }
@@ -576,6 +576,9 @@ public class SquadHoursService {
         return excluded;
     }
 
+    /** Papéis que não lançam horas em tarefas: People Lead, Product Owner, SME e Agile Master. */
+    static final Set<String> NAO_LANCAM_HORAS = Set.of("People Lead", "Product Owner", "SME", "Agile Master");
+
     /** Pessoas do roster (com conta do Jira, sem as excluídas) em ordem alfabética. */
     List<SquadMember> rosterOf(Squad squad) {
         Set<String> excluded = excludedIds(squad.getId());
@@ -584,6 +587,8 @@ public class SquadHoursService {
             String acc = m.getJiraAccountId() == null ? "" : m.getJiraAccountId().toLowerCase(Locale.ROOT);
             // Sem conta do Jira (chave gerada: e-mail ou manual-...) a pessoa nunca terá horas lançadas: mostrar 0h seria alarme falso.
             if (acc.isBlank() || excluded.contains(acc) || PersonIdentity.isSyntheticId(acc)) continue;
+            // Quem tem papel que não aponta horas em tarefa (PL, PO, SME, AM) não entra: 0h deles não é alarme.
+            if (NAO_LANCAM_HORAS.contains(RoleNames.canonical(m.getRole()))) continue;
             out.add(m);
         }
         out.sort(Comparator.comparing(SquadHoursService::displayName, collator()));
@@ -610,7 +615,7 @@ public class SquadHoursService {
             List<DayMark> marks = marksOf(accLower, days, cal);
             if (rows == null) {
                 out.add(new PersonView(m.getJiraAccountId(), displayName(m), cap, nulls(days.size()), 0, "UNKNOWN", 0,
-                        List.of(), null, List.of(), marks));
+                        List.of(), null, List.of(), marks, RoleNames.canonical(m.getRole())));
                 continue;
             }
             Map<LocalDate, Long> mine = byAuthor.getOrDefault(m.getJiraAccountId().toLowerCase(Locale.ROOT), Map.of());
@@ -621,7 +626,7 @@ public class SquadHoursService {
             }
             double total = round(hours.stream().filter(java.util.Objects::nonNull).mapToDouble(Double::doubleValue).sum());
             out.add(new PersonView(m.getJiraAccountId(), displayName(m), cap, hours, total, habitOf(hours, marks),
-                    zeroStreak(hours, marks), List.of(), null, List.of(), marks));
+                    zeroStreak(hours, marks), List.of(), null, List.of(), marks, RoleNames.canonical(m.getRole())));
         }
         return out;
     }

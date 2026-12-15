@@ -96,17 +96,24 @@ public record AcompanhamentoDto(String generatedAt, String zone, List<String> da
     public record PersonView(String accountId, String name, Double capacityHoursPerDay, List<Double> hours,
                              double total, String habit, int zeroStreak,
                              List<TypeHours> byType, SprintWork sprint, List<String> soleOwnerOf,
-                             List<DayMark> marks) {
+                             List<DayMark> marks, String role) {
         public PersonView(String accountId, String name, Double capacityHoursPerDay, List<Double> hours,
                           double total, String habit, int zeroStreak) {
-            this(accountId, name, capacityHoursPerDay, hours, total, habit, zeroStreak, List.of(), null, List.of(), List.of());
+            this(accountId, name, capacityHoursPerDay, hours, total, habit, zeroStreak, List.of(), null, List.of(), List.of(), null);
+        }
+
+        /** Forma anterior (sem o papel). */
+        public PersonView(String accountId, String name, Double capacityHoursPerDay, List<Double> hours,
+                          double total, String habit, int zeroStreak,
+                          List<TypeHours> byType, SprintWork sprint, List<String> soleOwnerOf, List<DayMark> marks) {
+            this(accountId, name, capacityHoursPerDay, hours, total, habit, zeroStreak, byType, sprint, soleOwnerOf, marks, null);
         }
 
         /** Forma da V2 (sem marcas de feriado e ausência). */
         public PersonView(String accountId, String name, Double capacityHoursPerDay, List<Double> hours,
                           double total, String habit, int zeroStreak,
                           List<TypeHours> byType, SprintWork sprint, List<String> soleOwnerOf) {
-            this(accountId, name, capacityHoursPerDay, hours, total, habit, zeroStreak, byType, sprint, soleOwnerOf, List.of());
+            this(accountId, name, capacityHoursPerDay, hours, total, habit, zeroStreak, byType, sprint, soleOwnerOf, List.of(), null);
         }
     }
 
