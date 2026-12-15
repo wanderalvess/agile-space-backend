@@ -160,6 +160,30 @@ class SquadHoursServiceTest {
         verify(jiraService, never()).listWorklogs(anyString(), anyString(), eq("DDW-1"));
     }
 
+    private java.util.List<SquadHoursService.WorklogRow> authorRows(String authorJson, java.util.Set<String> rosterIds) throws Exception {
+        var node = new ObjectMapper().readTree("{\"started\":\"2026-12-09T10:00:00.000-0300\",\"timeSpentSeconds\":3600,\"author\":" + authorJson + "}");
+        java.util.Map<String, SquadHoursService.WorklogRow> acc = new java.util.LinkedHashMap<>();
+        service.addWorklogs(List.of(node), "DDW-1", "Bug", WIN_FROM, WIN_TO, acc, rosterIds);
+        return new java.util.ArrayList<>(acc.values());
+    }
+
+    @Test
+    @DisplayName("Jira Server: o autor das horas é gravado com a conta que o roster já usa (usuário ou chave), nunca por nome")
+    void authorIsStoredWithTheRosterIdentity() throws Exception {
+        String author = "{\"name\":\"wanderson.santos\",\"key\":\"JIRAUSER12345\",\"displayName\":\"Wanderson Alves Santos\"}";
+        // roster com o usuário
+        assertEquals("wanderson.santos", authorRows(author, java.util.Set.of("wanderson.santos")).get(0).authorId());
+        // roster com a chave (como ficou para quem veio sem usuário)
+        assertEquals("jirauser12345", authorRows(author, java.util.Set.of("jirauser12345")).get(0).authorId());
+        // sem roster: mesma ordem da leitura do time (conta, usuário, chave)
+        assertEquals("wanderson.santos", authorRows(author, java.util.Set.of()).get(0).authorId());
+        assertEquals("5f2a91c", authorRows("{\"accountId\":\"5f2a91c\",\"name\":\"x\",\"key\":\"JIRAUSER9\"}", java.util.Set.of()).get(0).authorId());
+        // o nome de exibição igual ao de alguém do roster não casa nada
+        assertEquals("wanderson.santos", authorRows(author, java.util.Set.of("wanderson alves santos")).get(0).authorId());
+        // autor sem nenhuma identificação é ignorado
+        assertEquals(0, authorRows("{\"displayName\":\"Sem id\"}", java.util.Set.of()).size());
+    }
+
     @Test
     @DisplayName("Falha do Jira registra a falha, preserva o dado antigo e relança")
     void refreshFailureIsRecorded() {
@@ -200,9 +224,8 @@ class SquadHoursServiceTest {
         var beto = sq.people().get(0);
         assertEquals(5, beto.zeroStreak());
         assertEquals("NONE", beto.habit());
-        assertNotNull(sq.outsiders());
-        assertEquals(4.0, sq.outsiders().totalHours());
-        assertEquals("estranho", sq.outsiders().people().get(0).name());
+        assertNull(sq.outsiders()); // quem não é do time não aparece, nem nas horas por tipo
+        assertEquals(26.0, sq.byType().stream().mapToDouble(x -> x.hours()).sum());
     }
 
     @Test

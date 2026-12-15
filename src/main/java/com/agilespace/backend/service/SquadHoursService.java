@@ -9,8 +9,6 @@ import com.agilespace.backend.domain.SquadWorklogSync;
 import com.agilespace.backend.domain.UserJiraConfig;
 import com.agilespace.backend.dto.AcompanhamentoDto;
 import com.agilespace.backend.dto.AcompanhamentoDto.DayMark;
-import com.agilespace.backend.dto.AcompanhamentoDto.OutsiderView;
-import com.agilespace.backend.dto.AcompanhamentoDto.OutsidersView;
 import com.agilespace.backend.dto.AcompanhamentoDto.PersonView;
 import com.agilespace.backend.dto.AcompanhamentoDto.RiskView;
 import com.agilespace.backend.dto.AcompanhamentoDto.SprintProgress;
@@ -188,7 +186,7 @@ public class SquadHoursService {
     public List<WorklogRow> refreshSquad(Squad squad, Credentials creds, LocalDate from, LocalDate to) {
         LocalDateTime now = LocalDateTime.now(zone);
         try {
-            List<WorklogRow> rows = fetchRows(creds, squad.getJiraProjectKey(), from, to);
+            List<WorklogRow> rows = fetchRows(creds, squad.getJiraProjectKey(), from, to, rosterAccountIds(squad.getId()));
             store.replaceWindow(squad.getId(), from, to, rows, now);
             return rows;
         } catch (RuntimeException e) {
@@ -202,6 +200,19 @@ public class SquadHoursService {
     }
 
     List<WorklogRow> fetchRows(Credentials creds, String projectKey, LocalDate from, LocalDate to) {
+        return fetchRows(creds, projectKey, from, to, Set.of());
+    }
+
+    /** Contas do roster (minúsculas): o autor de um lançamento é gravado com a identificação que o roster já usa. */
+    private Set<String> rosterAccountIds(String squadId) {
+        Set<String> ids = new HashSet<>();
+        for (SquadMember m : squadMemberRepository.findBySquadIdOrderByDisplayNameAsc(squadId)) {
+            if (m.getJiraAccountId() != null && !m.getJiraAccountId().isBlank()) ids.add(m.getJiraAccountId().trim().toLowerCase(Locale.ROOT));
+        }
+        return ids;
+    }
+
+    List<WorklogRow> fetchRows(Credentials creds, String projectKey, LocalDate from, LocalDate to, Set<String> rosterIds) {
         // O worklogDate do Jira usa o fuso de quem consulta: alarga um dia para cada lado e filtra pelo "started" abaixo.
         String jql = "project = \"" + projectKey.replace("\"", "") + "\" AND worklogDate >= \"" + from.minusDays(1)
                 + "\" AND worklogDate <= \"" + to.plusDays(1) + "\"";
@@ -240,11 +251,11 @@ public class SquadHoursService {
                 int declared = wlNode.path("total").asInt(worklogs.size());
                 if (declared > worklogs.size() && !key.isBlank()) {
                     List<JsonNode> all = jiraService.listWorklogs(creds.domain(), creds.token(), key);
-                    addWorklogs(all, key, type, from, to, acc);
+                    addWorklogs(all, key, type, from, to, acc, rosterIds);
                 } else {
                     List<JsonNode> list = new ArrayList<>();
                     worklogs.forEach(list::add);
-                    addWorklogs(list, key, type, from, to, acc);
+                    addWorklogs(list, key, type, from, to, acc, rosterIds);
                 }
             }
             startAt += issues.size();
@@ -257,12 +268,30 @@ public class SquadHoursService {
     }
 
     void addWorklogs(List<JsonNode> worklogs, String issueKey, String issueType, LocalDate from, LocalDate to, Map<String, WorklogRow> into) {
+        addWorklogs(worklogs, issueKey, issueType, from, to, into, Set.of());
+    }
+
+    /**
+     * O Jira Server identifica a mesma pessoa por {@code name} (usuário) e por {@code key} (JIRAUSER…), e o roster pode ter
+     * gravado qualquer um dos dois. O autor é gravado com o primeiro identificador (conta, usuário ou chave) que já é uma
+     * conta do roster; se nenhum é, vale a mesma ordem que a leitura do time usa (conta, usuário, chave). Nunca por nome.
+     */
+    void addWorklogs(List<JsonNode> worklogs, String issueKey, String issueType, LocalDate from, LocalDate to,
+                     Map<String, WorklogRow> into, Set<String> rosterIds) {
         for (JsonNode wl : worklogs) {
             LocalDate day = startedDay(wl.path("started").asText(""), zone);
             if (day == null || day.isBefore(from) || day.isAfter(to)) continue;
             JsonNode a = wl.path("author");
-            String id = firstNonBlank(a.path("accountId").asText(""), a.path("key").asText(""), a.path("name").asText(""));
-            if (id.isBlank()) continue;
+            List<String> candidates = new ArrayList<>();
+            for (String f : new String[] {"accountId", "name", "key"}) {
+                String v = a.path(f).asText("").trim();
+                if (!v.isBlank() && !candidates.contains(v)) candidates.add(v);
+            }
+            if (candidates.isEmpty()) continue;
+            String id = candidates.get(0);
+            for (String c : candidates) {
+                if (rosterIds.contains(c.toLowerCase(Locale.ROOT))) { id = c; break; }
+            }
             String authorId = id.toLowerCase(Locale.ROOT);
             String name = firstNonBlank(a.path("displayName").asText(""), id);
             long seconds = wl.path("timeSpentSeconds").asLong(0);
@@ -423,13 +452,12 @@ public class SquadHoursService {
         }
 
         List<SquadWorklogDay> rows = dayRepository.findBySquadIdAndWorkDayBetween(squad.getId(), days.get(0), days.get(days.size() - 1));
-        Set<String> excluded = excludedIds(squad.getId());
         SquadWorkInsightsService.Insights insights = insightsService.forSquad(squad);
         List<PersonView> people = withInsights(people(roster, rows, days, sync.getWindowFrom(), sync.getWindowTo(), cal), rows, insights);
         List<SquadWorklogDay> windowRows = dayRepository.findBySquadIdAndWorkDayBetween(squad.getId(), winFrom, winTo);
         TrendView trend = trendOf(roster, windowRows, window, cal, sync.getWindowFrom(), sync.getWindowTo());
         return new SquadView(squad.getId(), squad.getName(), squad.getJiraProjectKey(), status, asOf, message,
-                people, outsiders(roster, excluded, rows), typeMix(rows, null), insights.sprint(), insights.risks(),
+                people, null, typeMix(teamRows(roster, rows), null), insights.sprint(), insights.risks(),
                 trend, progressOf(squad, insights, roster, now.toLocalDate()), holidaysOf(days, cal));
     }
 
@@ -614,22 +642,11 @@ public class SquadHoursService {
         return out;
     }
 
-    private OutsidersView outsiders(List<SquadMember> roster, Set<String> excluded, List<SquadWorklogDay> rows) {
+    /** Só as horas de quem está no time: quem lança em tarefa da squad sem ser do time (revisão, apoio) fica de fora. */
+    static List<SquadWorklogDay> teamRows(List<SquadMember> roster, List<SquadWorklogDay> rows) {
         Set<String> inRoster = new HashSet<>();
         for (SquadMember m : roster) inRoster.add(m.getJiraAccountId().toLowerCase(Locale.ROOT));
-        Map<String, Double> hours = new LinkedHashMap<>();
-        Map<String, String> names = new LinkedHashMap<>();
-        for (SquadWorklogDay r : rows) {
-            String id = r.getAuthorId();
-            if (inRoster.contains(id) || excluded.contains(id)) continue;
-            hours.merge(id, r.getSeconds() / 3600.0, Double::sum);
-            names.putIfAbsent(id, r.getAuthorName() == null || r.getAuthorName().isBlank() ? id : r.getAuthorName());
-        }
-        if (hours.isEmpty()) return null;
-        List<OutsiderView> list = new ArrayList<>();
-        hours.forEach((id, h) -> list.add(new OutsiderView(names.get(id), round(h))));
-        list.sort(Comparator.comparing(OutsiderView::name, collator()));
-        return new OutsidersView(round(list.stream().mapToDouble(OutsiderView::hours).sum()), list);
+        return rows.stream().filter(r -> inRoster.contains(r.getAuthorId())).toList();
     }
 
     // ---------- regras de leitura (hábito e lacunas) ----------
