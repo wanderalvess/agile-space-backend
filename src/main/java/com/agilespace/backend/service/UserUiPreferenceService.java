@@ -23,7 +23,11 @@ public class UserUiPreferenceService {
 
     /** Painéis que a pessoa escolheu ver no Resumo da squad. */
     public static final String SQUAD_SUMMARY_PANELS = "squad-resumo-paineis";
-    static final Set<String> KEYS = Set.of(SQUAD_SUMMARY_PANELS);
+    /** Cartões do "Meu painel" (aba Resumo): ids na ordem em que a pessoa quer ver. */
+    public static final String SQUAD_SUMMARY_CARDS = "squad-resumo-cartoes";
+    /** Metas dos cartões por squad ({"SQUAD": {"cartao": {"valor": n, "dono": "nome"}}}); só a liderança as vê no cartão. */
+    public static final String SQUAD_SUMMARY_GOALS = "squad-resumo-metas";
+    static final Set<String> KEYS = Set.of(SQUAD_SUMMARY_PANELS, SQUAD_SUMMARY_CARDS, SQUAD_SUMMARY_GOALS);
     static final int MAX_CHARS = 4_000;
 
     private final UserUiPreferenceRepository repository;
