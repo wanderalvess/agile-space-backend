@@ -158,7 +158,10 @@ public class SquadResumoService {
         String b = current.getSprintId();
         if (a != null && b != null && !a.equals(b)) return true;
         LocalDate d = parse(before.getSnapshotDate());
-        return sprintStart != null && d != null && !curDate.isBefore(sprintStart) && d.isBefore(sprintStart);
+        if (sprintStart == null || d == null) return false;
+        if (d.isBefore(sprintStart) && !curDate.isBefore(sprintStart)) return true;
+        // No dia da virada o retrato sem sprintId (anterior à V114) pode ser da sprint velha: não dá para confiar nele.
+        return a == null && d.equals(sprintStart) && curDate.isAfter(sprintStart);
     }
 
     /** Verde dentro da meta; amarelo até 20% (maior melhor) ou 25% (menor melhor, no mínimo 1) fora; vermelho além. */

@@ -90,9 +90,25 @@ class SquadResumoServiceTest {
     @Test
     @DisplayName("Dentro da mesma sprint o dia anterior continua valendo")
     void yesterdayInsideSameSprintStillWorks() {
-        var series = List.of(snap("2026-12-14", 9, 1), snap("2026-12-15", 12, 1));
-        var c = SquadResumoService.compute(SquadResumoService.CATALOG.get("concluidos"), series, TODAY, 14, java.time.LocalDate.parse("2026-12-14"), null, null);
+        var a = SquadDailySnapshot.builder().squadId("SQ").snapshotDate("2026-12-14").doneIssues(9).staleIssues(1)
+                .inProgressIssues(1).bugIssues(0).loggedSec(0L).sprintId("B").build();
+        var b = SquadDailySnapshot.builder().squadId("SQ").snapshotDate("2026-12-15").doneIssues(12).staleIssues(1)
+                .inProgressIssues(1).bugIssues(0).loggedSec(0L).sprintId("B").build();
+        var c = SquadResumoService.compute(SquadResumoService.CATALOG.get("concluidos"), List.of(a, b), TODAY, 14, java.time.LocalDate.parse("2026-12-14"), null, null);
         assertEquals(3.0, c.variacao().ontem());
+        // dentro da sprint, o dia seguinte ao do início também vale mesmo sem sprintId
+        var d1 = snap("2026-12-15", 9, 1);
+        var d2 = snap("2026-12-16", 12, 1);
+        var c2 = SquadResumoService.compute(SquadResumoService.CATALOG.get("concluidos"), List.of(d1, d2), LocalDate.parse("2026-12-16"), 14, java.time.LocalDate.parse("2026-12-14"), null, null);
+        assertEquals(3.0, c2.variacao().ontem());
+    }
+
+    @Test
+    @DisplayName("Retrato antigo (sem sprintId) do próprio dia da virada não vale como dia anterior: pode ser da sprint velha")
+    void legacySnapshotOnSprintStartDayIsNotTrusted() {
+        var series = List.of(snap("2026-12-14", 83, 20), snap("2026-12-15", 11, 15));
+        var c = SquadResumoService.compute(SquadResumoService.CATALOG.get("concluidos"), series, TODAY, 14, java.time.LocalDate.parse("2026-12-14"), null, null);
+        assertNull(c.variacao().ontem());
     }
 
     @Test
