@@ -293,7 +293,15 @@ public class SquadController {
     @GetMapping("/{squadId}/members")
     public ResponseEntity<List<SquadMember>> getMembers(@PathVariable String squadId, HttpServletRequest request) {
         requireSquadReadAccess(squadId, request);
-        return ResponseEntity.ok(squadService.getMembers(squadId));
+        List<SquadMember> members = squadService.getMembers(squadId);
+        if (squadAccessService.canManageSquad(squadId, request)) {
+            return ResponseEntity.ok(members);
+        }
+        // Quem não lidera vê só nome e papel (sem horas, e-mail nem conta do Jira); a linha da própria pessoa segue inteira.
+        String uid = (String) request.getAttribute(JwtAuthenticationFilter.ATTR_USER_ID);
+        User me = uid == null ? null : userRepository.findById(uid).orElse(null);
+        return ResponseEntity.ok(com.agilespace.backend.service.RosterMemberView.forMember(
+                members, squadId, uid, me == null ? null : me.getEmail()));
     }
 
     @PostMapping("/{squadId}/members/{jiraAccountId}")

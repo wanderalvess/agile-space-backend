@@ -56,6 +56,19 @@ public final class PersonIdentity {
         return hit == b;
     }
 
+    /**
+     * Duas linhas do roster são a MESMA pessoa só quando têm a mesma conta do Jira (sem caixa nem espaços) ou o mesmo
+     * e-mail. Nunca pelo nome (homônimos existem): é a regra da tela "Unificar" do Time, mais estreita que {@link #resolve}.
+     */
+    public static boolean sameAccountOrEmail(SquadMember a, SquadMember b) {
+        if (a == null || b == null || a == b) return false;
+        String ia = cleanId(a.getJiraAccountId());
+        String ib = cleanId(b.getJiraAccountId());
+        if (ia != null && !ia.isEmpty() && ia.equalsIgnoreCase(ib)) return true;
+        String ea = normEmail(a.getEmail());
+        return ea != null && ea.equals(normEmail(b.getEmail()));
+    }
+
     /** Id gerado pelo sistema (não é uma conta do Jira): {@code manual-...}, {@code import....} ou um e-mail. */
     public static boolean isSyntheticId(String id) {
         if (id == null) return true;

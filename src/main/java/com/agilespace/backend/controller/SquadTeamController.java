@@ -4,6 +4,8 @@ import com.agilespace.backend.domain.SquadMember;
 import com.agilespace.backend.domain.User;
 import com.agilespace.backend.repository.UserRepository;
 import com.agilespace.backend.security.JwtAuthenticationFilter;
+import com.agilespace.backend.service.RosterUnifyService;
+import com.agilespace.backend.service.SquadAccessService;
 import com.agilespace.backend.service.SquadTeamService;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
@@ -22,6 +24,8 @@ public class SquadTeamController {
 
     private final SquadTeamService teamService;
     private final UserRepository userRepository;
+    private final SquadAccessService squadAccessService;
+    private final RosterUnifyService unifyService;
 
     public record RoleRequest(String roleName) {}
 
@@ -64,5 +68,16 @@ public class SquadTeamController {
             @PathVariable String squadId, @PathVariable String jiraAccountId, HttpServletRequest request) {
         teamService.removeMember(squadId, caller(request), jiraAccountId);
         return ResponseEntity.noContent().build();
+    }
+
+    /** Unificar duas linhas do time (mesma conta do Jira ou mesmo e-mail). Só a liderança da squad (ou admin). */
+    @PostMapping("/members/unify")
+    public ResponseEntity<SquadMember> unify(
+            @PathVariable String squadId, @RequestBody RosterUnifyService.Request body, HttpServletRequest request) {
+        User actor = caller(request);
+        if (!squadAccessService.canManageSquad(squadId, request)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Só a liderança da squad (ou um administrador) pode unificar pessoas do time.");
+        }
+        return ResponseEntity.ok(unifyService.unify(squadId, actor, body));
     }
 }
