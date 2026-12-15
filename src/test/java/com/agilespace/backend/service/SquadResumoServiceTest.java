@@ -64,6 +64,38 @@ class SquadResumoServiceTest {
     }
 
     @Test
+    @DisplayName("O dia anterior não atravessa a virada de sprint: retrato de antes do início fica sem comparação")
+    void yesterdayDoesNotCrossSprintBoundary() {
+        var series = List.of(snap("2026-12-11", 83, 20), snap("2026-12-15", 11, 15));
+        var cat = SquadResumoService.CATALOG.get("concluidos");
+        var c = SquadResumoService.compute(cat, series, TODAY, 14, java.time.LocalDate.parse("2026-12-14"), null, null);
+        assertEquals(11.0, c.valor());
+        assertNull(c.variacao().ontem());
+        assertFalse(c.conclusao().contains("a menos"));
+        // sem o início da sprint (comportamento antigo) a comparação enganosa continuaria
+        assertEquals(-72.0, SquadResumoService.compute(cat, series, TODAY, 14, null, null).variacao().ontem());
+    }
+
+    @Test
+    @DisplayName("Retratos de outra sprint (id diferente) também não valem como dia anterior")
+    void yesterdayStopsAtDifferentSprintId() {
+        var antes = SquadDailySnapshot.builder().squadId("SQ").snapshotDate("2026-12-14").doneIssues(80).staleIssues(0)
+                .inProgressIssues(1).bugIssues(0).loggedSec(0L).sprintId("A").build();
+        var hoje = SquadDailySnapshot.builder().squadId("SQ").snapshotDate("2026-12-15").doneIssues(2).staleIssues(0)
+                .inProgressIssues(1).bugIssues(0).loggedSec(0L).sprintId("B").build();
+        var c = SquadResumoService.compute(SquadResumoService.CATALOG.get("concluidos"), List.of(antes, hoje), TODAY, null, null, null);
+        assertNull(c.variacao().ontem());
+    }
+
+    @Test
+    @DisplayName("Dentro da mesma sprint o dia anterior continua valendo")
+    void yesterdayInsideSameSprintStillWorks() {
+        var series = List.of(snap("2026-12-14", 9, 1), snap("2026-12-15", 12, 1));
+        var c = SquadResumoService.compute(SquadResumoService.CATALOG.get("concluidos"), series, TODAY, 14, java.time.LocalDate.parse("2026-12-14"), null, null);
+        assertEquals(3.0, c.variacao().ontem());
+    }
+
+    @Test
     @DisplayName("Dado antigo avisa a data do último retrato em vez de dizer 'hoje'")
     void staleWindow() {
         var series = List.of(snap("2026-12-11", 7, 0));
@@ -88,11 +120,11 @@ class SquadResumoServiceTest {
     void goalOnlyForLeadership() {
         when(repo.findBySquadIdAndSnapshotDateGreaterThanEqualOrderBySnapshotDateAsc(eq("SQ"), any()))
                 .thenReturn(List.of(snap("2026-12-15", 12, 3)));
-        var lead = service.card("SQ", "parados", true, TODAY, null, 1.0, "Ana");
+        var lead = service.card("SQ", "parados", true, TODAY, null, null, 1.0, "Ana");
         assertEquals("Ana", lead.meta().dono());
         assertEquals("vermelho", lead.meta().semaforo());
-        assertNull(service.card("SQ", "parados", false, TODAY, null, 1.0, "Ana").meta());
-        assertNull(service.card("SQ", "em-andamento", true, TODAY, null, 1.0, "Ana").meta());
+        assertNull(service.card("SQ", "parados", false, TODAY, null, null, 1.0, "Ana").meta());
+        assertNull(service.card("SQ", "em-andamento", true, TODAY, null, null, 1.0, "Ana").meta());
     }
 
     @Test
@@ -100,9 +132,9 @@ class SquadResumoServiceTest {
     void hoursAndUnknown() {
         when(repo.findBySquadIdAndSnapshotDateGreaterThanEqualOrderBySnapshotDateAsc(eq("SQ"), any()))
                 .thenReturn(List.of(snap("2026-12-15", 1, 0)));
-        assertThrows(ResponseStatusException.class, () -> service.card("SQ", "horas", false, TODAY, null, null, null));
-        assertEquals(10.0, service.card("SQ", "horas", true, TODAY, null, null, null).valor());
-        assertThrows(ResponseStatusException.class, () -> service.card("SQ", "xyz", true, TODAY, null, null, null));
+        assertThrows(ResponseStatusException.class, () -> service.card("SQ", "horas", false, TODAY, null, null, null, null));
+        assertEquals(10.0, service.card("SQ", "horas", true, TODAY, null, null, null, null).valor());
+        assertThrows(ResponseStatusException.class, () -> service.card("SQ", "xyz", true, TODAY, null, null, null, null));
     }
 
     @Test
@@ -110,12 +142,12 @@ class SquadResumoServiceTest {
     void changes() {
         when(repo.findBySquadIdAndSnapshotDateGreaterThanEqualOrderBySnapshotDateAsc(eq("SQ"), any()))
                 .thenReturn(List.of(snap("2026-12-14", 9, 1), snap("2026-12-15", 12, 1)));
-        var member = service.mudancas("SQ", false, TODAY, null);
+        var member = service.mudancas("SQ", false, TODAY, null, null);
         assertTrue(member.itens().stream().noneMatch(i -> i.rotulo().contains("Horas")));
-        assertTrue(service.mudancas("SQ", true, TODAY, null).itens().stream().anyMatch(i -> i.rotulo().contains("Horas")));
+        assertTrue(service.mudancas("SQ", true, TODAY, null, null).itens().stream().anyMatch(i -> i.rotulo().contains("Horas")));
         when(repo.findBySquadIdAndSnapshotDateGreaterThanEqualOrderBySnapshotDateAsc(eq("SQ"), any()))
                 .thenReturn(List.of(snap("2026-12-15", 12, 1)));
-        assertEquals("sem-dado", service.mudancas("SQ", true, TODAY, null).estado());
+        assertEquals("sem-dado", service.mudancas("SQ", true, TODAY, null, null).estado());
     }
 
     @Test

@@ -47,10 +47,15 @@ public class SquadResumoController {
         return squad == null ? null : resumo.sprintDays(squad).orElse(null);
     }
 
+    private LocalDate sprintStart(String squadId) {
+        Squad squad = squadService.getSquad(squadId).orElse(null);
+        return squad == null ? null : resumo.sprintStart(squad).orElse(null);
+    }
+
     @GetMapping("/cartoes/mudou-ontem")
     public SquadResumoService.Card mudou(@PathVariable String squadId, HttpServletRequest request) {
         Caller c = caller(squadId, request);
-        return resumo.mudancas(squadId, c.leadership(), LocalDate.now(ZONE), sprintDays(squadId));
+        return resumo.mudancas(squadId, c.leadership(), LocalDate.now(ZONE), sprintDays(squadId), sprintStart(squadId));
     }
 
     @GetMapping("/cartoes/{cardId}")
@@ -66,7 +71,7 @@ public class SquadResumoController {
                 owner = mine.path("dono").asText(null);
             }
         }
-        return resumo.card(squadId, cardId, c.leadership(), LocalDate.now(ZONE), sprintDays(squadId), goal, owner);
+        return resumo.card(squadId, cardId, c.leadership(), LocalDate.now(ZONE), sprintDays(squadId), sprintStart(squadId), goal, owner);
     }
 
     @GetMapping("/fora-hoje")

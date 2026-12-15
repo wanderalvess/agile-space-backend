@@ -80,7 +80,7 @@ public class SquadResumoService {
     /**
      * @param goal meta guardada para o cartão (só liderança recebe); {@code null} sem meta
      */
-    public Card card(String squadId, String cardId, boolean leadership, LocalDate today, Integer sprintDays, Double goal, String owner) {
+    public Card card(String squadId, String cardId, boolean leadership, LocalDate today, Integer sprintDays, LocalDate sprintStart, Double goal, String owner) {
         Def def = CATALOG.get(cardId);
         if (def == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Cartão desconhecido.");
         if (def.soLideranca() && !leadership) {
@@ -88,11 +88,19 @@ public class SquadResumoService {
         }
         List<SquadDailySnapshot> series = snapshots
                 .findBySquadIdAndSnapshotDateGreaterThanEqualOrderBySnapshotDateAsc(squadId, today.minusDays(60).toString());
-        return compute(def, series, today, sprintDays, leadership ? goal : null, leadership ? owner : null);
+        return compute(def, series, today, sprintDays, sprintStart, leadership ? goal : null, leadership ? owner : null);
     }
 
     /** Conta pura (testável): {@code sprintDays} é o tamanho da sprint em dias corridos, ou {@code null} se não há plano. */
     static Card compute(Def def, List<SquadDailySnapshot> series, LocalDate today, Integer sprintDays, Double goal, String owner) {
+        return compute(def, series, today, sprintDays, null, goal, owner);
+    }
+
+    /**
+     * {@code sprintStart} (quando conhecido) impede que "vs. dia anterior" atravesse a virada de sprint: um retrato
+     * de antes do início, ou de outra sprint, não é o dia anterior desta. Sem retrato anterior na sprint, fica sem dado.
+     */
+    static Card compute(Def def, List<SquadDailySnapshot> series, LocalDate today, Integer sprintDays, LocalDate sprintStart, Double goal, String owner) {
         SquadDailySnapshot current = null;
         int idx = -1;
         for (int i = 0; i < series.size(); i++) {
@@ -112,7 +120,9 @@ public class SquadResumoService {
 
         Double prev = null;
         for (int i = idx - 1; i >= 0; i--) {
-            Double v = def.read().apply(series.get(i));
+            SquadDailySnapshot before = series.get(i);
+            if (outraSprint(before, current, sprintStart, curDate)) break;
+            Double v = def.read().apply(before);
             if (v != null) {
                 prev = v;
                 break;
@@ -141,6 +151,14 @@ public class SquadResumoService {
         return new Card(def.id(), def.titulo(), OK, value, def.unidade(), janela,
                 conclusao(def, value, dOntem, dSprint, curDate.equals(today) ? null : curDate),
                 new Variacao(dOntem, dSprint), meta, List.of());
+    }
+
+    private static boolean outraSprint(SquadDailySnapshot before, SquadDailySnapshot current, LocalDate sprintStart, LocalDate curDate) {
+        String a = before.getSprintId();
+        String b = current.getSprintId();
+        if (a != null && b != null && !a.equals(b)) return true;
+        LocalDate d = parse(before.getSnapshotDate());
+        return sprintStart != null && d != null && !curDate.isBefore(sprintStart) && d.isBefore(sprintStart);
     }
 
     /** Verde dentro da meta; amarelo até 20% (maior melhor) ou 25% (menor melhor, no mínimo 1) fora; vermelho além. */
@@ -185,13 +203,13 @@ public class SquadResumoService {
     }
 
     /** "O que mudou desde ontem": uma linha por indicador do catálogo, sem as horas para quem não é liderança. */
-    public Card mudancas(String squadId, boolean leadership, LocalDate today, Integer sprintDays) {
+    public Card mudancas(String squadId, boolean leadership, LocalDate today, Integer sprintDays, LocalDate sprintStart) {
         List<SquadDailySnapshot> series = snapshots
                 .findBySquadIdAndSnapshotDateGreaterThanEqualOrderBySnapshotDateAsc(squadId, today.minusDays(60).toString());
         List<Item> itens = new ArrayList<>();
         for (Def def : CATALOG.values()) {
             if (def.soLideranca() && !leadership) continue;
-            Card c = compute(def, series, today, sprintDays, null, null);
+            Card c = compute(def, series, today, sprintDays, sprintStart, null, null);
             if (SEM_DADO.equals(c.estado()) || c.variacao().ontem() == null) continue;
             itens.add(new Item(def.titulo(), c.valor(), c.variacao().ontem()));
         }
@@ -221,6 +239,11 @@ public class SquadResumoService {
             }
         }
         return new Ausencias(today.toString(), feriado, out);
+    }
+
+    /** Início da sprint ativa, para o "dia anterior" não atravessar a virada de sprint. */
+    public Optional<LocalDate> sprintStart(Squad squad) {
+        return calendarService.sprintDates(squad).map(SquadCalendarService.SprintDates::start);
     }
 
     /** Tamanho da sprint ativa em dias corridos, para achar "o mesmo dia da sprint anterior". */
