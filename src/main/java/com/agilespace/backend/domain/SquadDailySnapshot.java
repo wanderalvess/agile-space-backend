@@ -44,4 +44,20 @@ public class SquadDailySnapshot {
 
     @Column(name = "synced_at")
     private String syncedAt;
+
+    // V114, cockpit da sprint: a foto do dia em horas (mesma base de estimativa do rollup) e os impedimentos.
+    @Column(name = "sprint_id")
+    private String sprintId;
+
+    @Column(name = "scope_estimate_sec")
+    private Long scopeEstimateSec;
+
+    @Column(name = "done_estimate_sec")
+    private Long doneEstimateSec;
+
+    @Column(name = "remaining_sec")
+    private Long remainingSec;
+
+    @Column(name = "flagged_issues")
+    private Integer flaggedIssues;
 }

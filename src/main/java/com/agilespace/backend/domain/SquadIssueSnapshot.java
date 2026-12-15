@@ -160,6 +160,14 @@ public class SquadIssueSnapshot {
     @Column(name = "own_remaining_sec")
     private Long ownRemainingSec;
 
+    /** Flag do Jira (impedimento) ligada no item. Null = ainda não sincronizado com o campo (V114). */
+    @Column(name = "flagged")
+    private Boolean flagged;
+
+    /** Chaves dos itens ainda abertos que bloqueiam este ("is blocked by"), separadas por vírgula (V114). */
+    @Column(name = "blocked_by", columnDefinition = "text")
+    private String blockedBy;
+
     @Builder.Default
     @Column(name = "in_planner_backlog", nullable = false)
     private boolean inPlannerBacklog = false;

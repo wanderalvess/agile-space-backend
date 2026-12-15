@@ -63,7 +63,9 @@ public class SquadSyncService {
             "customfield_10005", "customfield_10008", "customfield_10007",
             "customfield_10010", "customfield_10020", "customfield_10016",
             "customfield_10100", "customfield_10101", "customfield_10004",
-            "subtasks", "resolutiondate"
+            "subtasks", "resolutiondate",
+            // Cockpit (V114): "is blocked by". A Flag é um customfield que varia por instância: ver flaggedFieldId.
+            "issuelinks"
     );
     private static final List<String> SQUAD_SYNC_FIELDS_WITH_WORKLOG =
             concat(SQUAD_SYNC_FIELDS_BASE, "worklog");
@@ -83,6 +85,18 @@ public class SquadSyncService {
     private final UserJiraConfigRepository userJiraConfigRepository;
     private final ObjectMapper objectMapper;
     private final JiraDateFieldResolver dateFieldResolver;
+
+    /** Cockpit da sprint (V114). Por setter para não mudar o construtor usado nos testes; null = não grava. */
+    private SquadCockpitStore cockpitStore;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCockpitStore(SquadCockpitStore cockpitStore) {
+        this.cockpitStore = cockpitStore;
+    }
+
+    /** Id do campo "Flagged" por domínio do Jira, descoberto uma vez a cada 6 h ("" = a instância não tem). */
+    private final Map<String, String> flaggedFieldByDomain = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, Instant> flaggedFieldCheckedAt = new java.util.concurrent.ConcurrentHashMap<>();
 
     private static List<String> concat(List<String> base, String extra) {
         List<String> out = new ArrayList<>(base);
@@ -143,11 +157,13 @@ public class SquadSyncService {
         List<String> fields = sprintFieldConfigured ? concat(baseFields, config.getSprintFieldId()) : baseFields;
         JiraDateFieldResolver.IdPair dateIds = resolveDateFieldIds(config, creds);
         fields = withDateFields(fields, dateIds);
+        String flaggedFieldId = flaggedFieldId(creds.domain(), creds.token());
+        if (!isBlank(flaggedFieldId)) fields = concat(fields, flaggedFieldId);
 
         String deltaJql = isFull ? config.getSyncJql()
                 : "(" + config.getSyncJql() + ") AND updated >= \"" + formatForJql(subtractMinutesToIso(config.getLastSyncAt(), 2)) + "\"";
 
-        FetchResult fetched = fetchAllIssues(creds.domain(), creds.token(), deltaJql, fields, config.getSprintFieldId(), isFull, dateIds);
+        FetchResult fetched = fetchAllIssues(creds.domain(), creds.token(), deltaJql, fields, config.getSprintFieldId(), isFull, dateIds, flaggedFieldId);
         List<ParsedJiraIssue> issues = fetched.issues();
         boolean truncated = fetched.truncated();
 
@@ -167,7 +183,7 @@ public class SquadSyncService {
         if (!isFull && !isBlank(config.getActiveSprintId())
                 && !effectiveSprintId.equals(config.getActiveSprintId()) && !UNMAPPED_SPRINT_ID.equals(effectiveSprintId)) {
             isFull = true;
-            FetchResult full = fetchAllIssues(creds.domain(), creds.token(), config.getSyncJql(), fields, config.getSprintFieldId(), true, dateIds);
+            FetchResult full = fetchAllIssues(creds.domain(), creds.token(), config.getSyncJql(), fields, config.getSprintFieldId(), true, dateIds, flaggedFieldId);
             issues = full.issues();
             truncated = truncated || full.truncated();
             mapped = mapIssuesToSnapshots(issues, syncedAt);
@@ -206,6 +222,15 @@ public class SquadSyncService {
             runMigrationSafetyCheck(squadId, snapshots);
         }
 
+        // Cockpit (V114). Só o sync completo traz o changelog; o delta não tem o que gravar aqui.
+        if (isFull) saveTransitions(squadId, issues);
+        // A virada de sprint: guarda o que ficou aberto na que fechou ANTES do loop, que regrava os itens que
+        // passaram para a sprint nova e apagaria o status que eles tinham no fechamento.
+        if (isFull && !isBlank(config.getActiveSprintId()) && !UNMAPPED_SPRINT_ID.equals(config.getActiveSprintId())
+                && !config.getActiveSprintId().equals(effectiveSprintId)) {
+            saveCloseItems(squadId, config.getActiveSprintId());
+        }
+
         Map<String, ParsedJiraIssue> issuesByKey = issues.stream().collect(Collectors.toMap(ParsedJiraIssue::key, i -> i, (a, b) -> a));
         Map<String, List<SquadIssueSnapshot>> groups = snapshots.stream()
                 .collect(Collectors.groupingBy(SquadIssueSnapshot::getSprintId, LinkedHashMap::new, Collectors.toList()));
@@ -213,6 +238,7 @@ public class SquadSyncService {
         List<ObjectNode> sprintHistory = loadSprintHistory(config);
         int totalIssueCountForActiveSprint = 0;
         SquadMetricsRollup rollupForActiveSprint = null;
+        List<SquadIssueSnapshot> mergedForActiveSprint = List.of();
         List<SquadMemberMetric> memberMetricsForActiveSprint = new ArrayList<>();
 
         for (Map.Entry<String, List<SquadIssueSnapshot>> entry : groups.entrySet()) {
@@ -242,6 +268,7 @@ public class SquadSyncService {
 
             if (sprintId.equals(effectiveSprintId)) {
                 rollupForActiveSprint = rollupForGroup;
+                mergedForActiveSprint = mergedSnapshots;
                 totalIssueCountForActiveSprint = mergedSnapshots.size();
                 if (rankingEnabled) {
                     int workdays = sprintWorkdays > 0 ? sprintWorkdays : SPRINT_WORKDAYS_ASSUMED;
@@ -264,6 +291,11 @@ public class SquadSyncService {
                     .totalIssues(rollupForActiveSprint.getTotalIssues()).doneIssues(rollupForActiveSprint.getDoneIssues())
                     .inProgressIssues(rollupForActiveSprint.getInProgressIssues()).bugIssues(rollupForActiveSprint.getBugIssues())
                     .staleIssues(rollupForActiveSprint.getStaleIssues()).loggedSec(rollupForActiveSprint.getLoggedTotalSec())
+                    .sprintId(effectiveSprintId)
+                    .scopeEstimateSec(rollupForActiveSprint.getEstimateTotalSec())
+                    .doneEstimateSec(doneEstimateSec(mergedForActiveSprint))
+                    .remainingSec(rollupForActiveSprint.getRemainingTotalSec())
+                    .flaggedIssues(impededCount(mergedForActiveSprint))
                     .syncedAt(syncedAt).build()));
         }
 
@@ -301,10 +333,13 @@ public class SquadSyncService {
                         .matcher(config.getSyncJql()).replaceFirst("sprint = " + Matcher.quoteReplacement(targetSprintId))
                 : "project = " + config.getJiraProjectKey() + " AND sprint = " + targetSprintId;
 
-        FetchResult fetched = fetchAllIssues(creds.domain(), creds.token(), targetJql, fields, config.getSprintFieldId(), true, dateIds);
+        String flaggedFieldId = flaggedFieldId(creds.domain(), creds.token());
+        if (!isBlank(flaggedFieldId)) fields = concat(fields, flaggedFieldId);
+        FetchResult fetched = fetchAllIssues(creds.domain(), creds.token(), targetJql, fields, config.getSprintFieldId(), true, dateIds, flaggedFieldId);
         if (fetched.truncated()) {
             log.warn("[squad:{}] forceResyncSprint truncado no teto de páginas — pode haver issues fora do escopo sincronizado.", squadId);
         }
+        saveTransitions(squadId, fetched.issues());
         String syncedAt = Instant.now().toString();
         ParsedSprint sprintInfo = fetchSprintInfo(creds.domain(), creds.token(), targetSprintId);
 
@@ -483,7 +518,9 @@ public class SquadSyncService {
             JsonNode sprintRaw, List<String> subtaskKeys, List<WorklogEntry> worklogs,
             List<ChangelogEntry> changelog,
             // Sprint Planner (V89): ids e estimativa PRÓPRIA (sem aggregate*). Não entram em métrica nenhuma.
-            String typeId, String statusId, Long ownEstimateSec, Long ownRemainingSec
+            String typeId, String statusId, Long ownEstimateSec, Long ownRemainingSec,
+            // Cockpit (V114): Flag do Jira (null = campo desconhecido nesta instância) e bloqueadores abertos.
+            Boolean flagged, String blockedBy
     ) {}
 
     // field usa nomes diferentes conforme o campo do Jira: status manda fromString/toString
@@ -492,7 +529,7 @@ public class SquadSyncService {
     private record ChangelogEntry(Instant created, List<ChangelogItem> items) {}
 
     private FetchResult fetchAllIssues(String domain, String token, String jql, List<String> fields, String sprintFieldId) {
-        return fetchAllIssues(domain, token, jql, fields, sprintFieldId, false, JiraDateFieldResolver.IdPair.NONE);
+        return fetchAllIssues(domain, token, jql, fields, sprintFieldId, false, JiraDateFieldResolver.IdPair.NONE, null);
     }
 
     private JiraDateFieldResolver.IdPair resolveDateFieldIds(Squad config, JiraCreds creds) {
@@ -513,7 +550,7 @@ public class SquadSyncService {
     // time/scope churn (ver buildRollup) — nunca no sync delta. Ver plano de unificação
     // Squad Pulse, Fase 7.
     private FetchResult fetchAllIssues(String domain, String token, String jql, List<String> fields, String sprintFieldId, boolean includeChangelog,
-                                       JiraDateFieldResolver.IdPair dateIds) {
+                                       JiraDateFieldResolver.IdPair dateIds, String flaggedFieldId) {
         List<ParsedJiraIssue> all = new ArrayList<>();
         int total = Integer.MAX_VALUE;
         int startAt = 0;
@@ -540,7 +577,7 @@ public class SquadSyncService {
             }
             total = root.path("total").asInt(0);
             List<ParsedJiraIssue> pageIssues = new ArrayList<>();
-            for (JsonNode issueNode : root.path("issues")) pageIssues.add(parseIssue(issueNode, sprintFieldId, dateIds.start(), dateIds.end()));
+            for (JsonNode issueNode : root.path("issues")) pageIssues.add(parseIssue(issueNode, sprintFieldId, dateIds.start(), dateIds.end(), flaggedFieldId));
             if (pageIssues.isEmpty()) break;
             all.addAll(pageIssues);
             startAt += pageIssues.size();
@@ -555,6 +592,10 @@ public class SquadSyncService {
     }
 
     ParsedJiraIssue parseIssue(JsonNode issueNode, String sprintFieldId, String startFieldId, String endFieldId) {
+        return parseIssue(issueNode, sprintFieldId, startFieldId, endFieldId, null);
+    }
+
+    ParsedJiraIssue parseIssue(JsonNode issueNode, String sprintFieldId, String startFieldId, String endFieldId, String flaggedFieldId) {
         String key = issueNode.path("key").asText("");
         JsonNode fields = issueNode.path("fields");
 
@@ -636,7 +677,120 @@ public class SquadSyncService {
                 updatedAtJira, created, resolutionDate, dueDate, targetStart, targetEnd, datesAreInferred,
                 assigneeId, assigneeName, parentKey, parentTitle, sprintRaw, subtaskKeys, worklogs, changelog,
                 blankToNull(fields.path("issuetype").path("id").asText("")), blankToNull(fields.path("status").path("id").asText("")),
-                ownSeconds(fields, "timeoriginalestimate"), ownSeconds(fields, "timeestimate"));
+                ownSeconds(fields, "timeoriginalestimate"), ownSeconds(fields, "timeestimate"),
+                isFlagged(fields, flaggedFieldId), openBlockers(fields));
+    }
+
+    /** Flag do Jira ligada: o campo vem como lista de opções (["Impediment"]); vazio ou nulo = sem flag. Sem o id, null. */
+    static Boolean isFlagged(JsonNode fields, String flaggedFieldId) {
+        if (isBlank(flaggedFieldId)) return null;
+        JsonNode v = fields.get(flaggedFieldId);
+        if (v == null || v.isNull() || v.isMissingNode()) return false;
+        if (v.isArray()) return !v.isEmpty();
+        if (v.isTextual()) return !v.asText("").isBlank();
+        return v.isObject();
+    }
+
+    /** Itens ainda abertos que bloqueiam este ("is blocked by"), separados por vírgula; null quando nenhum. */
+    static String openBlockers(JsonNode fields) {
+        List<String> keys = new ArrayList<>();
+        for (JsonNode link : fields.path("issuelinks")) {
+            JsonNode blocker = link.path("inwardIssue");
+            if (blocker.isMissingNode() || blocker.isNull()) continue;
+            String typeName = link.path("type").path("name").asText("").toLowerCase(Locale.ROOT);
+            String inward = link.path("type").path("inward").asText("").toLowerCase(Locale.ROOT);
+            boolean blocks = typeName.contains("block") || typeName.contains("bloque")
+                    || inward.contains("block") || inward.contains("bloque");
+            if (!blocks) continue;
+            String cat = blocker.path("fields").path("status").path("statusCategory").path("key").asText("");
+            if ("done".equals(cat)) continue;
+            String k = blocker.path("key").asText("");
+            if (!k.isBlank() && !keys.contains(k)) keys.add(k);
+        }
+        return keys.isEmpty() ? null : String.join(",", keys);
+    }
+
+    /**
+     * Id do campo "Flagged" (impedimento) desta instância do Jira. É um customfield de id variável; descobre
+     * pelo /field uma vez a cada 6 h por domínio. Falha ou campo inexistente: null, e o sync segue sem a flag.
+     */
+    private String flaggedFieldId(String domain, String token) {
+        if (isBlank(domain)) return null;
+        Instant checked = flaggedFieldCheckedAt.get(domain);
+        if (checked != null && Duration.between(checked, Instant.now()).toHours() < 6) {
+            String cached = flaggedFieldByDomain.get(domain);
+            return isBlank(cached) ? null : cached;
+        }
+        String found = null;
+        try {
+            ResponseEntity<String> resp = jiraService.getFields(domain, token);
+            if (resp != null && resp.getStatusCode().is2xxSuccessful() && resp.getBody() != null) {
+                found = findFlaggedFieldId(objectMapper.readTree(resp.getBody()));
+            }
+        } catch (Exception e) {
+            log.warn("[squad] não foi possível descobrir o campo Flagged no Jira: {}", e.getMessage());
+        }
+        flaggedFieldByDomain.put(domain, found == null ? "" : found);
+        flaggedFieldCheckedAt.put(domain, Instant.now());
+        return found;
+    }
+
+    static String findFlaggedFieldId(JsonNode fields) {
+        if (fields == null || !fields.isArray()) return null;
+        for (JsonNode f : fields) {
+            String name = f.path("name").asText("").trim().toLowerCase(Locale.ROOT);
+            String id = f.path("id").asText("");
+            if (!id.isBlank() && f.path("custom").asBoolean(id.startsWith("customfield_"))
+                    && (name.equals("flagged") || name.equals("sinalizado") || name.equals("sinalizador"))) {
+                return id;
+            }
+        }
+        return null;
+    }
+
+    /** Grava as transições de status, sprint e flag que o changelog trouxe. Falha não derruba o sync. */
+    private void saveTransitions(String squadId, List<ParsedJiraIssue> issues) {
+        if (cockpitStore == null || issues == null || issues.isEmpty()) return;
+        try {
+            List<SquadCockpitStore.Transition> out = new ArrayList<>();
+            for (ParsedJiraIssue issue : issues) {
+                for (ChangelogEntry h : issue.changelog()) {
+                    for (ChangelogItem item : h.items()) {
+                        String field = SquadCockpitStore.normalizeField(item.field());
+                        if (field == null) continue;
+                        out.add(new SquadCockpitStore.Transition(issue.key(), field, item.from(), item.to(),
+                                item.fromDisplay(), item.toDisplay(), h.created()));
+                    }
+                }
+            }
+            int n = cockpitStore.saveTransitions(squadId, out);
+            log.info("[squad:{}] cockpit: {} transições lidas, {} novas gravadas", squadId, out.size(), n);
+        } catch (Exception e) {
+            log.warn("[squad:{}] cockpit: falha ao gravar transições: {}", squadId, e.getMessage());
+        }
+    }
+
+    /** Guarda o que estava aberto na sprint que fechou, como estava no último sync. Falha não derruba o sync. */
+    private void saveCloseItems(String squadId, String closedSprintId) {
+        if (cockpitStore == null) return;
+        try {
+            int n = cockpitStore.saveCloseItems(squadId, closedSprintId, Instant.now(), squadService.getIssues(squadId, closedSprintId));
+            log.info("[squad:{}] cockpit: sprint {} fechou com {} itens abertos guardados", squadId, closedSprintId, n);
+        } catch (Exception e) {
+            log.warn("[squad:{}] cockpit: falha ao guardar o fechamento da sprint {}: {}", squadId, closedSprintId, e.getMessage());
+        }
+    }
+
+    /** Estimativa dos itens concluídos, na mesma base do estimateTotalSec do rollup. */
+    static long doneEstimateSec(List<SquadIssueSnapshot> rows) {
+        return rows.stream().filter(s -> "done".equals(s.getStatusCategory()))
+                .mapToLong(s -> s.getEstimateSec() != null ? s.getEstimateSec() : 0).sum();
+    }
+
+    /** Itens abertos com Flag ou bloqueados por outro item aberto. */
+    static int impededCount(List<SquadIssueSnapshot> rows) {
+        return (int) rows.stream().filter(s -> !"done".equals(s.getStatusCategory()))
+                .filter(s -> Boolean.TRUE.equals(s.getFlagged()) || !isBlank(s.getBlockedBy())).count();
     }
 
     private static String blankToNull(String v) {
@@ -840,6 +994,8 @@ public class SquadSyncService {
                 .statusId(issue.statusId())
                 .ownOriginalEstimateSec(issue.ownEstimateSec())
                 .ownRemainingSec(issue.ownRemainingSec())
+                .flagged(issue.flagged())
+                .blockedBy(issue.blockedBy())
                 .syncedAt(syncedAt)
                 .build();
     }
@@ -1305,7 +1461,7 @@ public class SquadSyncService {
         try {
             String jql = "project = " + jiraProjectKey + " AND updated >= \"" + formatForJql(sprintStart.toString())
                     + "\" AND sprint != " + sprintId;
-            FetchResult result = fetchAllIssues(domain, token, jql, fields, null, true, JiraDateFieldResolver.IdPair.NONE);
+            FetchResult result = fetchAllIssues(domain, token, jql, fields, null, true, JiraDateFieldResolver.IdPair.NONE, null);
             int count = 0;
             for (ParsedJiraIssue issue : result.issues()) {
                 for (RawSprintTransition t : sprintFieldTransitions(issue)) {

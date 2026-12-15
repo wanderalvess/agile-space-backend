@@ -1,0 +1,683 @@
+package com.agilespace.backend.service;
+
+import com.agilespace.backend.domain.Squad;
+import com.agilespace.backend.domain.SquadDailySnapshot;
+import com.agilespace.backend.domain.SquadIssueSnapshot;
+import com.agilespace.backend.domain.SquadMember;
+import com.agilespace.backend.domain.SquadWorklogDay;
+import com.agilespace.backend.repository.SquadDailySnapshotRepository;
+import com.agilespace.backend.repository.SquadIssueSnapshotRepository;
+import com.agilespace.backend.repository.SquadMemberRepository;
+import com.agilespace.backend.repository.SquadWorklogDayRepository;
+import com.agilespace.backend.service.SquadCalendarService.Calendar;
+import com.agilespace.backend.service.SquadCockpitStore.CloseItem;
+import com.agilespace.backend.service.SquadCockpitStore.Transition;
+import com.fasterxml.jackson.databind.JsonNode;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Cockpit da sprint: um veredito (saúde), o que fazer agora e os critérios que o sustentam, tudo em horas e por regra
+ * (nenhuma conta usa IA). Sem dado suficiente o critério volta {@code sem-dado} com o motivo, nunca um zero ou um verde
+ * inventado. A conta é pura ({@link #compute}) e testável; o resto só carrega os dados.
+ */
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class SquadCockpitService {
+
+    public static final String OK = "ok";
+    public static final String ATENCAO = "atencao";
+    public static final String CRITICO = "critico";
+    public static final String SEM_DADO = "sem-dado";
+
+    private static final ZoneId ZONE = ZoneId.of("America/Sao_Paulo");
+    private static final DateTimeFormatter JIRA_DATETIME = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSZ");
+    private static final double DEFAULT_CAPACITY = 6.0;
+    private static final int CYCLE_DAYS = 90;
+    private static final int MIN_CYCLE_SAMPLES = 5;
+
+    // Limites propostos (ver o cockpit no canvas); a calibração por squad vem depois de 3 a 5 sprints reais.
+    static final double SPILL_Y = 15, SPILL_R = 35;          // % do escopo previsto para sobrar
+    static final double EARLY_PHASE = 0.30;                  // até aqui a previsão não passa de atenção
+    static final double SCOPE_Y = 10, SCOPE_R = 20;          // % (entrou + saiu) / comprometido
+    static final double HOURS_Y = 85, HOURS_R = 70;          // % lançado / esperado (abaixo de)
+    static final int AGING_Y = 1, AGING_R = 3;               // itens acima do limite da squad
+    static final int BLOCKER_AGE_Y = 2, BLOCKER_AGE_R = 4;   // dias úteis do impedimento mais antigo
+    static final int BLOCKER_COUNT_Y = 3, BLOCKER_COUNT_R = 4;
+    static final double LOAD_HIGH = 120, LOAD_OVER = 150, LOAD_FREE = 60;
+
+    private final SquadService squadService;
+    private final SquadCalendarService calendarService;
+    private final SquadAccessService accessService;
+    private final SquadIssueSnapshotRepository issueRepository;
+    private final SquadDailySnapshotRepository dailyRepository;
+    private final SquadMemberRepository memberRepository;
+    private final SquadWorklogDayRepository worklogRepository;
+    private final SquadCockpitStore store;
+
+    // ---------------------------------------------------------------- resposta
+
+    public record Criterio(String id, String titulo, String estado, Double valor, String unidade, String detalhe,
+                           Double variacaoOntem, String limites) {}
+
+    public record Acao(String texto, String porque, String quem) {}
+
+    public record Saude(String estado, String titulo, List<String> diagnostico, List<Acao> acoes) {}
+
+    public record Impedimento(String chave, String titulo, String responsavel, String motivo, Integer diasUteis, Double horas) {}
+
+    public record Pessoa(String nome, String papel, Double horasLancadas, Double horasEsperadas, Double cargaPercentual,
+                         int emAndamento, String sinal) {}
+
+    public record PontoBurnup(String dia, Double escopoH, Double entregueH) {}
+
+    public record Burnup(List<PontoBurnup> pontos, List<String> diasUteis, Double escopoInicialH, Double projecaoFinalH, String leitura) {}
+
+    public record MudancaEscopo(String dia, String chave, String titulo, String movimento, Double horas) {}
+
+    public record ItemAberto(String chave, String titulo, String responsavel, String statusNoFechamento, String hoje) {}
+
+    public record Fechamento(String sprintId, String fechouEm, List<ItemAberto> itens) {}
+
+    public record Planejamento(String estado, Double entregaMediaH, Double comprometidoSobreMediaPercentual,
+                               Double previsibilidadePercentual, int sprintsConsideradas, String detalhe) {}
+
+    public record Cockpit(String squadId, String sprintId, String sprintNome, String inicio, String fim, int diaUtilAtual,
+                          int diasUteisTotal, boolean lideranca, Saude saude, List<Criterio> criterios,
+                          List<Impedimento> impedimentos, List<Pessoa> pessoas, Burnup burnup,
+                          List<MudancaEscopo> mudancas, Fechamento fechamentoAnterior, Planejamento planejamento,
+                          String geradoEm) {}
+
+    // ----------------------------------------------------------------- entradas da conta pura
+
+    record Inputs(String squadId, String sprintId, String sprintNome, LocalDate today, LocalDate sprintStart, LocalDate sprintEnd,
+                  Calendar calendar, List<SquadIssueSnapshot> issues, List<Transition> transitions, boolean hasHistory,
+                  List<SquadDailySnapshot> daily, List<SquadMember> roster, double defaultCapacity,
+                  List<SquadWorklogDay> worklogs, List<CloseItem> closeItems, Map<String, SquadIssueSnapshot> byKey,
+                  List<SquadIssueSnapshot> allIssues, boolean leadership) {}
+
+    // ----------------------------------------------------------------- carregar
+
+    public Cockpit load(String squadId, String userId, String role, LocalDate today) {
+        Squad squad = squadService.getSquad(squadId)
+                .orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.NOT_FOUND, "Squad sem configuração."));
+        boolean leadership = accessService.isSquadLeadership(squadId, userId, role);
+        String sprintId = squad.getActiveSprintId();
+
+        LocalDate start = null, end = null;
+        String sprintNome = null;
+        var plan = calendarService.sprintDates(squad);
+        if (plan.isPresent()) {
+            start = plan.get().start();
+            end = plan.get().end();
+        }
+        JsonNode hist = squad.getSprintHistory();
+        if (hist != null && hist.isArray() && sprintId != null) {
+            for (JsonNode h : hist) {
+                if (!sprintId.equals(h.path("sprintId").asText(""))) continue;
+                sprintNome = h.path("sprintName").asText(null);
+                if (start == null) start = dateOf(h.path("sprintStart").asText(null));
+                if (end == null) end = dateOf(h.path("sprintEnd").asText(null));
+            }
+        }
+
+        List<SquadIssueSnapshot> issues = sprintId == null ? List.of() : nullSafe(squadService.getIssues(squadId, sprintId));
+        List<SquadIssueSnapshot> all = nullSafe(issueRepository.findBySquadId(squadId));
+        Map<String, SquadIssueSnapshot> byKey = new HashMap<>();
+        for (SquadIssueSnapshot s : all) byKey.putIfAbsent(s.getJiraKey(), s);
+        for (SquadIssueSnapshot s : issues) byKey.put(s.getJiraKey(), s);
+
+        LocalDate from = start != null ? start : today.minusDays(14);
+        LocalDate to = end != null ? end : today;
+        Calendar cal = calendarService.forSquad(squadId, from, to);
+        Instant since = today.minusDays(CYCLE_DAYS).atStartOfDay(ZONE).toInstant();
+        List<Transition> transitions = store.transitionsSince(squadId, since);
+        boolean hasHistory = store.countTransitions(squadId) > 0;
+        List<SquadDailySnapshot> daily = nullSafe(dailyRepository
+                .findBySquadIdAndSnapshotDateGreaterThanEqualOrderBySnapshotDateAsc(squadId, today.minusDays(180).toString()));
+        List<SquadMember> roster = leadership ? hoursRoster(squadId) : List.of();
+        List<SquadWorklogDay> worklogs = leadership ? nullSafe(worklogRepository.findBySquadIdAndWorkDayBetween(squadId, from, to)) : List.of();
+        double defCap = squad.getDefaultDailyCapacityHours() != null ? squad.getDefaultDailyCapacityHours() : DEFAULT_CAPACITY;
+
+        Inputs in = new Inputs(squadId, sprintId, sprintNome, today, start, end, cal, issues, transitions, hasHistory, daily,
+                roster, defCap, worklogs, store.latestCloseItems(squadId), byKey, all, leadership);
+        return compute(in);
+    }
+
+    private List<SquadMember> hoursRoster(String squadId) {
+        List<SquadMember> out = new ArrayList<>();
+        for (SquadMember m : nullSafe(memberRepository.findBySquadIdOrderByDisplayNameAsc(squadId))) {
+            String acc = m.getJiraAccountId() == null ? "" : m.getJiraAccountId();
+            if (acc.isBlank() || PersonIdentity.isSyntheticId(acc.toLowerCase(Locale.ROOT))) continue;
+            // Quem não aponta horas em tarefa (PL, PO, SME, AM) não entra: a carga e as horas deles não dizem nada.
+            if (SquadHoursService.NAO_LANCAM_HORAS.contains(RoleNames.canonical(m.getRole()))) continue;
+            out.add(m);
+        }
+        return out;
+    }
+
+    // ----------------------------------------------------------------- conta pura
+
+    static Cockpit compute(Inputs in) {
+        List<LocalDate> days = sprintDays(in);
+        int total = days.size();
+        int elapsed = (int) days.stream().filter(d -> !d.isAfter(in.today())).count();
+        int remaining = Math.max(0, total - elapsed);
+
+        double scopeH = hours(sum(in.issues(), SquadIssueSnapshot::getEstimateSec, false));
+        double doneH = hours(sum(in.issues(), SquadIssueSnapshot::getEstimateSec, true));
+
+        Criterio previsao = previsao(in, scopeH, doneH, elapsed, total);
+        List<Impedimento> imp = impedimentos(in);
+        Criterio impedimentos = criterioImpedimentos(in, imp);
+        ScopeChange change = scopeChange(in, scopeH);
+        Criterio escopo = criterioEscopo(in, change, scopeH);
+        Hours horas = horas(in, days);
+        Criterio criterioHoras = criterioHoras(in, horas);
+        Aging aging = aging(in);
+        Criterio criterioAging = criterioAging(aging);
+
+        List<Criterio> criterios = new ArrayList<>(List.of(previsao, impedimentos, escopo));
+        if (in.leadership()) criterios.add(criterioHoras);
+        criterios.add(criterioAging);
+
+        List<Pessoa> pessoas = in.leadership() ? pessoas(in, days, elapsed) : List.of();
+        Saude saude = saude(criterios, previsao, imp, pessoas, aging, in);
+
+        return new Cockpit(in.squadId(), in.sprintId(), in.sprintNome(),
+                in.sprintStart() == null ? null : in.sprintStart().toString(),
+                in.sprintEnd() == null ? null : in.sprintEnd().toString(),
+                elapsed, total, in.leadership(), saude, criterios, imp, pessoas,
+                burnup(in, days, scopeH, doneH, elapsed, remaining), change.itens(), fechamento(in), planejamento(in, scopeH),
+                Instant.now().toString());
+    }
+
+    // ---- dias da sprint
+
+    static List<LocalDate> sprintDays(Inputs in) {
+        if (in.sprintStart() == null || in.sprintEnd() == null) return List.of();
+        return SquadCalendarService.workingDays(in.sprintStart(), in.sprintEnd(), in.calendar());
+    }
+
+    // ---- 1) previsão de entrega
+
+    /** Quanto do escopo sobra no ritmo de hoje: escopo - (entregue + ritmo × dias que faltam), em horas. */
+    static double spillHours(double scopeH, double doneH, int elapsed, int remaining) {
+        if (elapsed <= 0) return 0;
+        double pace = doneH / elapsed;
+        return Math.max(0, scopeH - (doneH + pace * remaining));
+    }
+
+    static Criterio previsao(Inputs in, double scopeH, double doneH, int elapsed, int total) {
+        String limites = "até " + (int) SPILL_Y + "% no rumo · acima de " + (int) SPILL_R + "% crítico";
+        if (total == 0 || scopeH <= 0) {
+            return new Criterio("previsao", "Previsão de entrega", SEM_DADO, null, "h",
+                    total == 0 ? "A sprint ainda não tem datas conhecidas." : "Os itens da sprint não têm estimativa.", null, limites);
+        }
+        int remaining = Math.max(0, total - elapsed);
+        double spill = spillHours(scopeH, doneH, elapsed, remaining);
+        double pct = scopeH == 0 ? 0 : spill * 100 / scopeH;
+        String estado = pct <= SPILL_Y ? OK : pct <= SPILL_R ? ATENCAO : CRITICO;
+        if ((double) elapsed / total < EARLY_PHASE && CRITICO.equals(estado)) estado = ATENCAO;
+
+        Double variacao = null;
+        SquadDailySnapshot prev = previousSnapshot(in);
+        if (prev != null && prev.getScopeEstimateSec() != null && prev.getDoneEstimateSec() != null) {
+            LocalDate pd = dateOf(prev.getSnapshotDate());
+            if (pd != null) {
+                int e0 = (int) sprintDays(in).stream().filter(d -> !d.isAfter(pd)).count();
+                variacao = round1(spill - spillHours(hours(prev.getScopeEstimateSec()), hours(prev.getDoneEstimateSec()), e0, Math.max(0, total - e0)));
+            }
+        }
+        String detalhe = spill <= 0 ? "No ritmo de hoje o escopo cabe na sprint."
+                : "No ritmo de hoje (" + fmt(doneH / Math.max(1, elapsed)) + " h por dia útil), " + fmt(spill)
+                + " h ficam para a próxima sprint, " + Math.round(pct) + "% do escopo.";
+        return new Criterio("previsao", "Previsão de entrega", estado, round1(spill), "h", detalhe, variacao, limites);
+    }
+
+    private static SquadDailySnapshot previousSnapshot(Inputs in) {
+        SquadDailySnapshot best = null;
+        for (SquadDailySnapshot s : in.daily()) {
+            LocalDate d = dateOf(s.getSnapshotDate());
+            if (d == null || !d.isBefore(in.today())) continue;
+            if (in.sprintId() != null && s.getSprintId() != null && !in.sprintId().equals(s.getSprintId())) continue;
+            best = s;
+        }
+        return best;
+    }
+
+    // ---- 2) impedimentos
+
+    static List<Impedimento> impedimentos(Inputs in) {
+        Map<String, Instant> flaggedSince = new HashMap<>();
+        for (Transition t : in.transitions()) {
+            if (!SquadCockpitStore.FIELD_FLAGGED.equals(t.field())) continue;
+            boolean on = t.toDisplay() != null && !t.toDisplay().isBlank();
+            if (on) flaggedSince.put(t.jiraKey(), t.changedAt());
+            else flaggedSince.remove(t.jiraKey());
+        }
+        List<Impedimento> out = new ArrayList<>();
+        for (SquadIssueSnapshot s : in.issues()) {
+            if ("done".equals(s.getStatusCategory())) continue;
+            boolean flagged = Boolean.TRUE.equals(s.getFlagged());
+            boolean blocked = s.getBlockedBy() != null && !s.getBlockedBy().isBlank();
+            if (!flagged && !blocked) continue;
+            Instant since = flaggedSince.get(s.getJiraKey());
+            Integer age = since == null ? null : workingDaysSince(in, since);
+            String motivo = flagged && blocked ? "Sinalizado no Jira e bloqueado por " + s.getBlockedBy()
+                    : flagged ? "Sinalizado como impedimento no Jira" : "Bloqueado por " + s.getBlockedBy();
+            out.add(new Impedimento(s.getJiraKey(), s.getTitle(), s.getAssigneeName(), motivo, age,
+                    s.getEstimateSec() == null ? null : hours(s.getEstimateSec())));
+        }
+        out.sort(Comparator.comparing((Impedimento i) -> i.diasUteis() == null ? -1 : i.diasUteis()).reversed());
+        return out;
+    }
+
+    static Criterio criterioImpedimentos(Inputs in, List<Impedimento> imp) {
+        String limites = "até 1 dia útil no rumo · " + BLOCKER_AGE_R + " ou mais crítico";
+        boolean known = in.issues().stream().anyMatch(s -> s.getFlagged() != null);
+        if (!known && imp.isEmpty()) {
+            return new Criterio("impedimentos", "Impedimentos", SEM_DADO, null, "itens",
+                    "O Jira desta squad ainda não trouxe a Flag de impedimento: o próximo sync completo preenche.", null, limites);
+        }
+        int oldest = imp.stream().map(Impedimento::diasUteis).filter(java.util.Objects::nonNull).max(Integer::compare).orElse(0);
+        String estado = imp.isEmpty() ? OK
+                : (oldest >= BLOCKER_AGE_R || imp.size() >= BLOCKER_COUNT_R) ? CRITICO
+                : (oldest >= BLOCKER_AGE_Y || imp.size() >= BLOCKER_COUNT_Y) ? ATENCAO : OK;
+        Double variacao = null;
+        SquadDailySnapshot prev = previousSnapshot(in);
+        if (prev != null && prev.getFlaggedIssues() != null) variacao = (double) (imp.size() - prev.getFlaggedIssues());
+        String detalhe = imp.isEmpty() ? "Nenhum item impedido."
+                : imp.size() + (imp.size() == 1 ? " item impedido" : " itens impedidos")
+                + (oldest > 0 ? ", o mais antigo há " + oldest + " dia(s) útil(eis)." : ".");
+        return new Criterio("impedimentos", "Impedimentos", estado, (double) imp.size(), "itens", detalhe, variacao, limites);
+    }
+
+    // ---- 3) mudança de escopo
+
+    record ScopeChange(double addedH, double removedH, List<MudancaEscopo> itens, boolean hasHistory) {}
+
+    static ScopeChange scopeChange(Inputs in, double scopeH) {
+        List<MudancaEscopo> out = new ArrayList<>();
+        double added = 0, removed = 0;
+        if (in.sprintId() == null || in.sprintStart() == null) return new ScopeChange(0, 0, out, in.hasHistory());
+        Instant start = in.sprintStart().atStartOfDay(ZONE).toInstant();
+        for (Transition t : in.transitions()) {
+            if (!SquadCockpitStore.FIELD_SPRINT.equals(t.field()) || t.changedAt().isBefore(start)) continue;
+            boolean entered = containsId(t.toValue(), in.sprintId()) && !containsId(t.fromValue(), in.sprintId());
+            boolean left = containsId(t.fromValue(), in.sprintId()) && !containsId(t.toValue(), in.sprintId());
+            if (!entered && !left) continue;
+            SquadIssueSnapshot s = in.byKey().get(t.jiraKey());
+            double h = s == null || s.getEstimateSec() == null ? 0 : hours(s.getEstimateSec());
+            if (entered) added += h; else removed += h;
+            out.add(new MudancaEscopo(t.changedAt().atZone(ZONE).toLocalDate().toString(), t.jiraKey(),
+                    s == null ? null : s.getTitle(), entered ? "entrou" : "saiu", entered ? round1(h) : round1(-h)));
+        }
+        return new ScopeChange(round1(added), round1(removed), out, in.hasHistory());
+    }
+
+    static Criterio criterioEscopo(Inputs in, ScopeChange c, double scopeH) {
+        String limites = "até " + (int) SCOPE_Y + "% no rumo · acima de " + (int) SCOPE_R + "% crítico";
+        if (!c.hasHistory()) {
+            return new Criterio("escopo", "Mudança de escopo", SEM_DADO, null, "%",
+                    "O histórico de entradas e saídas da sprint começa no primeiro sync completo depois desta atualização.", null, limites);
+        }
+        double committed = scopeH - c.addedH() + c.removedH();
+        if (committed <= 0) {
+            return new Criterio("escopo", "Mudança de escopo", SEM_DADO, null, "%", "Sem estimativa no comprometido inicial.", null, limites);
+        }
+        double pct = (c.addedH() + c.removedH()) * 100 / committed;
+        String estado = pct <= SCOPE_Y ? OK : pct <= SCOPE_R ? ATENCAO : CRITICO;
+        String detalhe = "Entraram " + fmt(c.addedH()) + " h e saíram " + fmt(c.removedH()) + " h depois do início.";
+        return new Criterio("escopo", "Mudança de escopo", estado, round1(pct), "%", detalhe, null, limites);
+    }
+
+    // ---- 4) horas lançadas (só liderança)
+
+    record Hours(double logged, double expected, boolean ok) {}
+
+    static Hours horas(Inputs in, List<LocalDate> days) {
+        if (!in.leadership() || in.roster().isEmpty() || days.isEmpty()) return new Hours(0, 0, false);
+        Set<String> ids = new HashSet<>();
+        for (SquadMember m : in.roster()) ids.add(m.getJiraAccountId().toLowerCase(Locale.ROOT));
+        double logged = 0;
+        for (SquadWorklogDay w : in.worklogs()) {
+            if (w.getAuthorId() == null || !ids.contains(w.getAuthorId().toLowerCase(Locale.ROOT))) continue;
+            if (w.getWorkDay() == null || w.getWorkDay().isAfter(in.today())) continue;
+            if (in.sprintStart() != null && w.getWorkDay().isBefore(in.sprintStart())) continue;
+            logged += w.getSeconds() / 3600.0;
+        }
+        double expected = 0;
+        for (SquadMember m : in.roster()) expected += expectedHours(in, m, days, in.today());
+        return new Hours(logged, expected, expected > 0);
+    }
+
+    private static double expectedHours(Inputs in, SquadMember m, List<LocalDate> days, LocalDate upTo) {
+        double cap = m.getCapacityHoursPerDay() != null ? m.getCapacityHoursPerDay() : in.defaultCapacity();
+        String acc = m.getJiraAccountId().toLowerCase(Locale.ROOT);
+        int n = 0;
+        for (LocalDate d : days) if (!d.isAfter(upTo) && !in.calendar().isAbsent(acc, d)) n++;
+        return cap * n;
+    }
+
+    static Criterio criterioHoras(Inputs in, Hours h) {
+        String limites = (int) HOURS_Y + "% ou mais no rumo · abaixo de " + (int) HOURS_R + "% crítico";
+        if (!h.ok()) {
+            return new Criterio("horas", "Horas lançadas", SEM_DADO, null, "%", "Sem capacidade ou sem horas lidas do Jira para a squad.", null, limites);
+        }
+        double pct = h.logged() * 100 / h.expected();
+        String estado = pct >= HOURS_Y ? OK : pct >= HOURS_R ? ATENCAO : CRITICO;
+        return new Criterio("horas", "Horas lançadas", estado, round1(pct), "%",
+                fmt(h.logged()) + " de " + fmt(h.expected()) + " h esperadas até hoje, já sem folgas e feriados.", null, limites);
+    }
+
+    // ---- 5) itens parados além do normal
+
+    record Aging(Double sleDays, List<SquadIssueSnapshot> over, Map<String, Integer> ageByKey) {}
+
+    static Aging aging(Inputs in) {
+        Map<String, Instant> firstStart = new HashMap<>();
+        Map<String, Instant> lastStatusChange = new HashMap<>();
+        for (Transition t : in.transitions()) {
+            if (!SquadCockpitStore.FIELD_STATUS.equals(t.field())) continue;
+            firstStart.putIfAbsent(t.jiraKey(), t.changedAt());
+            lastStatusChange.put(t.jiraKey(), t.changedAt());
+        }
+        // Limite da squad: p85 do tempo entre o primeiro movimento e a conclusão, dos concluídos nos últimos 90 dias.
+        List<Double> cycle = new ArrayList<>();
+        Instant cutoff = in.today().minusDays(CYCLE_DAYS).atStartOfDay(ZONE).toInstant();
+        for (SquadIssueSnapshot s : in.allIssues()) {
+            if (!"done".equals(s.getStatusCategory())) continue;
+            Instant end = instantOf(s.getResolutionDate());
+            Instant start = firstStart.get(s.getJiraKey());
+            if (end == null || start == null || end.isBefore(cutoff) || end.isBefore(start)) continue;
+            cycle.add((double) workingDaysBetween(in, start, end));
+        }
+        Double sle = cycle.size() >= MIN_CYCLE_SAMPLES ? percentile(cycle, 0.85) : null;
+        Map<String, Integer> ages = new HashMap<>();
+        List<SquadIssueSnapshot> over = new ArrayList<>();
+        for (SquadIssueSnapshot s : in.issues()) {
+            if (!"indeterminate".equals(s.getStatusCategory())) continue;
+            Instant since = lastStatusChange.get(s.getJiraKey());
+            if (since == null) continue;
+            int age = workingDaysSince(in, since);
+            ages.put(s.getJiraKey(), age);
+            if (sle != null && age > sle) over.add(s);
+        }
+        over.sort(Comparator.comparing((SquadIssueSnapshot s) -> ages.getOrDefault(s.getJiraKey(), 0)).reversed());
+        return new Aging(sle, over, ages);
+    }
+
+    static Criterio criterioAging(Aging a) {
+        if (a.sleDays() == null) {
+            return new Criterio("parados", "Parados além do normal", SEM_DADO, null, "itens",
+                    "Precisa de " + MIN_CYCLE_SAMPLES + " itens concluídos nos últimos " + CYCLE_DAYS
+                            + " dias, com histórico, para saber o que é normal nesta squad.", null, "limite calculado do histórico da squad");
+        }
+        int n = a.over().size();
+        String estado = n >= AGING_R ? CRITICO : n >= AGING_Y ? ATENCAO : OK;
+        String limites = "limite da squad: " + fmt(a.sleDays()) + " dias úteis (85% dos itens terminam antes)";
+        return new Criterio("parados", "Parados além do normal", estado, (double) n, "itens",
+                n == 0 ? "Nenhum item em andamento passou do normal." : n + (n == 1 ? " item passou" : " itens passaram")
+                        + " de " + fmt(a.sleDays()) + " dias úteis em andamento.", null, limites);
+    }
+
+    // ---- pessoas (só liderança)
+
+    static List<Pessoa> pessoas(Inputs in, List<LocalDate> days, int elapsed) {
+        List<Pessoa> out = new ArrayList<>();
+        List<LocalDate> left = days.stream().filter(d -> d.isAfter(in.today())).toList();
+        for (SquadMember m : in.roster()) {
+            String acc = m.getJiraAccountId().toLowerCase(Locale.ROOT);
+            double logged = 0;
+            for (SquadWorklogDay w : in.worklogs()) {
+                if (w.getAuthorId() == null || !acc.equals(w.getAuthorId().toLowerCase(Locale.ROOT))) continue;
+                if (w.getWorkDay() == null || w.getWorkDay().isAfter(in.today())) continue;
+                if (in.sprintStart() != null && w.getWorkDay().isBefore(in.sprintStart())) continue;
+                logged += w.getSeconds() / 3600.0;
+            }
+            double expected = expectedHours(in, m, days, in.today());
+            double remainingH = 0;
+            int wip = 0;
+            for (SquadIssueSnapshot s : in.issues()) {
+                if (s.getAssigneeId() == null || !acc.equals(s.getAssigneeId().toLowerCase(Locale.ROOT))) continue;
+                if ("done".equals(s.getStatusCategory())) continue;
+                Long rem = s.getOwnRemainingSec() != null ? s.getOwnRemainingSec() : s.getRemainingSec();
+                if (rem != null) remainingH += hours(rem);
+                if ("indeterminate".equals(s.getStatusCategory())) wip++;
+            }
+            double cap = m.getCapacityHoursPerDay() != null ? m.getCapacityHoursPerDay() : in.defaultCapacity();
+            int freeDays = 0;
+            for (LocalDate d : left) if (!in.calendar().isAbsent(acc, d)) freeDays++;
+            Double load = freeDays == 0 ? null : remainingH * 100 / (cap * freeDays);
+            String sinal = load == null ? null : load > LOAD_OVER ? "sobrecarga" : load > LOAD_HIGH ? "carga alta" : load < LOAD_FREE ? "folga" : null;
+            out.add(new Pessoa(m.getDisplayName(), m.getRole(), round1(logged), round1(expected),
+                    load == null ? null : round1(load), wip, sinal));
+        }
+        return out;
+    }
+
+    // ---- burnup
+
+    static Burnup burnup(Inputs in, List<LocalDate> days, double scopeH, double doneH, int elapsed, int remaining) {
+        List<PontoBurnup> pts = new ArrayList<>();
+        for (SquadDailySnapshot s : in.daily()) {
+            LocalDate d = dateOf(s.getSnapshotDate());
+            if (d == null || s.getScopeEstimateSec() == null) continue;
+            if (in.sprintId() != null && !in.sprintId().equals(s.getSprintId())) continue;
+            pts.add(new PontoBurnup(d.toString(), hours(s.getScopeEstimateSec()),
+                    s.getDoneEstimateSec() == null ? null : hours(s.getDoneEstimateSec())));
+        }
+        Double initial = pts.isEmpty() ? null : pts.get(0).escopoH();
+        Double projection = elapsed <= 0 ? null : round1(doneH + (doneH / elapsed) * remaining);
+        String leitura = pts.size() < 2 ? "O gráfico começa a ser montado a cada sync diário; ainda há poucos dias guardados."
+                : projection != null && projection < scopeH
+                ? "No ritmo de hoje a sprint fecha com " + fmt(projection) + " h de " + fmt(scopeH) + " h de escopo."
+                : "No ritmo de hoje o escopo inteiro cabe na sprint.";
+        return new Burnup(pts, days.stream().map(LocalDate::toString).toList(), initial, projection, leitura);
+    }
+
+    // ---- fechamento anterior
+
+    static Fechamento fechamento(Inputs in) {
+        if (in.closeItems().isEmpty()) return null;
+        CloseItem first = in.closeItems().get(0);
+        List<ItemAberto> itens = new ArrayList<>();
+        for (CloseItem c : in.closeItems()) {
+            SquadIssueSnapshot now = in.byKey().get(c.jiraKey());
+            itens.add(new ItemAberto(c.jiraKey(), c.title(), c.assigneeName(), c.status(),
+                    now == null ? null : "done".equals(now.getStatusCategory()) ? "Concluído" : now.getStatus()));
+        }
+        return new Fechamento(first.sprintId(), first.closedAt().atZone(ZONE).toLocalDate().toString(), itens);
+    }
+
+    // ---- planejamento (da foto diária de cada sprint já fechada)
+
+    static Planejamento planejamento(Inputs in, double scopeH) {
+        Map<String, List<SquadDailySnapshot>> bySprint = new java.util.LinkedHashMap<>();
+        for (SquadDailySnapshot s : in.daily()) {
+            if (s.getSprintId() == null || s.getScopeEstimateSec() == null || s.getDoneEstimateSec() == null) continue;
+            if (s.getSprintId().equals(in.sprintId())) continue;
+            bySprint.computeIfAbsent(s.getSprintId(), k -> new ArrayList<>()).add(s);
+        }
+        List<double[]> closed = new ArrayList<>(); // {comprometido, entregue}
+        for (List<SquadDailySnapshot> list : bySprint.values()) {
+            double committed = hours(list.get(0).getScopeEstimateSec());
+            double done = hours(list.get(list.size() - 1).getDoneEstimateSec());
+            if (committed > 0) closed.add(new double[] {committed, done});
+        }
+        if (closed.isEmpty()) {
+            return new Planejamento(SEM_DADO, null, null, null, 0,
+                    "Precisa de ao menos uma sprint fechada com a foto diária em horas, que começa a ser guardada agora.");
+        }
+        List<double[]> last5 = closed.subList(Math.max(0, closed.size() - 5), closed.size());
+        List<double[]> last3 = closed.subList(Math.max(0, closed.size() - 3), closed.size());
+        double velocity = last3.stream().mapToDouble(a -> a[1]).average().orElse(0);
+        double predict = last5.stream().mapToDouble(a -> Math.min(1, a[1] / a[0])).average().orElse(0) * 100;
+        Double ratio = velocity > 0 ? scopeH * 100 / velocity : null;
+        return new Planejamento(OK, round1(velocity), ratio == null ? null : round1(ratio), round1(predict), closed.size(),
+                "Média das últimas " + last3.size() + " sprints fechadas; previsibilidade das últimas " + last5.size() + ".");
+    }
+
+    // ---- saúde e ações
+
+    static Saude saude(List<Criterio> criterios, Criterio previsao, List<Impedimento> imp, List<Pessoa> pessoas,
+                       Aging aging, Inputs in) {
+        long crit = criterios.stream().filter(c -> CRITICO.equals(c.estado())).count();
+        boolean anyAttention = criterios.stream().anyMatch(c -> ATENCAO.equals(c.estado()) || CRITICO.equals(c.estado()));
+        boolean anyData = criterios.stream().anyMatch(c -> !SEM_DADO.equals(c.estado()));
+        String estado;
+        Criterio imped = criterios.stream().filter(c -> "impedimentos".equals(c.id())).findFirst().orElse(null);
+        if (!anyData) estado = SEM_DADO;
+        else if (CRITICO.equals(previsao.estado()) || (imped != null && CRITICO.equals(imped.estado())) || crit >= 2) estado = CRITICO;
+        else estado = anyAttention ? ATENCAO : OK;
+
+        List<String> diag = new ArrayList<>();
+        for (Criterio c : criterios) {
+            if (OK.equals(c.estado()) || SEM_DADO.equals(c.estado())) continue;
+            diag.add(c.titulo() + ": " + c.detalhe());
+        }
+        long semDado = criterios.stream().filter(c -> SEM_DADO.equals(c.estado())).count();
+        if (semDado > 0) diag.add(semDado == 1 ? "1 critério ainda não tem dado e não entra no veredito."
+                : semDado + " critérios ainda não têm dado e não entram no veredito.");
+
+        List<Acao> acoes = new ArrayList<>();
+        if (!imp.isEmpty()) {
+            Impedimento i = imp.get(0);
+            acoes.add(new Acao("Escalar o " + i.chave() + " e destravar o item",
+                    i.motivo() + (i.diasUteis() != null ? "; parado há " + i.diasUteis() + " dia(s) útil(eis)" : "")
+                            + (i.horas() != null ? "; segura " + fmt(i.horas()) + " h do escopo" : "") + ".", "Agile Master"));
+        }
+        if (previsao.valor() != null && previsao.valor() > 0 && !OK.equals(previsao.estado())) {
+            acoes.add(new Acao("Negociar a saída de cerca de " + Math.round(previsao.valor()) + " h antes de aceitar novas entradas",
+                    previsao.detalhe(), "Product Owner"));
+        }
+        if (!aging.over().isEmpty()) {
+            SquadIssueSnapshot s = aging.over().get(0);
+            acoes.add(new Acao("Terminar o " + s.getJiraKey() + " antes de puxar item novo",
+                    "Em andamento há " + aging.ageByKey().getOrDefault(s.getJiraKey(), 0) + " dia(s) útil(eis), acima do normal da squad.",
+                    s.getAssigneeName() == null ? "Time" : s.getAssigneeName()));
+        }
+        for (Pessoa p : pessoas) {
+            if ("sobrecarga".equals(p.sinal()) || "carga alta".equals(p.sinal())) {
+                acoes.add(new Acao("Redistribuir trabalho de " + p.nome(),
+                        "Carga de " + Math.round(p.cargaPercentual()) + "% da capacidade nos dias que restam e " + p.emAndamento()
+                                + (p.emAndamento() == 1 ? " item em andamento." : " itens em andamento."), "Tech Lead"));
+                break;
+            }
+        }
+        Criterio horas = criterios.stream().filter(c -> "horas".equals(c.id())).findFirst().orElse(null);
+        if (horas != null && !OK.equals(horas.estado()) && !SEM_DADO.equals(horas.estado())) {
+            acoes.add(new Acao("Conferir os lançamentos de horas", horas.detalhe(), "Agile Master"));
+        }
+        String titulo = switch (estado) {
+            case CRITICO -> "A sprint precisa de decisão hoje";
+            case ATENCAO -> "A sprint pede atenção";
+            case OK -> "A sprint está no rumo";
+            default -> "Ainda não há dado para um veredito";
+        };
+        return new Saude(estado, titulo, diag, acoes.size() > 3 ? acoes.subList(0, 3) : acoes);
+    }
+
+    // ----------------------------------------------------------------- utilidades
+
+    private static long sum(List<SquadIssueSnapshot> rows, java.util.function.Function<SquadIssueSnapshot, Long> f, boolean onlyDone) {
+        long t = 0;
+        for (SquadIssueSnapshot s : rows) {
+            if (onlyDone && !"done".equals(s.getStatusCategory())) continue;
+            Long v = f.apply(s);
+            if (v != null) t += v;
+        }
+        return t;
+    }
+
+    static double hours(long seconds) {
+        return Math.round(seconds / 360.0) / 10.0;
+    }
+
+    static double round1(double v) {
+        return Math.round(v * 10.0) / 10.0;
+    }
+
+    static String fmt(double v) {
+        double r = round1(v);
+        return r == Math.floor(r) ? String.valueOf((long) r) : String.valueOf(r).replace('.', ',');
+    }
+
+    static boolean containsId(String csv, String id) {
+        if (csv == null || id == null) return false;
+        for (String p : csv.split("[,\\s]+")) if (id.equals(p.trim())) return true;
+        return false;
+    }
+
+    static LocalDate dateOf(String s) {
+        if (s == null || s.isBlank()) return null;
+        try {
+            return LocalDate.parse(s.length() >= 10 ? s.substring(0, 10) : s);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    static Instant instantOf(String s) {
+        if (s == null || s.isBlank()) return null;
+        try {
+            return OffsetDateTime.parse(s, JIRA_DATETIME).toInstant();
+        } catch (RuntimeException ignored) {
+            // cai nos formatos ISO
+        }
+        try {
+            return OffsetDateTime.parse(s).toInstant();
+        } catch (RuntimeException ignored) {
+            // idem
+        }
+        try {
+            return Instant.parse(s);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    static int workingDaysSince(Inputs in, Instant since) {
+        return workingDaysBetween(in, since, in.today().plusDays(1).atStartOfDay(ZONE).toInstant());
+    }
+
+    /** Dias úteis inteiros entre dois instantes (feriados da squad não contam). */
+    static int workingDaysBetween(Inputs in, Instant from, Instant to) {
+        LocalDate a = from.atZone(ZONE).toLocalDate();
+        LocalDate b = to.atZone(ZONE).toLocalDate();
+        int n = 0;
+        for (LocalDate d = a.plusDays(1); !d.isAfter(b); d = d.plusDays(1)) {
+            if (SquadHoursService.isBusinessDay(d) && !in.calendar().isHoliday(d)) n++;
+        }
+        return n;
+    }
+
+    static Double percentile(List<Double> values, double p) {
+        List<Double> sorted = new ArrayList<>(values);
+        java.util.Collections.sort(sorted);
+        int idx = (int) Math.ceil(p * sorted.size()) - 1;
+        return sorted.get(Math.max(0, Math.min(sorted.size() - 1, idx)));
+    }
+
+    private static <T> List<T> nullSafe(List<T> l) {
+        return l == null ? List.of() : l;
+    }
+}
