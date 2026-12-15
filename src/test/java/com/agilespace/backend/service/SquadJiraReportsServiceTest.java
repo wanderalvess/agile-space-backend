@@ -70,6 +70,89 @@ class SquadJiraReportsServiceTest {
         assertEquals("Bearer tok", entity.getValue().getHeaders().getFirst("Authorization"));
     }
 
+    private static String report(long id, String name, String completed, String notCompleted, String punted, String added) {
+        return "{'sprint':{'id':" + id + ",'name':'" + name + "','state':'CLOSED'},'contents':{"
+                + "'completedIssues':[" + completed + "],'completedIssuesEstimateSum':{'value':" + sum(completed) + "},"
+                + "'issuesNotCompletedInCurrentSprint':[" + notCompleted + "],'issuesNotCompletedEstimateSum':{'value':" + sum(notCompleted) + "},"
+                + "'puntedIssues':[" + punted + "],'puntedIssuesEstimateSum':{'value':" + sum(punted) + "},"
+                + "'issuesCompletedInAnotherSprint':[],'issuesCompletedInAnotherSprintEstimateSum':{'value':0},"
+                + "'issueKeysAddedDuringSprint':{" + added + "},'entityData':{'types':{},'statuses':{}}}}";
+    }
+
+    private static String issue(String key, int est) {
+        return "{'key':'" + key + "','summary':'x','estimateStatistic':{'statFieldId':'timeoriginalestimate','statFieldValue':{'value':" + est + "}}}";
+    }
+
+    private static int sum(String issuesJson) {
+        int t = 0;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("'value':(\\d+)\\}\\}\\}").matcher(issuesJson);
+        while (m.find()) t += Integer.parseInt(m.group(1));
+        return t;
+    }
+
+    @Test
+    void velocidadeVaziaNoJiraSaiDosRelatoriosDeSprintEncerradas() {
+        jiraAnswers("rapid/charts/velocity.json", "{'sprints':[],'velocityStatEntries':{}}");
+        jiraAnswers("rapidviewconfig/estimation.json", "{'currentEstimationStatistic':{'name':'Estimativa de Tempo Original','renderer':'duration'}}");
+        jiraAnswers("sprintquery/11360", "{'sprints':[{'id':9,'name':'Ativa','state':'ACTIVE'},"
+                + "{'id':5,'name':'S5','state':'CLOSED'},{'id':7,'name':'S7','state':'CLOSED'},{'id':6,'name':'S6','state':'CLOSED'}]}");
+        // S7 (a mais nova): comprometeu 100 + 50 (50 ficou) + 20 (saiu) = 170 sem o que entrou (30); concluiu 100 + 30 = 130.
+        jiraAnswers("sprintId=7", report(7, "S7", issue("A-1", 100) + "," + issue("N-1", 30), issue("A-2", 50), issue("A-3", 20), "'N-1':true"));
+        jiraAnswers("sprintId=6", report(6, "S6", issue("B-1", 40), "", "", ""));
+        jiraAnswers("sprintId=5", report(5, "S5", issue("C-1", 10), issue("C-2", 10), "", ""));
+
+        Map<String, Object> out = service.velocity("s1", "u1", false);
+
+        assertEquals("relatorios-de-sprint", out.get("source"));
+        assertEquals("seconds", out.get("unit"));
+        List<?> sprints = (List<?>) out.get("sprints");
+        assertEquals(3, sprints.size());
+        assertEquals("S5", ((Map<?, ?>) sprints.get(0)).get("name"), "da mais antiga para a mais nova");
+        Map<?, ?> s7 = (Map<?, ?>) sprints.get(2);
+        assertEquals(170.0, s7.get("estimated"));
+        assertEquals(130.0, s7.get("completed"));
+        assertEquals((10.0 + 40.0 + 130.0) / 3, (Double) out.get("averageCompleted"), 0.001);
+        assertNull(out.get("reason"));
+    }
+
+    @Test
+    void semNenhumaSprintEncerradaDizOMotivoCerto() {
+        jiraAnswers("rapid/charts/velocity.json", "{'sprints':[],'velocityStatEntries':{}}");
+        jiraAnswers("rapidviewconfig/estimation.json", "{'currentEstimationStatistic':{'name':'x'}}");
+        jiraAnswers("sprintquery/11360", "{'sprints':[{'id':9,'name':'Ativa','state':'ACTIVE'}]}");
+
+        Map<String, Object> out = service.velocity("s1", "u1", false);
+
+        assertEquals("sem-encerradas", out.get("reason"));
+        assertTrue(((List<?>) out.get("sprints")).isEmpty());
+    }
+
+    @Test
+    void jiraSemVelocidadeEComRelatoriosQuebradosDizQueOJiraNaoDevolveu() {
+        jiraAnswers("rapid/charts/velocity.json", "{'sprints':[],'velocityStatEntries':{}}");
+        jiraAnswers("rapidviewconfig/estimation.json", "{'currentEstimationStatistic':{'name':'x'}}");
+        jiraAnswers("sprintquery/11360", "{'sprints':[{'id':5,'name':'S5','state':'CLOSED'}]}");
+        when(jira.exchangeGet(argThat(u -> u != null && u.toString().contains("sprintreport")), any()))
+                .thenThrow(new RuntimeException("jira fora"));
+
+        Map<String, Object> out = service.velocity("s1", "u1", false);
+
+        assertEquals("jira-sem-velocidade", out.get("reason"));
+        assertTrue(((List<?>) out.get("sprints")).isEmpty());
+    }
+
+    @Test
+    void velocidadeDoJiraContinuaSendoAFonteQuandoTemSprints() {
+        jiraAnswers("rapid/charts/velocity.json", "{'sprints':[{'id':1,'name':'S1','state':'CLOSED'}],"
+                + "'velocityStatEntries':{'1':{'estimated':{'value':10},'completed':{'value':8}}}}");
+        jiraAnswers("rapidviewconfig/estimation.json", "{'currentEstimationStatistic':{'name':'x'}}");
+
+        Map<String, Object> out = service.velocity("s1", "u1", false);
+
+        assertEquals("jira", out.get("source"));
+        verify(jira, never()).exchangeGet(argThat(u -> u != null && u.toString().contains("sprintquery")), any());
+    }
+
     @Test
     void resultadoFicaGuardadoERefreshBuscaDeNovo() {
         jiraAnswers("sprintquery/11360", "{'sprints':[{'id':1,'name':'S1','state':'CLOSED'},{'id':2,'name':'S2','state':'ACTIVE'}]}");

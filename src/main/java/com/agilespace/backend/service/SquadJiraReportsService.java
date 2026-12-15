@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -239,10 +240,88 @@ public class SquadJiraReportsService {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("unit", unit(stat));
             out.put("statisticName", stat.path("name").asText(""));
+            String source = "jira";
+            String reason = null;
+            if (list.isEmpty()) {
+                // O gráfico de velocidade do Jira volta vazio em alguns quadros mesmo com muitas sprints encerradas.
+                // Nesse caso a velocidade sai dos relatórios de sprint das últimas encerradas (que o Jira responde).
+                List<Long> closed = closedSprintIds(b);
+                if (closed.isEmpty()) {
+                    reason = "sem-encerradas";
+                } else {
+                    list = velocityFromSprintReports(squadId, userId, closed, refresh);
+                    total = list.stream().mapToDouble(i -> (Double) i.get("completed")).sum();
+                    if (list.isEmpty()) reason = "jira-sem-velocidade";
+                    else source = "relatorios-de-sprint";
+                }
+            }
             out.put("sprints", list);
             out.put("averageCompleted", list.isEmpty() ? 0 : total / list.size());
+            out.put("source", source);
+            if (reason != null) out.put("reason", reason);
             return out;
         });
+    }
+
+    /** Quantas sprints encerradas entram na velocidade montada a partir dos relatórios de sprint. */
+    static final int VELOCITY_FALLBACK_SPRINTS = 5;
+
+    /** Ids das sprints encerradas do quadro, da mais nova para a mais antiga (id maior = mais nova). */
+    private List<Long> closedSprintIds(Board b) {
+        JsonNode root = get(b, "sprintquery/" + b.rapidViewId() + "?includeHistoricSprints=false&includeFutureSprints=false");
+        List<Long> ids = new ArrayList<>();
+        for (JsonNode s : root.path("sprints")) {
+            if ("CLOSED".equalsIgnoreCase(s.path("state").asText(""))) ids.add(s.path("id").asLong());
+        }
+        ids.sort(Comparator.reverseOrder());
+        return ids;
+    }
+
+    /**
+     * Comprometido e concluído de cada sprint a partir do relatório de sprint: concluído = o que terminou; comprometido =
+     * o que já estava na sprint no início (o que terminou, o que ficou e o que saiu, sem o que entrou depois).
+     * Da mais antiga para a mais nova, como a resposta do Jira. Sprint que o Jira não responde é pulada.
+     */
+    private List<Map<String, Object>> velocityFromSprintReports(String squadId, String userId, List<Long> closedNewestFirst, boolean refresh) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Long id : closedNewestFirst) {
+            if (out.size() >= VELOCITY_FALLBACK_SPRINTS) break;
+            try {
+                Map<String, Object> report = sprintReport(squadId, userId, id, refresh);
+                @SuppressWarnings("unchecked")
+                Map<String, Object> groups = (Map<String, Object>) report.get("groups");
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> issues = (List<Map<String, Object>>) report.get("issues");
+                double completed = groupEstimate(groups, "completed");
+                double committed = 0;
+                for (Map<String, Object> i : issues) {
+                    if (Boolean.TRUE.equals(i.get("addedDuringSprint"))) continue;
+                    String g = String.valueOf(i.get("group"));
+                    if (!List.of("completed", "notCompleted", "removed").contains(g)) continue;
+                    Object est = i.get("estimate");
+                    if (est instanceof Number n) committed += n.doubleValue();
+                }
+                @SuppressWarnings("unchecked")
+                Map<String, Object> sprint = (Map<String, Object>) report.get("sprint");
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("id", id);
+                item.put("name", String.valueOf(sprint.getOrDefault("name", "")));
+                item.put("state", "CLOSED");
+                item.put("estimated", committed);
+                item.put("completed", completed);
+                out.add(item);
+            } catch (RuntimeException e) {
+                log.warn("[jira-reports] velocidade: sprint {} sem relatório: {}", id, e.getMessage());
+            }
+        }
+        Collections.reverse(out);
+        return out;
+    }
+
+    private static double groupEstimate(Map<String, Object> groups, String name) {
+        Object g = groups == null ? null : groups.get(name);
+        if (g instanceof Map<?, ?> m && m.get("estimate") instanceof Number n) return n.doubleValue();
+        return 0;
     }
 
     // ------------------------------------------------------------------ quadro inteiro
