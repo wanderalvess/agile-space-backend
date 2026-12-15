@@ -41,6 +41,14 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class SprintPlanDistributionService {
 
+    /** Feriados da squad (Configurações › Datas). Opcional: sem ele só valem os feriados do plano. */
+    private com.agilespace.backend.service.SquadHolidayService squadHolidays;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSquadHolidays(com.agilespace.backend.service.SquadHolidayService squadHolidays) {
+        this.squadHolidays = squadHolidays;
+    }
+
     private final SprintPlanRepository planRepository;
     private final SprintPlanItemRepository itemRepository;
     private final SprintPlanAssignmentRepository assignmentRepository;
@@ -159,7 +167,7 @@ public class SprintPlanDistributionService {
             throw unprocessable("As datas precisam ficar dentro da sprint (" + fmt(plan.getStartDate()) + " a "
                     + fmt(plan.getEndDate()) + ").");
         }
-        Set<LocalDate> holidays = holidays(planId);
+        Set<LocalDate> holidays = holidays(plan);
         Map<String, SprintPlanAssignment> rowByKey = new HashMap<>();
         assignmentRepository.findByPlanId(planId).forEach(r -> rowByKey.put(r.getSubtaskKey(), r));
         List<Node> nodes = chainNodes(loc.parent(), rowByKey);
@@ -206,9 +214,12 @@ public class SprintPlanDistributionService {
         SprintPlanScopeService.Computed scope = SprintPlanScopeService.compute(items, parents);
         Map<String, SprintPlanAssignment> rowByKey = new HashMap<>();
         assignmentRepository.findByPlanId(planId).forEach(r -> rowByKey.put(r.getSubtaskKey(), r));
-        List<SprintPlanHoliday> holidayRows = holidayRepository.findByPlanIdOrderByDayAsc(planId);
-        Set<LocalDate> holidays = holidayRows.stream().map(SprintPlanHoliday::getDay)
-                .collect(Collectors.toCollection(TreeSet::new));
+        Map<LocalDate, String> holidayLabels = new TreeMap<>();
+        if (squadHolidays != null) holidayLabels.putAll(squadHolidays.between(plan.getSquadId(), plan.getStartDate(), plan.getEndDate()));
+        for (SprintPlanHoliday h : holidayRepository.findByPlanIdOrderByDayAsc(planId)) {
+            holidayLabels.put(h.getDay(), h.getLabel());
+        }
+        Set<LocalDate> holidays = new TreeSet<>(holidayLabels.keySet());
 
         CapacityView cap = capacityService.compute(plan);
         Map<String, CapacityRow> peopleRows = new LinkedHashMap<>();
@@ -273,7 +284,7 @@ public class SprintPlanDistributionService {
         }
 
         List<DistWarning> warnings = warnings(plan, tasks, people, holidays);
-        List<HolidayEntry> hol = holidayRows.stream().map(h -> new HolidayEntry(h.getDay(), h.getLabel())).toList();
+        List<HolidayEntry> hol = holidayLabels.entrySet().stream().map(h -> new HolidayEntry(h.getKey(), h.getValue())).toList();
         return new DistributionView(planId, plan.getStatus(), backlog.syncedAt(), caller.leadership(), me,
                 new SprintInfo(plan.getStartDate(), plan.getEndDate(), hol), tasks, people, warnings);
     }
@@ -378,9 +389,11 @@ public class SprintPlanDistributionService {
                 .map(SquadMember::getJiraAccountId).findFirst().orElse(null);
     }
 
-    private Set<LocalDate> holidays(String planId) {
-        return holidayRepository.findByPlanIdOrderByDayAsc(planId).stream().map(SprintPlanHoliday::getDay)
+    private Set<LocalDate> holidays(SprintPlan plan) {
+        Set<LocalDate> out = holidayRepository.findByPlanIdOrderByDayAsc(plan.getId()).stream().map(SprintPlanHoliday::getDay)
                 .collect(Collectors.toCollection(TreeSet::new));
+        if (squadHolidays != null) out.addAll(squadHolidays.between(plan.getSquadId(), plan.getStartDate(), plan.getEndDate()).keySet());
+        return out;
     }
 
     private SprintPlan load(String squadId, String planId, boolean forUpdate) {

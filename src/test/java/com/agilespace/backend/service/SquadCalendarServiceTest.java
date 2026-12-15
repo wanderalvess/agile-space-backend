@@ -112,4 +112,35 @@ class SquadCalendarServiceTest {
         var days = SquadCalendarService.workingDays(LocalDate.of(2026, 12, 4), LocalDate.of(2026, 12, 9), cal);
         assertEquals(List.of(LocalDate.of(2026, 12, 4), LocalDate.of(2026, 12, 7), LocalDate.of(2026, 12, 9)), days);
     }
+
+    @Test
+    @DisplayName("Feriado da squad (Configurações › Datas) entra no calendário junto com os do plano")
+    void squadHolidaysAreMerged() {
+        var squadHolidays = mock(SquadHolidayService.class);
+        service.setSquadHolidays(squadHolidays);
+        when(squadHolidays.between("SQ1", LocalDate.of(2026, 12, 3), LocalDate.of(2026, 12, 9)))
+                .thenReturn(java.util.Map.of(LocalDate.of(2026, 12, 4), "Natal da squad"));
+        when(plans.findBySquadIdAndStartDateLessThanEqualAndEndDateGreaterThanEqual("SQ1", LocalDate.of(2026, 12, 9), LocalDate.of(2026, 12, 3)))
+                .thenReturn(List.of(plan("P1")));
+        when(holidays.findByPlanIdOrderByDayAsc("P1")).thenReturn(List.of(
+                SprintPlanHoliday.builder().planId("P1").day(LocalDate.of(2026, 12, 8)).label("Padroeira").build()));
+        when(absences.findByPlanIdOrderByStartDateAsc("P1")).thenReturn(List.of());
+
+        var cal = service.forSquad("SQ1", LocalDate.of(2026, 12, 3), LocalDate.of(2026, 12, 9));
+
+        assertEquals("Natal da squad", cal.holidayLabel(LocalDate.of(2026, 12, 4)));
+        assertTrue(cal.isHoliday(LocalDate.of(2026, 12, 8)));
+    }
+
+    @Test
+    @DisplayName("Squad sem plano ainda recebe os feriados da squad")
+    void squadHolidaysWithoutPlan() {
+        var squadHolidays = mock(SquadHolidayService.class);
+        service.setSquadHolidays(squadHolidays);
+        when(squadHolidays.between("SQ1", LocalDate.of(2026, 12, 21), LocalDate.of(2026, 12, 28)))
+                .thenReturn(java.util.Map.of(LocalDate.of(2026, 12, 25), "Natal"));
+        when(plans.findBySquadIdAndStartDateLessThanEqualAndEndDateGreaterThanEqual(any(), any(), any())).thenReturn(List.of());
+
+        assertTrue(service.forSquad("SQ1", LocalDate.of(2026, 12, 21), LocalDate.of(2026, 12, 28)).isHoliday(LocalDate.of(2026, 12, 25)));
+    }
 }

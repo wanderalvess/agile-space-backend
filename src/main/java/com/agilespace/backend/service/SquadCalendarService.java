@@ -34,6 +34,14 @@ public class SquadCalendarService {
     private final SprintPlanHolidayRepository holidayRepository;
     private final SprintPlanAbsenceRepository absenceRepository;
 
+    /** Feriados cadastrados uma vez para a squad (Configurações › Datas). Opcional: sem ele só valem os do plano. */
+    private SquadHolidayService squadHolidays;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSquadHolidays(SquadHolidayService squadHolidays) {
+        this.squadHolidays = squadHolidays;
+    }
+
     /** Início e fim (inclusive) da sprint ativa da squad, quando há plano para ela. */
     public record SprintDates(LocalDate start, LocalDate end) { }
 
@@ -78,6 +86,7 @@ public class SquadCalendarService {
         try {
             Map<LocalDate, String> holidays = new HashMap<>();
             Map<String, Map<LocalDate, String>> absences = new HashMap<>();
+            if (squadHolidays != null) holidays.putAll(squadHolidays.between(squadId, from, to));
             for (SprintPlan plan : planRepository.findBySquadIdAndStartDateLessThanEqualAndEndDateGreaterThanEqual(squadId, to, from)) {
                 for (SprintPlanHoliday h : holidayRepository.findByPlanIdOrderByDayAsc(plan.getId())) {
                     if (h.getDay() == null || h.getDay().isBefore(from) || h.getDay().isAfter(to)) continue;

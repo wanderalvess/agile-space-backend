@@ -24,6 +24,14 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class SprintPlanCapacityService {
 
+    /** Feriados da squad (Configurações › Datas). Opcional: sem ele só valem os feriados do plano. */
+    private com.agilespace.backend.service.SquadHolidayService squadHolidays;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSquadHolidays(com.agilespace.backend.service.SquadHolidayService squadHolidays) {
+        this.squadHolidays = squadHolidays;
+    }
+
     public static final String CLASS_DEV = "DEV";
     public static final String CLASS_QA = "QA";
 
@@ -37,6 +45,9 @@ public class SprintPlanCapacityService {
     public CapacityView compute(SprintPlan plan) {
         Set<LocalDate> holidays = holidayRepository.findByPlanIdOrderByDayAsc(plan.getId()).stream()
                 .map(SprintPlanHoliday::getDay).collect(Collectors.toCollection(TreeSet::new));
+        if (squadHolidays != null) {
+            holidays.addAll(squadHolidays.between(plan.getSquadId(), plan.getStartDate(), plan.getEndDate()).keySet());
+        }
         Map<String, SprintPlanPerson> overrides = personRepository.findByPlanId(plan.getId()).stream()
                 .collect(Collectors.toMap(SprintPlanPerson::getJiraAccountId, p -> p, (a, b) -> a));
         Map<String, List<SprintPlanCalculator.Absence>> absences = new HashMap<>();

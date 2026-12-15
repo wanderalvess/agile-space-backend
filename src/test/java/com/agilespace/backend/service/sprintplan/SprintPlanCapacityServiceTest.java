@@ -133,4 +133,22 @@ class SprintPlanCapacityServiceTest {
         assertEquals(SprintPlanCalculator.State.COBERTO_PELA_RESERVA, t.get("DEV").state());
         assertEquals(SprintPlanCalculator.State.SEM_CAPACIDADE, t.get("QA").state());
     }
+
+    @Test
+    @DisplayName("Feriado da squad desconta a capacidade e os dias úteis, sem duplicar o do plano")
+    void squadHolidaysReduceCapacity() {
+        config("S3", "ana", "DEV", 8, 2, 8.0);
+        config("S3", "bia", "DEV", 10, 0, 8.0);
+        var squadHolidays = mock(com.agilespace.backend.service.SquadHolidayService.class);
+        service.setSquadHolidays(squadHolidays);
+        when(squadHolidays.between("SQ1", plan.getStartDate(), plan.getEndDate())).thenReturn(java.util.Map.of(
+                LocalDate.of(2026, 11, 2), "Finados", LocalDate.of(2026, 11, 10), "Ponte"));
+        when(holidayRepository.findByPlanIdOrderByDayAsc("P1")).thenReturn(List.of(
+                SprintPlanHoliday.builder().planId("P1").day(LocalDate.of(2026, 11, 2)).build()));
+
+        CapacityView v = service.compute(plan);
+
+        assertEquals(8, v.workingDays());
+        assertEquals(8 * 8.0, row(v, "bia").capacityHours());
+    }
 }
