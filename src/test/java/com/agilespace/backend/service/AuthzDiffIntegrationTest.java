@@ -146,7 +146,7 @@ class AuthzDiffIntegrationTest {
                 .andExpect(jsonPath("$.totals.GAIN").value(0))
                 .andExpect(jsonPath("$.byCheck.matchesSquad.LOSS").value(4))
                 .andExpect(jsonPath("$.byCheck.canManageSquad.LOSS").value(1))
-                .andExpect(jsonPath("$.byCheck.isSquadLeadership.LOSS").doesNotExist())
+                .andExpect(jsonPath("$.byCheck.isSquadLeadership.LOSS").value(0))
                 .andExpect(jsonPath("$.byReason['LOSS:ONLY_ROSTER']").value(2))
                 .andExpect(jsonPath("$.byReason['LOSS:ONLY_SQUAD_ID']").value(2))
                 .andExpect(jsonPath("$.byReason['LOSS:ONLY_JOB_TITLE']").doesNotExist())
