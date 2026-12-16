@@ -34,7 +34,7 @@ import java.util.TreeSet;
 public class DiscrepanciaAvisoService {
 
     public static final ZoneId ZONE = ZoneId.of("America/Sao_Paulo");
-    static final String LINK = "/squad";
+    static final String LINK = "/squad/metricas?pergunta=discrepancias";
     static final int MAX_ITENS_POR_TIPO = 5;
     static final int MAX_TITULO = 100;
     static final LocalTime HORA_MIN = LocalTime.of(6, 0);
