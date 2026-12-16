@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -85,6 +86,11 @@ public class SquadCockpitService {
     public record Pessoa(String nome, String papel, Double horasLancadas, Double horasEsperadas, Double cargaPercentual,
                          int emAndamento, String sinal) {}
 
+    /** Um papel inteiro (Developer, QA...) na sprint: horas, itens e carga somados das pessoas do papel. Só liderança. */
+    public record PapelResumo(String papel, int pessoas, Double horasLancadas, Double horasEsperadas, Double aderenciaPct,
+                              int itensConcluidos, int itensEmAndamento, int itensAFazer, Double horasEstimadas,
+                              Double horasRestantes, Double cargaPercentual) {}
+
     public record PontoBurnup(String dia, Double escopoH, Double entregueH) {}
 
     public record Burnup(List<PontoBurnup> pontos, List<String> diasUteis, Double escopoInicialH, Double projecaoFinalH, String leitura) {}
@@ -100,7 +106,7 @@ public class SquadCockpitService {
 
     public record Cockpit(String squadId, String sprintId, String sprintNome, String inicio, String fim, int diaUtilAtual,
                           int diasUteisTotal, boolean lideranca, Saude saude, List<Criterio> criterios,
-                          List<Impedimento> impedimentos, List<Pessoa> pessoas, Burnup burnup,
+                          List<Impedimento> impedimentos, List<Pessoa> pessoas, List<PapelResumo> papeis, Burnup burnup,
                           List<MudancaEscopo> mudancas, Fechamento fechamentoAnterior, Planejamento planejamento,
                           String geradoEm) {}
 
@@ -205,6 +211,7 @@ public class SquadCockpitService {
                 in.sprintStart() == null ? null : in.sprintStart().toString(),
                 in.sprintEnd() == null ? null : in.sprintEnd().toString(),
                 elapsed, total, in.leadership(), saude, criterios, imp, pessoas,
+                in.leadership() ? papeis(in, days) : List.of(),
                 burnup(in, days, scopeH, doneH, elapsed, remaining), change.itens(), fechamento(in), planejamento(in, scopeH),
                 Instant.now().toString());
     }
@@ -440,6 +447,52 @@ public class SquadCockpitService {
     }
 
     // ---- pessoas (só liderança)
+
+    /** Soma por papel (nome canônico) as pessoas que lançam horas: horas, itens por situação e carga do que resta. */
+    static List<PapelResumo> papeis(Inputs in, List<LocalDate> days) {
+        List<LocalDate> left = days.stream().filter(d -> d.isAfter(in.today())).toList();
+        Map<String, double[]> acc = new LinkedHashMap<>();   // 0 lançadas, 1 esperadas, 2 estimadas, 3 restantes, 4 disponíveis (h)
+        Map<String, int[]> cnt = new LinkedHashMap<>();       // 0 pessoas, 1 concluídos, 2 em andamento, 3 a fazer
+        for (SquadMember m : in.roster()) {
+            String papel = RoleNames.canonical(m.getRole());
+            String who = m.getJiraAccountId().toLowerCase(Locale.ROOT);
+            double[] a = acc.computeIfAbsent(papel, k -> new double[5]);
+            int[] c = cnt.computeIfAbsent(papel, k -> new int[4]);
+            c[0]++;
+            for (SquadWorklogDay w : in.worklogs()) {
+                if (w.getAuthorId() == null || !who.equals(w.getAuthorId().toLowerCase(Locale.ROOT))) continue;
+                if (w.getWorkDay() == null || w.getWorkDay().isAfter(in.today())) continue;
+                if (in.sprintStart() != null && w.getWorkDay().isBefore(in.sprintStart())) continue;
+                a[0] += w.getSeconds() / 3600.0;
+            }
+            a[1] += expectedHours(in, m, days, in.today());
+            for (SquadIssueSnapshot s : in.issues()) {
+                if (s.getAssigneeId() == null || !who.equals(s.getAssigneeId().toLowerCase(Locale.ROOT))) continue;
+                Long est = s.getOwnOriginalEstimateSec() != null ? s.getOwnOriginalEstimateSec() : s.getEstimateSec();
+                if (est != null) a[2] += hours(est);
+                if ("done".equals(s.getStatusCategory())) {
+                    c[1]++;
+                    continue;
+                }
+                Long rem = s.getOwnRemainingSec() != null ? s.getOwnRemainingSec() : s.getRemainingSec();
+                if (rem != null) a[3] += hours(rem);
+                if ("indeterminate".equals(s.getStatusCategory())) c[2]++; else c[3]++;
+            }
+            double cap = m.getCapacityHoursPerDay() != null ? m.getCapacityHoursPerDay() : in.defaultCapacity();
+            int freeDays = 0;
+            for (LocalDate d : left) if (!in.calendar().isAbsent(who, d)) freeDays++;
+            a[4] += cap * freeDays;
+        }
+        List<PapelResumo> out = new ArrayList<>();
+        for (Map.Entry<String, double[]> e : acc.entrySet()) {
+            double[] a = e.getValue();
+            int[] c = cnt.get(e.getKey());
+            out.add(new PapelResumo(e.getKey(), c[0], round1(a[0]), round1(a[1]),
+                    a[1] > 0 ? round1(a[0] * 100 / a[1]) : null, c[1], c[2], c[3], round1(a[2]), round1(a[3]),
+                    a[4] > 0 ? round1(a[3] * 100 / a[4]) : null));
+        }
+        return out;
+    }
 
     static List<Pessoa> pessoas(Inputs in, List<LocalDate> days, int elapsed) {
         List<Pessoa> out = new ArrayList<>();

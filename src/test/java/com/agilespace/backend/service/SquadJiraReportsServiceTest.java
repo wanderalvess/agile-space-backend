@@ -289,4 +289,54 @@ class SquadJiraReportsServiceTest {
         assertThrows(ResponseStatusException.class, () -> service.epicReport("s1", "u1", "A-1&x=1", false));
         verifyNoInteractions(jira);
     }
+
+    @Test
+    void comparacaoDeSprintsSomaComprometidoEntradasSaidasEConcluidos() {
+        jiraAnswers("rapidviewconfig/estimation.json", "{'currentEstimationStatistic':{'name':'x','renderer':'duration'}}");
+        jiraAnswers("sprintquery/11360", "{'sprints':[{'id':9,'name':'Ativa','state':'ACTIVE'},{'id':6,'name':'S6','state':'CLOSED'},{'id':7,'name':'S7','state':'CLOSED'}]}");
+        jiraAnswers("sprintId=7", report(7, "S7", issue("A-1", 100) + "," + issue("N-1", 30), issue("A-2", 50), issue("A-3", 20), "'N-1':true"));
+        jiraAnswers("sprintId=6", report(6, "S6", issue("B-1", 40), "", "", ""));
+
+        Map<String, Object> out = service.sprintComparison("s1", "u1", false);
+
+        assertEquals("seconds", out.get("unit"));
+        List<?> sprints = (List<?>) out.get("sprints");
+        assertEquals(2, sprints.size());
+        assertEquals("S6", ((Map<?, ?>) sprints.get(0)).get("name"), "da mais antiga para a mais nova");
+        Map<?, ?> s7 = (Map<?, ?>) sprints.get(1);
+        assertEquals(170.0, s7.get("committed"));   // 100 + 50 + 20, sem o que entrou
+        assertEquals(30.0, s7.get("added"));
+        assertEquals(130.0, s7.get("completed"));   // 100 + 30
+        assertEquals(50.0, s7.get("carried"));
+        assertEquals(20.0, s7.get("removed"));
+        assertEquals(76.5, s7.get("completionPct"));
+        assertEquals(2, s7.get("itemsDone"));
+        assertEquals(1, s7.get("itemsAdded"));
+        assertEquals(3, s7.get("itemsCommitted"));
+    }
+
+    @Test
+    void comparacaoSemSprintEncerradaVoltaListaVaziaENaoZero() {
+        jiraAnswers("rapidviewconfig/estimation.json", "{'currentEstimationStatistic':{'name':'x'}}");
+        jiraAnswers("sprintquery/11360", "{'sprints':[{'id':9,'name':'Ativa','state':'ACTIVE'}]}");
+
+        Map<String, Object> out = service.sprintComparison("s1", "u1", false);
+
+        assertTrue(((List<?>) out.get("sprints")).isEmpty());
+    }
+
+    @Test
+    void comparacaoContaBugsConcluidosEItensSemEstimativa() {
+        Map<String, Object> report = new java.util.LinkedHashMap<>();
+        report.put("sprint", Map.of("name", "S1"));
+        report.put("unit", "number");
+        report.put("groups", Map.of("completed", Map.of("count", 2, "estimate", 5.0), "notCompleted", Map.of("count", 0, "estimate", 0.0)));
+        report.put("issues", List.of(
+                Map.of("key", "A", "type", "Bug", "group", "completed", "estimate", 3.0, "addedDuringSprint", false),
+                new java.util.HashMap<String, Object>(Map.of("key", "B", "type", "Story", "group", "completed", "addedDuringSprint", false))));
+        Map<String, Object> item = SquadJiraReportsService.comparisonItem(1, report);
+        assertEquals(1, item.get("bugsDone"));
+        assertEquals(1, item.get("itemsUnestimated"));
+        assertEquals(3.0, item.get("committed"));
+    }
 }

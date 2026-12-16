@@ -25,6 +25,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
@@ -316,6 +317,88 @@ public class SquadJiraReportsService {
         }
         Collections.reverse(out);
         return out;
+    }
+
+    static final int COMPARISON_SPRINTS = 6;
+
+    /**
+     * Comparação das últimas sprints encerradas, lado a lado, a partir do relatório de sprint de cada uma: o que foi
+     * combinado, o que entrou e saiu depois, o que terminou e o que ficou, em estimativa e em itens. Da mais antiga para a
+     * mais nova. Sprint que o Jira não responde é pulada.
+     */
+    public Map<String, Object> sprintComparison(String squadId, String userId, boolean refresh) {
+        Board b = board(squadId, userId);
+        return cached(b, "sprint-comparison", TTL_LIGHT_MS, refresh, () -> {
+            List<Map<String, Object>> sprints = new ArrayList<>();
+            boolean seconds = false;
+            for (Long id : closedSprintIds(b)) {
+                if (sprints.size() >= COMPARISON_SPRINTS) break;
+                try {
+                    Map<String, Object> report = sprintReport(squadId, userId, id, refresh);
+                    if ("seconds".equals(report.get("unit"))) seconds = true;
+                    sprints.add(comparisonItem(id, report));
+                } catch (RuntimeException e) {
+                    log.warn("[jira-reports] comparação: sprint {} sem relatório: {}", id, e.getMessage());
+                }
+            }
+            Collections.reverse(sprints);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("unit", seconds ? "seconds" : "number");
+            out.put("sprints", sprints);
+            return out;
+        });
+    }
+
+    /** Conta pura de uma sprint (testável): tudo sai do relatório de sprint que o Jira devolveu. */
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> comparisonItem(long id, Map<String, Object> report) {
+        Map<String, Object> groups = (Map<String, Object>) report.get("groups");
+        List<Map<String, Object>> issues = (List<Map<String, Object>>) report.get("issues");
+        Map<String, Object> sprint = (Map<String, Object>) report.getOrDefault("sprint", Map.of());
+        double committed = 0, added = 0;
+        int itemsCommitted = 0, itemsAdded = 0, itemsDone = 0, itemsRemoved = 0, itemsCarried = 0, bugsDone = 0, unestimated = 0;
+        for (Map<String, Object> i : issues) {
+            String g = String.valueOf(i.get("group"));
+            boolean addedLater = Boolean.TRUE.equals(i.get("addedDuringSprint"));
+            Object est = i.get("estimate");
+            double e = est instanceof Number n ? n.doubleValue() : 0;
+            if (!(est instanceof Number)) unestimated++;
+            if ("completed".equals(g)) {
+                itemsDone++;
+                if (String.valueOf(i.get("type")).toLowerCase(Locale.ROOT).contains("bug")) bugsDone++;
+            }
+            if ("notCompleted".equals(g)) itemsCarried++;
+            if ("removed".equals(g)) itemsRemoved++;
+            if (!List.of("completed", "notCompleted", "removed").contains(g)) continue;
+            if (addedLater) {
+                added += e;
+                itemsAdded++;
+            } else {
+                committed += e;
+                itemsCommitted++;
+            }
+        }
+        double completed = groupEstimate(groups, "completed");
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", id);
+        item.put("name", String.valueOf(sprint.getOrDefault("name", "")));
+        item.put("startDate", sprint.get("isoStartDate") != null ? sprint.get("isoStartDate") : sprint.get("startDate"));
+        item.put("endDate", sprint.get("isoEndDate") != null ? sprint.get("isoEndDate") : sprint.get("endDate"));
+        item.put("unit", report.get("unit"));
+        item.put("committed", committed);
+        item.put("added", added);
+        item.put("removed", groupEstimate(groups, "removed"));
+        item.put("completed", completed);
+        item.put("carried", groupEstimate(groups, "notCompleted"));
+        item.put("completionPct", committed > 0 ? Math.round(completed * 1000 / committed) / 10.0 : null);
+        item.put("itemsCommitted", itemsCommitted);
+        item.put("itemsAdded", itemsAdded);
+        item.put("itemsRemoved", itemsRemoved);
+        item.put("itemsDone", itemsDone);
+        item.put("itemsCarried", itemsCarried);
+        item.put("bugsDone", bugsDone);
+        item.put("itemsUnestimated", unestimated);
+        return item;
     }
 
     private static double groupEstimate(Map<String, Object> groups, String name) {

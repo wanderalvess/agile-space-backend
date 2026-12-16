@@ -67,6 +67,12 @@ public class SquadJiraReportsController {
         return reports.velocity(squadId, user(squadId, request), refresh);
     }
 
+    @GetMapping("/sprint-comparison")
+    public Map<String, Object> sprintComparison(@PathVariable String squadId,
+                                                @RequestParam(defaultValue = "false") boolean refresh, HttpServletRequest request) {
+        return reports.sprintComparison(squadId, user(squadId, request), refresh);
+    }
+
     @GetMapping("/cumulative-flow")
     public Map<String, Object> cumulativeFlow(@PathVariable String squadId, @RequestParam(required = false) Integer days,
                                               @RequestParam(defaultValue = "false") boolean refresh, HttpServletRequest request) {

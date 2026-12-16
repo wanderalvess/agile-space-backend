@@ -166,6 +166,36 @@ class SquadCockpitServiceTest {
     }
 
     @Test
+    void metricasPorPapelSomamHorasItensECargaESoParaLideranca() {
+        List<SquadMember> roster = List.of(member("ana", "Ana", "Developer"), member("rafa", "Rafa", "Developer"), member("caio", "Caio", "QA"));
+        java.util.ArrayList<SquadWorklogDay> logs = new java.util.ArrayList<>();
+        for (String d : List.of("2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11")) logs.add(log("ana", d, 6));
+        logs.add(log("caio", "2026-12-07", 6));
+        List<SquadIssueSnapshot> issues = List.of(issue("A", "done", 10, "ana"), issue("B", "indeterminate", 40, "rafa"), issue("C", "new", 8, "caio"));
+
+        Cockpit lead = run(issues, List.of(), true, List.of(), roster, logs, List.of(), true);
+        String dev = RoleNames.canonical("Developer");
+        String qa = RoleNames.canonical("QA");
+        assertEquals(2, lead.papeis().size());
+        SquadCockpitService.PapelResumo d = lead.papeis().stream().filter(p -> dev.equals(p.papel())).findFirst().orElseThrow();
+        assertEquals(2, d.pessoas());
+        assertEquals(30.0, d.horasLancadas());
+        assertEquals(60.0, d.horasEsperadas());
+        assertEquals(50.0, d.aderenciaPct());
+        assertEquals(1, d.itensConcluidos());
+        assertEquals(1, d.itensEmAndamento());
+        assertEquals(50.0, d.horasEstimadas());
+        assertEquals(40.0, d.horasRestantes());
+        SquadCockpitService.PapelResumo q = lead.papeis().stream().filter(p -> qa.equals(p.papel())).findFirst().orElseThrow();
+        assertEquals(1, q.pessoas());
+        assertEquals(1, q.itensAFazer());
+        assertEquals(0, q.itensConcluidos());
+        assertEquals(8.0, q.horasRestantes());
+
+        assertTrue(run(issues, List.of(), true, List.of(), roster, logs, List.of(), false).papeis().isEmpty());
+    }
+
+    @Test
     void cargaPorPessoaMarcaSobrecarga() {
         List<SquadMember> roster = List.of(member("rafa", "Rafa", "Developer"));
         // 5 dias úteis restantes × 6 h = 30 h de capacidade; 60 h restantes = 200% -> sobrecarga.
