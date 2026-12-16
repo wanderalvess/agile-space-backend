@@ -125,6 +125,11 @@ public class SquadCockpitService {
                 .orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(
                         org.springframework.http.HttpStatus.NOT_FOUND, "Squad sem configuração."));
         boolean leadership = accessService.isSquadLeadership(squadId, userId, role);
+        return compute(loadInputs(squad, squadId, leadership, today));
+    }
+
+    /** Dados da sprint ativa carregados do banco; compartilhado com as discrepâncias (mesma regra de "parados"). */
+    Inputs loadInputs(Squad squad, String squadId, boolean leadership, LocalDate today) {
         String sprintId = squad.getActiveSprintId();
 
         LocalDate start = null, end = null;
@@ -164,7 +169,7 @@ public class SquadCockpitService {
 
         Inputs in = new Inputs(squadId, sprintId, sprintNome, today, start, end, cal, issues, transitions, hasHistory, daily,
                 roster, defCap, worklogs, store.latestCloseItems(squadId), byKey, all, leadership);
-        return compute(in);
+        return in;
     }
 
     private List<SquadMember> hoursRoster(String squadId) {
