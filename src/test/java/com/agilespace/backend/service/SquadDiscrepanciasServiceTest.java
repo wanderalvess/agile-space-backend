@@ -113,6 +113,27 @@ class SquadDiscrepanciasServiceTest {
     }
 
     @Test
+    void itensDeGestaoNaoEntramEmNenhumTipo() {
+        SquadIssueSnapshot horas = issue("G1", "new", null, null);
+        horas.setTitle("[SUSTENTAÇÃO] HORAS DE GESTÃO - 2026.12/1");
+        SquadIssueSnapshot refino = issue("G2", "new", null, "ana");
+        refino.setTitle("Refinamento DDWMISSI - Sprint 2026.12/1");
+        SquadIssueSnapshot apoio = issue("G3", "indeterminate", null, "ana");
+        apoio.setTitle("Apoio - Diversos (Sub-tarefa)");
+        SquadIssueSnapshot normal = issue("N1", "new", null, "ana");
+        List<Item> r = SquadDiscrepanciasService.detectar(inputs(List.of(horas, refino, apoio, normal), List.of()));
+        assertEquals(List.of("N1"), r.stream().map(Item::chave).distinct().toList());
+    }
+
+    @Test
+    void itemDeGestaoComparaSemAcentoESemMaiusculasEIgnoraTituloNulo() {
+        assertEquals(true, SquadDiscrepanciasService.itemDeGestao("Horas de gestão"));
+        assertEquals(true, SquadDiscrepanciasService.itemDeGestao("[INOVAÇÃO] HORAS DE GESTAO"));
+        assertEquals(false, SquadDiscrepanciasService.itemDeGestao("Corrige lote inexistente"));
+        assertEquals(false, SquadDiscrepanciasService.itemDeGestao(null));
+    }
+
+    @Test
     void paradoAlemDoNormalUsaARegraDoCockpit() {
         List<Transition> tr = new ArrayList<>();
         List<SquadIssueSnapshot> is = new ArrayList<>(concluidos(tr));

@@ -162,7 +162,20 @@ public class SquadDiscrepanciasService {
         };
     }
 
-    /** Todas as discrepâncias da sprint ativa; concluídos nunca entram. Um item pode aparecer em mais de um tipo. */
+    /**
+     * Itens de gestão (reserva de horas, cerimônia, apoio): por natureza não têm estimativa nem responsável de entrega,
+     * então avisar deles só gera ruído. Comparação sem acento e sem diferenciar maiúsculas, em qualquer parte do título.
+     */
+    static final List<String> TITULOS_DE_GESTAO = List.of("horas de gestao", "refinamento", "apoio - diversos");
+
+    static boolean itemDeGestao(String titulo) {
+        if (titulo == null) return false;
+        String t = java.text.Normalizer.normalize(titulo.toLowerCase(Locale.ROOT), java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "");
+        for (String padrao : TITULOS_DE_GESTAO) if (t.contains(padrao)) return true;
+        return false;
+    }
+
+    /** Todas as discrepâncias da sprint ativa; concluídos e itens de gestão nunca entram. Um item pode aparecer em mais de um tipo. */
     static List<Item> detectar(Inputs in) {
         Aging aging = SquadCockpitService.aging(in);
         Map<String, SquadIssueSnapshot> overByKey = new HashMap<>();
@@ -170,6 +183,7 @@ public class SquadDiscrepanciasService {
         List<Item> out = new ArrayList<>();
         for (SquadIssueSnapshot s : in.issues()) {
             if ("done".equals(s.getStatusCategory())) continue;
+            if (itemDeGestao(s.getTitle())) continue;
             boolean emAndamento = "indeterminate".equals(s.getStatusCategory());
             Double est = horas(s.getEstimateSec());
             Double lan = horas(s.getLoggedSec());
