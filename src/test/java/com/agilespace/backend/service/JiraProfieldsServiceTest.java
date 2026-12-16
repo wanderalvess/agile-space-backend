@@ -483,19 +483,52 @@ class JiraProfieldsServiceTest {
         }
 
         @Test
-        @DisplayName("Ninguém se promove a liderança pela prévia: cargo de liderança só se vier do Jira")
-        void noSelfPromotion() {
+        @DisplayName("Quem importa se vincula a uma linha e dá a si mesmo o cargo que tem, inclusive Agile Master/People Lead")
+        void importerLinksItselfAndPicksOwnRole() {
             User me = User.builder().id("u-me").name("Eu").email("eu@x.com").build();
             var request = com.agilespace.backend.dto.ProjectImportConfirmRequest.builder()
-                    .members(List.of(req("dev1", "Agile Master", true)))
+                    .members(List.of(req("dev1", "People Lead", true)))
                     .build();
 
             var applied = service.applyConfirmation(snapshot(), request, me);
 
             ProjectMemberRole beto = applied.members().stream().filter(m -> "dev1".equals(m.getJiraAccountId())).findFirst().orElseThrow();
-            assertEquals("Developer", beto.getRoleName());       // pedido de Agile Master ignorado
+            assertEquals("People Lead", beto.getRoleName());
+            assertTrue(beto.isLeadership());
+            assertEquals("u-me", beto.getUserId());
+        }
+
+        @Test
+        @DisplayName("Liderança de terceiros não muda pela prévia: pedir Agile Master para outra pessoa é ignorado")
+        void noPromotionOfOthers() {
+            User me = User.builder().id("u-me").name("Eu").email("eu@x.com").build();
+            var request = com.agilespace.backend.dto.ProjectImportConfirmRequest.builder()
+                    .members(List.of(req("dev1", "Agile Master", false)))
+                    .build();
+
+            var applied = service.applyConfirmation(snapshot(), request, me);
+
+            ProjectMemberRole beto = applied.members().stream().filter(m -> "dev1".equals(m.getJiraAccountId())).findFirst().orElseThrow();
+            assertEquals("Developer", beto.getRoleName());
             assertFalse(beto.isLeadership());
-            assertEquals("u-me", beto.getUserId());              // "sou eu" vincula a conta
+            assertNull(beto.getUserId());
+        }
+
+        @Test
+        @DisplayName("Quem importa e não está na lista entra com o cargo que escolheu; sem escolha, sem papel definido")
+        void importerNotInListGetsChosenRole() {
+            User me = User.builder().id("u-me").name("Eu").email("eu@x.com").build();
+            var withRole = com.agilespace.backend.dto.ProjectImportConfirmRequest.builder().members(List.of()).creatorRoleName("People Lead").build();
+            ProjectMemberRole self = service.applyConfirmation(snapshot(), withRole, me).members().stream()
+                    .filter(m -> "u-me".equals(m.getUserId())).findFirst().orElseThrow();
+            assertEquals("People Lead", self.getRoleName());
+            assertTrue(self.isLeadership());
+
+            var invalid = com.agilespace.backend.dto.ProjectImportConfirmRequest.builder().members(List.of()).creatorRoleName("Tribe Lead").build();
+            ProjectMemberRole other = service.applyConfirmation(snapshot(), invalid, me).members().stream()
+                    .filter(m -> "u-me".equals(m.getUserId())).findFirst().orElseThrow();
+            assertEquals("Sem papel definido", other.getRoleName());
+            assertFalse(other.isLeadership());
         }
 
         @Test

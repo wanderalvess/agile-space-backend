@@ -224,11 +224,17 @@ public class JiraProfieldsService {
             "SEM PAPEL DEFINIDO");
 
     /**
+     * Cargos que quem importa pode dar a si mesmo na prévia, além dos sem governança. Quem chega aqui já passou em
+     * canImportTeam (administrador, "Pode criar equipes" ou Agile Master/People Lead no Jira), então não é promoção de terceiros.
+     */
+    private static final Set<String> SELF_LEADERSHIP_ROLES = Set.of("AGILE MASTER", "SCRUM MASTER", "PEOPLE LEAD", "PRODUCT OWNER");
+
+    /**
      * Confirma a importação com as escolhas do usuário na prévia. Reconsulta o Jira (fonte de verdade) e só aceita:
      * (1) editar campos do projeto; (2) escolher QUAIS pessoas entram — somente pessoas que o Jira devolveu;
      * (3) trocar o cargo para um cargo sem governança, ou manter exatamente o cargo de liderança que o Jira trouxe
-     * (ninguém se promove a liderança pela prévia); (4) marcar "sou eu" numa pessoa ainda sem conta vinculada.
-     * Quem importa e não se selecionou entra como Developer, nunca como liderança.
+     * (liderança de terceiros não muda pela prévia); (4) marcar "sou eu" numa pessoa ainda sem conta vinculada e dar a si
+     * mesmo o cargo que tem na squad. Quem importa e não está na lista entra com o cargo que escolheu (padrão: sem papel).
      */
     public ProjectDetailDto confirmImportFromProfields(String domain, String projectKey, String token,
                                                        com.agilespace.backend.dto.ProjectImportConfirmRequest request, User creator) {
@@ -280,14 +286,6 @@ public class JiraProfieldsService {
             String dedupe = base.getJiraAccountId() != null ? base.getJiraAccountId() : String.valueOf(base.getEmail());
             if (!taken.add(dedupe)) continue;
 
-            String requestedRole = req.getRoleName() == null ? "" : req.getRoleName().trim();
-            String finalRole = RoleNames.canonical(base.getRoleName());
-            if (!requestedRole.isEmpty()) {
-                boolean sameAsJira = requestedRole.equalsIgnoreCase(base.getRoleName());
-                boolean selfAssignable = SELF_ASSIGNABLE_ROLES.contains(requestedRole.toUpperCase(java.util.Locale.ROOT));
-                if (sameAsJira || selfAssignable) finalRole = RoleNames.canonical(requestedRole);
-            }
-            String upper = finalRole.toUpperCase(java.util.Locale.ROOT);
             String userId = base.getUserId();
             String rowSource = com.agilespace.backend.domain.MembershipSource.JIRA;
             if (req.isLinkToMe() && creator != null && (userId == null || userId.equals(creator.getId()))
@@ -295,6 +293,18 @@ public class JiraProfieldsService {
                 if (userId == null) rowSource = com.agilespace.backend.domain.MembershipSource.CLAIM; // "sou eu" na prévia
                 userId = creator.getId();
             }
+            boolean mine = creator != null && creator.getId() != null && creator.getId().equals(userId);
+
+            String requestedRole = req.getRoleName() == null ? "" : req.getRoleName().trim();
+            String finalRole = RoleNames.canonical(base.getRoleName());
+            if (!requestedRole.isEmpty()) {
+                String requestedUpper = requestedRole.toUpperCase(java.util.Locale.ROOT);
+                boolean sameAsJira = requestedRole.equalsIgnoreCase(base.getRoleName());
+                boolean selfAssignable = SELF_ASSIGNABLE_ROLES.contains(requestedUpper);
+                boolean ownLeadership = mine && SELF_LEADERSHIP_ROLES.contains(requestedUpper);
+                if (sameAsJira || selfAssignable || ownLeadership) finalRole = RoleNames.canonical(requestedRole);
+            }
+            String upper = finalRole.toUpperCase(java.util.Locale.ROOT);
             if (creator != null && creator.getId().equals(userId)) creatorLinked = true;
 
             chosen.add(ProjectMemberRole.builder()
@@ -312,15 +322,19 @@ public class JiraProfieldsService {
         }
 
         if (creator != null && !creatorLinked) {
+            String own = request.getCreatorRoleName() == null ? "" : request.getCreatorRoleName().trim();
+            String ownUpper = own.toUpperCase(java.util.Locale.ROOT);
+            boolean ownAllowed = !own.isEmpty() && (SELF_ASSIGNABLE_ROLES.contains(ownUpper) || SELF_LEADERSHIP_ROLES.contains(ownUpper));
+            String creatorRole = ownAllowed ? RoleNames.canonical(own) : RoleNames.SEM_PAPEL;
             chosen.add(ProjectMemberRole.builder()
                     .projectId(cleanKey)
-                    .roleName(RoleNames.SEM_PAPEL)
-                    .roleKey(RoleNames.SEM_PAPEL_KEY)
+                    .roleName(creatorRole)
+                    .roleKey(ownAllowed ? RoleNames.keyOf(creatorRole) : RoleNames.SEM_PAPEL_KEY)
                     .jiraAccountId(creator.getJiraAccountId())
                     .displayName(creator.getName())
                     .email(creator.getEmail())
                     .userId(creator.getId())
-                    .isLeadership(false)
+                    .isLeadership(ownAllowed && LEADERSHIP_ROLE_NAMES.contains(creatorRole.toUpperCase(java.util.Locale.ROOT)))
                     .source(com.agilespace.backend.domain.MembershipSource.MANUAL)
                     .build());
         }

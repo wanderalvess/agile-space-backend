@@ -26,6 +26,8 @@ public class ProjectImportConfirmRequest {
     private String status;
     private String creationDate;
     private List<Member> members;
+    /** Cargo de quem importa quando não está na lista do Jira e não marcou "sou eu" em ninguém (vazio = sem papel definido). */
+    private String creatorRoleName;
 
     @Data
     @Builder
@@ -35,7 +37,7 @@ public class ProjectImportConfirmRequest {
         private String jiraAccountId;
         private String email;
         private String displayName;
-        /** Cargo escolhido na prévia. Cargos de liderança só valem se já vieram do Jira. */
+        /** Cargo escolhido na prévia. Liderança só vale se veio do Jira ou se é a linha de quem importa ("sou eu"). */
         private String roleName;
         /** O usuário que está importando marcou esta pessoa como "sou eu". */
         private boolean linkToMe;
