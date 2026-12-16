@@ -437,6 +437,22 @@ class JiraProfieldsServiceTest {
         }
     }
 
+    @Test
+    @DisplayName("Linha sem e-mail (oculto no Jira) vincula pela conta do Jira; com e-mail, o e-mail vale primeiro; nome nunca vincula")
+    void linksRegisteredUserByEmailThenJiraAccount() {
+        User ana = User.builder().id("u-ana").email("ana@x.com").jiraAccountId("JIRAUSER1").build();
+        when(userRepository.findByEmail("ana@x.com")).thenReturn(java.util.Optional.of(ana));
+        when(userRepository.findByJiraAccountId("JIRAUSER2")).thenReturn(java.util.Optional.of(User.builder().id("u-beto").build()));
+
+        ProjectMemberRole comEmail = ProjectMemberRole.builder().jiraAccountId("JIRAUSER9").email("ana@x.com").build();
+        ProjectMemberRole semEmail = ProjectMemberRole.builder().jiraAccountId("JIRAUSER2").displayName("Beto").build();
+        ProjectMemberRole soNome = ProjectMemberRole.builder().displayName("Ana Lider").build();
+
+        assertEquals("u-ana", service.findRegisteredUser(comEmail).orElseThrow().getId());
+        assertEquals("u-beto", service.findRegisteredUser(semEmail).orElseThrow().getId());
+        assertTrue(service.findRegisteredUser(soNome).isEmpty());
+    }
+
     @Nested
     @DisplayName("Confirmação da importação com escolhas da prévia")
     class ConfirmationTests {

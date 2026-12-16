@@ -445,17 +445,15 @@ public class JiraProfieldsService {
         embedAvatars(members, cleanDomain, token);
 
         for (ProjectMemberRole m : members) {
-            // Tenta vincular com usuário do banco se já existir
-            if (m.getEmail() != null && !m.getEmail().isBlank()) {
-                Optional<User> existingUser = userRepository.findByEmail(m.getEmail());
-                existingUser.ifPresent(u -> {
-                    m.setUserId(u.getId());
-                    // Conta que já existia e entra no roster por e-mail: sem cargo, recebe a role do Jira (nunca sobrescreve).
-                    if (cargoPreenchimento != null) {
-                        cargoPreenchimento.preencherSeVazio(u, m.getRoleName(), "importação do Profields " + cleanKey);
-                    }
-                });
-            }
+            // Tenta vincular com usuário do banco se já existir: pelo e-mail e, quando o Jira não devolve e-mail
+            // (ele pode ficar oculto), pela conta do Jira. Nome nunca vincula.
+            findRegisteredUser(m).ifPresent(u -> {
+                m.setUserId(u.getId());
+                // Conta que já existia e entra no roster: sem cargo, recebe a role do Jira (nunca sobrescreve).
+                if (cargoPreenchimento != null) {
+                    cargoPreenchimento.preencherSeVazio(u, m.getRoleName(), "importação do Profields " + cleanKey);
+                }
+            });
         }
 
         if (creatorFallback && creator != null && members.stream().noneMatch(m -> creator.getId().equals(m.getUserId()))) {
@@ -475,6 +473,20 @@ public class JiraProfieldsService {
         }
 
         return new ProfieldsSnapshot(project, members);
+    }
+
+    /** Conta já cadastrada desta linha: pelo e-mail e, se não há e-mail, pela conta do Jira. Conta ambígua não vincula. */
+    Optional<User> findRegisteredUser(ProjectMemberRole m) {
+        try {
+            if (notBlank(m.getEmail())) {
+                Optional<User> byEmail = userRepository.findByEmail(m.getEmail());
+                if (byEmail.isPresent()) return byEmail;
+            }
+            if (notBlank(m.getJiraAccountId())) return userRepository.findByJiraAccountId(m.getJiraAccountId().trim());
+        } catch (org.springframework.dao.IncorrectResultSizeDataAccessException e) {
+            log.warn("Mais de uma conta para a mesma pessoa do Jira; vínculo automático ignorado.");
+        }
+        return Optional.empty();
     }
 
     /** Motivo curto para o usuário (sem URL nem detalhe de rede). */
