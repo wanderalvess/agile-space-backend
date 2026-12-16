@@ -180,4 +180,12 @@ class SquadResumoServiceTest {
         assertNull(asMember.pessoas().get(0).motivo());
         assertEquals("Férias", service.foraHoje("SQ", true, TODAY).pessoas().get(0).motivo());
     }
+
+    @Test
+    @DisplayName("Sem variação a conclusão concorda: igual ao dia anterior")
+    void unchangedWordingAgrees() {
+        var series = List.of(snap("2026-12-14", 9, 1), snap("2026-12-15", 9, 1));
+        var c = SquadResumoService.compute(SquadResumoService.CATALOG.get("concluidos"), series, TODAY, null, null, null);
+        assertEquals("9 itens hoje, igual ao dia anterior.", c.conclusao());
+    }
 }

@@ -193,6 +193,8 @@ public class SquadSyncService {
             effectiveSprintId = withSnapshotFallback(pickEffectiveSprint(sprintMeta), snapshots);
         }
 
+        effectiveSprintId = keepActiveSprintOnEmptyDelta(isFull, effectiveSprintId, config.getActiveSprintId(), snapshots);
+
         reconcileSprintMetaWithJira(sprintMeta, creds.domain(), creds.token());
         applyReconciledSprintNames(snapshots, sprintMeta);
 
@@ -942,6 +944,15 @@ public class SquadSyncService {
      * Quando os metadados de sprint não identificam a sprint efetiva (UNMAPPED) mas as issues já carregam um id de
      * sprint real, usa o mais frequente. Evita gravar active_sprint_id = UNMAPPED com o rollup na sprint real.
      */
+    /**
+     * Sync incremental em que nenhuma issue mudou não diz nada sobre a sprint: sem isto a squad cai em UNMAPPED
+     * (sprint sem nome, 1 item) até a próxima reconciliação completa. Mantém a sprint ativa que já estava gravada.
+     */
+    static String keepActiveSprintOnEmptyDelta(boolean isFull, String effective, String configActive, List<SquadIssueSnapshot> snapshots) {
+        if (isFull || !snapshots.isEmpty() || !UNMAPPED_SPRINT_ID.equals(effective)) return effective;
+        return isBlank(configActive) ? effective : configActive;
+    }
+
     static String withSnapshotFallback(String effective, List<SquadIssueSnapshot> snapshots) {
         if (!UNMAPPED_SPRINT_ID.equals(effective)) return effective;
         return snapshots.stream()

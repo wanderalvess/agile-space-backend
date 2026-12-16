@@ -185,7 +185,7 @@ public class SquadResumoService {
     }
 
     private static String compare(double delta, String base) {
-        if (delta == 0) return "igual a " + base;
+        if (delta == 0) return base.startsWith("o ") ? "igual ao " + base.substring(2) : "igual a " + base;
         return fmt(Math.abs(delta)) + (delta > 0 ? " a mais que " : " a menos que ") + base;
     }
 

@@ -227,4 +227,15 @@ class SquadSyncCockpitTest {
 
         verify(cockpitStore).saveCloseItems(eq("SQ1"), eq("41"), any(), eq(previous));
     }
+
+    @Test
+    void syncIncrementalSemNenhumaIssueMudadaMantemASprintAtivaEmVezDeCairEmUnmapped() {
+        SquadIssueSnapshot x = SquadIssueSnapshot.builder().jiraKey("A-1").sprintId("42").build();
+        assertEquals("53693", SquadSyncService.keepActiveSprintOnEmptyDelta(false, "UNMAPPED", "53693", List.of()));
+        // sync completo, ou delta com issues, ou sem sprint gravada: nada muda
+        assertEquals("UNMAPPED", SquadSyncService.keepActiveSprintOnEmptyDelta(true, "UNMAPPED", "53693", List.of()));
+        assertEquals("UNMAPPED", SquadSyncService.keepActiveSprintOnEmptyDelta(false, "UNMAPPED", "53693", List.of(x)));
+        assertEquals("UNMAPPED", SquadSyncService.keepActiveSprintOnEmptyDelta(false, "UNMAPPED", null, List.of()));
+        assertEquals("54000", SquadSyncService.keepActiveSprintOnEmptyDelta(false, "54000", "53693", List.of()));
+    }
 }
