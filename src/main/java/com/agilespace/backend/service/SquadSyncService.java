@@ -146,6 +146,7 @@ public class SquadSyncService {
         if (!isFull) isFull = isBlank(config.getLastSyncAt());
         if (!isFull) isFull = isBlank(config.getLastFullReconcileAt());
         if (!isFull) isFull = isBlank(config.getActiveSprintId());
+        if (!isFull) isFull = unmappedNeedsFull(config.getActiveSprintId(), parseInstantFlexible(config.getLastFullReconcileAt()), Instant.now());
         if (!isFull) {
             Instant lastFull = parseInstantFlexible(config.getLastFullReconcileAt());
             isFull = lastFull == null || Duration.between(lastFull, Instant.now()).toMillis() > reconcileIntervalHours * 3_600_000L;
@@ -944,6 +945,16 @@ public class SquadSyncService {
      * Quando os metadados de sprint não identificam a sprint efetiva (UNMAPPED) mas as issues já carregam um id de
      * sprint real, usa o mais frequente. Evita gravar active_sprint_id = UNMAPPED com o rollup na sprint real.
      */
+    /**
+     * Squad gravada como UNMAPPED só se corrige com um sync completo (o incremental não traz a sprint de quem não mudou).
+     * Sem isto o botão Sincronizar não resolve e a tela fica em "1 item" até a reconciliação periódica. O intervalo
+     * evita um sync completo a cada rodada em quem realmente não tem sprint (quadro Kanban).
+     */
+    static boolean unmappedNeedsFull(String activeSprintId, Instant lastFull, Instant now) {
+        if (!UNMAPPED_SPRINT_ID.equals(activeSprintId)) return false;
+        return lastFull == null || Duration.between(lastFull, now).toMinutes() >= 10;
+    }
+
     /**
      * Sync incremental em que nenhuma issue mudou não diz nada sobre a sprint: sem isto a squad cai em UNMAPPED
      * (sprint sem nome, 1 item) até a próxima reconciliação completa. Mantém a sprint ativa que já estava gravada.

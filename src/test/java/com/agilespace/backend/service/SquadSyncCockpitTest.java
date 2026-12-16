@@ -238,4 +238,13 @@ class SquadSyncCockpitTest {
         assertEquals("UNMAPPED", SquadSyncService.keepActiveSprintOnEmptyDelta(false, "UNMAPPED", null, List.of()));
         assertEquals("54000", SquadSyncService.keepActiveSprintOnEmptyDelta(false, "54000", "53693", List.of()));
     }
+
+    @Test
+    void squadEmUnmappedPedeSyncCompletoMasNaoACadaRodada() {
+        Instant now = Instant.parse("2026-12-16T15:00:00Z");
+        assertTrue(SquadSyncService.unmappedNeedsFull("UNMAPPED", now.minusSeconds(3600), now));
+        assertTrue(SquadSyncService.unmappedNeedsFull("UNMAPPED", null, now));
+        assertFalse(SquadSyncService.unmappedNeedsFull("UNMAPPED", now.minusSeconds(120), now));
+        assertFalse(SquadSyncService.unmappedNeedsFull("53693", now.minusSeconds(3600), now));
+    }
 }
