@@ -155,6 +155,27 @@ class SquadMetricasPessoaisServiceTest {
     }
 
     @Test
+    @DisplayName("Sem itens abertos não há carga nem sinal (nada de folga por não ter o que fazer)")
+    void semItensAbertosSemCarga() {
+        MeuTrabalho m = SquadMetricasPessoaisService.computeMeuTrabalho(inputs(List.of(issue("A-1", "done", 4, 4, null, "acc-dev", "Task")),
+                List.of(membro("acc-dev", 6.0)), List.of()), "acc-dev");
+        assertNull(m.cargaPercentual());
+        assertNull(m.sinal());
+        assertEquals(30.0, m.horasLivres());
+    }
+
+    @Test
+    @DisplayName("Números com vírgula decimal no texto, como nos cartões")
+    void virgulaNaLeitura() {
+        List<SquadIssueSnapshot> is = new ArrayList<>();
+        for (int i = 0; i < 2; i++) is.add(issue("N-" + i, "done", 10, 13, null, "a", "Task"));
+        is.add(issue("N-9", "done", 10, 14, null, "a", "Task")); // 40 h / 30 h = 133,3%
+        Precisao p = SquadMetricasPessoaisService.computePrecisao(inputs(is, List.of(), List.of()));
+        assertTrue(p.leitura().contains("133,3%"), p.leitura());
+        assertFalse(p.leitura().matches(".*\\d\\.\\d%.*"), p.leitura());
+    }
+
+    @Test
     @DisplayName("Sem itens, ou tudo concluído: leitura própria")
     void leituras() {
         assertEquals("Você não tem itens atribuídos na sprint ativa.",
@@ -216,7 +237,8 @@ class SquadMetricasPessoaisServiceTest {
         assertEquals(1, p.abaixo());
         assertTrue(p.amostraSuficiente());
         assertTrue(p.leitura().contains("perto do real"), p.leitura());
-        assertEquals("D-2", p.maioresDesvios().get(0).chave(), "maior diferença em horas primeiro");
+        assertEquals(List.of("D-2", "D-3"), p.maioresDesvios().stream().map(SquadMetricasPessoaisService.Desvio::chave).toList(),
+                "só quem saiu da faixa, o de maior diferença em horas primeiro");
         var story = p.porTipo().stream().filter(t -> t.tipo().equals("Story")).findFirst().orElseThrow();
         assertEquals(2, story.itens());
         assertEquals(125.0, story.razaoPercentual());

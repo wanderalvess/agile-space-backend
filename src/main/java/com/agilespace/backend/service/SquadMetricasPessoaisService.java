@@ -122,7 +122,7 @@ public class SquadMetricasPessoaisService {
             int free = 0;
             for (LocalDate d : left) if (!in.calendar().isAbsent(acc, d)) free++;
             livres = SquadCockpitService.round1(cap * free);
-            if (cap * free > 0) {
+            if (cap * free > 0 && aFazer + andamento > 0) {
                 carga = SquadCockpitService.round1(restante * 100 / (cap * free));
                 sinal = carga > LOAD_OVER ? "sobrecarga" : carga > LOAD_HIGH ? "carga alta" : carga < LOAD_FREE ? "folga" : "no ritmo";
             }
@@ -197,7 +197,7 @@ public class SquadMetricasPessoaisService {
             if (pct > 100 + FAIXA_PCT) acima++; else if (pct < 100 - FAIXA_PCT) abaixo++; else noAlvo++;
             double[] t = tipos.computeIfAbsent(s.getType() == null || s.getType().isBlank() ? "Outros" : s.getType(), k -> new double[3]);
             t[0]++; t[1] += e; t[2] += l;
-            desvios.add(new Desvio(s.getJiraKey(), s.getTitle() != null ? s.getTitle() : s.getJiraKey(), s.getType(),
+            if (Math.abs(pct - 100) > FAIXA_PCT) desvios.add(new Desvio(s.getJiraKey(), s.getTitle() != null ? s.getTitle() : s.getJiraKey(), s.getType(),
                     SquadCockpitService.round1(e), SquadCockpitService.round1(l), SquadCockpitService.round1(pct)));
         }
         int considerados = noAlvo + acima + abaixo;
@@ -250,7 +250,7 @@ public class SquadMetricasPessoaisService {
 
     private static String fmt(Double v) {
         if (v == null) return "?";
-        return v == Math.floor(v) ? String.valueOf(v.longValue()) : String.valueOf(v);
+        return v == Math.floor(v) ? String.valueOf(v.longValue()) : String.valueOf(v).replace('.', ',');
     }
 
     private static String fmt(double v) {
