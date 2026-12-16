@@ -183,6 +183,11 @@ app:
     enabled: ${JIRA_HOURS_DIGEST_ENABLED:false}
     time: ${JIRA_HOURS_DIGEST_TIME:07:30}
     zone: ${JIRA_HOURS_DIGEST_ZONE:America/Sao_Paulo}
+  discrepancias-aviso:
+    # Aviso automático das discrepâncias da sprint no Google Chat/sino, na frequência que a liderança de cada squad definiu.
+    # Desligado por padrão. Só lê dados já sincronizados do banco (não chama o Jira).
+    enabled: ${DISCREPANCIAS_AVISO_ENABLED:false}
+    zone: ${DISCREPANCIAS_AVISO_ZONE:America/Sao_Paulo}
   # Endereço do portal para o link "Abrir o painel" nas mensagens do Google Chat. Vazio = a mensagem sai sem link.
   public-url: ${APP_PUBLIC_URL:}
   google-chat:

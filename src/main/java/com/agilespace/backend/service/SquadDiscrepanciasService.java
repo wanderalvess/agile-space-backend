@@ -95,6 +95,15 @@ public class SquadDiscrepanciasService {
         return montar(in, todos, tipoNorm, responsavel, status);
     }
 
+    /**
+     * Resumo para o aviso automático (sem usuário logado: quem chama já decidiu que a squad pode ser avisada). Mesmas
+     * regras de {@link #listar}, sem filtros; lê só o banco.
+     */
+    public Resultado resumoParaAviso(Squad squad, LocalDate today) {
+        Inputs in = cockpitService.loadInputs(squad, squad.getId(), true, today);
+        return montar(in, detectar(in), null, null, null);
+    }
+
     /** Aplica filtros combináveis (resumo conta só pelos filtros de pessoa e status, para as abas não sumirem). */
     Resultado montar(Inputs in, List<Item> todos, String tipo, String responsavel, String status) {
         Map<String, LocalDateTime> ultimas = ultimasNotificacoes(in.squadId(), todos);
