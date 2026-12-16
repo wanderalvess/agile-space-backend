@@ -1,5 +1,6 @@
 package com.agilespace.backend.scheduler;
 
+import com.agilespace.backend.service.DiscrepanciaAvisoPessoalService;
 import com.agilespace.backend.service.DiscrepanciaAvisoService;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
@@ -21,6 +22,7 @@ import java.time.ZonedDateTime;
 public class DiscrepanciaAvisoScheduler {
 
     private final DiscrepanciaAvisoService service;
+    private final DiscrepanciaAvisoPessoalService pessoalService;
 
     @Value("${app.discrepancias-aviso.enabled:false}")
     private boolean enabled;
@@ -44,6 +46,11 @@ public class DiscrepanciaAvisoScheduler {
             service.rodar(now);
         } catch (Exception e) {
             log.error("[discrepancias-aviso] falha geral: {}", e.getClass().getSimpleName());
+        }
+        try {
+            pessoalService.rodar(now);
+        } catch (Exception e) {
+            log.error("[discrepancias-aviso-pessoal] falha geral: {}", e.getClass().getSimpleName());
         }
     }
 }

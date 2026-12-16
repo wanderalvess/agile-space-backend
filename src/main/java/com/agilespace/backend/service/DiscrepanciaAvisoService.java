@@ -3,7 +3,9 @@ package com.agilespace.backend.service;
 import com.agilespace.backend.domain.DiscrepanciaAvisoConfig;
 import com.agilespace.backend.domain.Notification;
 import com.agilespace.backend.domain.Squad;
+import com.agilespace.backend.domain.DiscrepanciaAvisoPessoal;
 import com.agilespace.backend.repository.DiscrepanciaAvisoConfigRepository;
+import com.agilespace.backend.repository.DiscrepanciaAvisoPessoalRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -44,6 +46,7 @@ public class DiscrepanciaAvisoService {
     static final List<Integer> DIAS_UTEIS = List.of(1, 2, 3, 4, 5);
 
     private final DiscrepanciaAvisoConfigRepository repository;
+    private final DiscrepanciaAvisoPessoalRepository pessoalRepository;
     private final SquadAccessService accessService;
     private final SquadService squadService;
     private final SquadDiscrepanciasService discrepanciasService;
@@ -194,7 +197,11 @@ public class DiscrepanciaAvisoService {
         }
         if (cfg.isCanalSino()) {
             try {
-                Set<String> leaders = squadHoursService.leadershipUserIds(squad);
+                Set<String> leaders = new java.util.LinkedHashSet<>(squadHoursService.leadershipUserIds(squad));
+                // Quem ligou o panorama da squad no proprio aviso recebe por la: sem duplicidade.
+                for (DiscrepanciaAvisoPessoal p : pessoalRepository.findBySquadIdAndAtivoTrueAndEscopo(squadId, DiscrepanciaAvisoPessoalService.SQUAD)) {
+                    leaders.remove(p.getUserId());
+                }
                 Set<String> notified = leaders.isEmpty() ? Set.of() : notificationService.notifyUsers(leaders,
                         new NotificationService.Draft(Notification.REMINDER, "Discrepâncias da sprint", composeSinoText(r, tipos),
                                 LINK, null, squadId, "DISCREPANCIA_AVISO:" + squadId + ":" + today),
@@ -350,7 +357,7 @@ public class DiscrepanciaAvisoService {
         return out;
     }
 
-    private static String joinInts(List<Integer> l) {
+    static String joinInts(List<Integer> l) {
         return String.join(",", l.stream().map(String::valueOf).toList());
     }
 

@@ -29,6 +29,7 @@ import static org.mockito.Mockito.*;
 class DiscrepanciaAvisoServiceTest {
 
     @Mock DiscrepanciaAvisoConfigRepository repository;
+    @Mock com.agilespace.backend.repository.DiscrepanciaAvisoPessoalRepository pessoalRepository;
     @Mock SquadAccessService accessService;
     @Mock SquadService squadService;
     @Mock SquadDiscrepanciasService discrepanciasService;
@@ -43,7 +44,7 @@ class DiscrepanciaAvisoServiceTest {
     @BeforeEach
     void setup() {
         MockitoAnnotations.openMocks(this);
-        service = new DiscrepanciaAvisoService(repository, accessService, squadService, discrepanciasService, chatService,
+        service = new DiscrepanciaAvisoService(repository, pessoalRepository, accessService, squadService, discrepanciasService, chatService,
                 notificationService, squadHoursService);
         ReflectionTestUtils.setField(service, "publicUrl", "https://portal.exemplo.com.br/");
         when(accessService.isSquadLeadership(eq(SQ), eq("lider"), any())).thenReturn(true);
@@ -308,6 +309,21 @@ class DiscrepanciaAvisoServiceTest {
         service.rodar(at(9, 8, 0));
         verify(chatService, never()).postNow(anyString(), anyString());
         verify(notificationService).notifyUsers(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("Quem ligou o panorama da squad no proprio aviso não recebe o sino da squad em duplicidade")
+    void liderComAvisoPessoalNaoRecebeEmDuplicidade() {
+        DiscrepanciaAvisoConfig c = cfg("DIARIA", "1,2,3,4,5", "08:00", false, true);
+        when(repository.findByAtivoTrue()).thenReturn(List.of(c));
+        when(discrepanciasService.resumoParaAviso(any(), any())).thenReturn(resultado(1, 0));
+        when(squadHoursService.leadershipUserIds(squad)).thenReturn(Set.of("lider", "outro"));
+        when(pessoalRepository.findBySquadIdAndAtivoTrueAndEscopo(SQ, "SQUAD")).thenReturn(List.of(
+                com.agilespace.backend.domain.DiscrepanciaAvisoPessoal.builder().squadId(SQ).userId("lider").ativo(true).escopo("SQUAD").build()));
+        service.rodar(at(9, 8, 0));
+        ArgumentCaptor<java.util.Collection<String>> dest = ArgumentCaptor.forClass(java.util.Collection.class);
+        verify(notificationService).notifyUsers(dest.capture(), any(), any());
+        assertEquals(Set.of("outro"), Set.copyOf(dest.getValue()));
     }
 
     // ------------------------------------------------------------ conteúdo
