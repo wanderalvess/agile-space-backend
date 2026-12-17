@@ -43,6 +43,7 @@ public class NotificationService {
     private final UserRepository userRepository;
     private final ConversationService conversationService;
     private final UserSignalService signalService;
+    private final NotificationPreferenceService preferenceService;
 
     /** O que um gatilho quer avisar. {@code dedupeKey} != null = no máximo uma por pessoa com essa chave. */
     public record Draft(String kind, String title, String text, String link, String actorId, String squadId, String dedupeKey) { }
@@ -103,6 +104,11 @@ public class NotificationService {
         for (String r : recipients) {
             if (r != null && !r.isBlank() && !r.equals(draft.actorId())) targets.add(r);
         }
+        if (targets.isEmpty()) {
+            return Set.of();
+        }
+        // Quem desligou este tipo na central de notificacoes nao recebe (tipos essenciais nunca sao filtrados).
+        targets.removeAll(preferenceService.desligaramPara(draft.dedupeKey(), targets));
         if (targets.isEmpty()) {
             return Set.of();
         }

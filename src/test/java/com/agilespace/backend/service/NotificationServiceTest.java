@@ -31,6 +31,7 @@ class NotificationServiceTest {
     @Mock private UserRepository userRepository;
     @Mock private ConversationService conversationService;
     @Mock private UserSignalService signalService;
+    @Mock private NotificationPreferenceService preferenceService;
     @InjectMocks private NotificationService service;
 
     @Test
@@ -117,6 +118,25 @@ class NotificationServiceTest {
         assertEquals("carla", saved.getValue().get(0).getUserId());
         assertEquals("/room/r1", saved.getValue().get(0).getLink());
         verify(signalService).signal(Set.of("carla"), UserSignalService.NOTIFICATION);
+    }
+
+    @Test
+    @DisplayName("Quem desligou o tipo na central de notificações não recebe nem o sinal; se todos desligaram, nada é gravado")
+    @SuppressWarnings("unchecked")
+    void notifyUsersRespectsPreferences() {
+        when(preferenceService.desligaramPara(eq("POKER_ASYNC:r1"), any())).thenReturn(Set.of("bob"));
+        Set<String> notified = service.notifyUsers(List.of("ana", "bob", "carla"),
+                new NotificationService.Draft("REMINDER", "Sala", "Falta seu voto.", "/room/r1", "ana", "SQ", "POKER_ASYNC:r1"),
+                UserSignalService.NOTIFICATION);
+        assertEquals(Set.of("carla"), notified);
+        verify(signalService).signal(Set.of("carla"), UserSignalService.NOTIFICATION);
+
+        reset(notificationRepository, signalService);
+        when(preferenceService.desligaramPara(eq("POKER_ASYNC:r2"), any())).thenReturn(Set.of("bob"));
+        assertTrue(service.notifyUsers(List.of("bob"),
+                new NotificationService.Draft("REMINDER", "Sala", "Falta seu voto.", "/room/r2", "ana", "SQ", "POKER_ASYNC:r2"), null).isEmpty());
+        verify(notificationRepository, never()).saveAll(any());
+        verifyNoInteractions(signalService);
     }
 
     @Test
