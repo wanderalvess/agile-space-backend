@@ -188,6 +188,10 @@ app:
     # Desligado por padrão. Só lê dados já sincronizados do banco (não chama o Jira).
     enabled: ${DISCREPANCIAS_AVISO_ENABLED:false}
     zone: ${DISCREPANCIAS_AVISO_ZONE:America/Sao_Paulo}
+  aviso-pessoal:
+    # Avisos pessoais (lembrete de horas, itens parados, resumo semanal): cada pessoa liga os seus, que nascem desligados.
+    # Ligado por padrão porque sem ninguém ter ligado nada o agendador não faz nada. false = desliga tudo.
+    enabled: ${AVISO_PESSOAL_ENABLED:true}
   # Endereço do portal para o link "Abrir o painel" nas mensagens do Google Chat. Vazio = a mensagem sai sem link.
   public-url: ${APP_PUBLIC_URL:}
   google-chat:
