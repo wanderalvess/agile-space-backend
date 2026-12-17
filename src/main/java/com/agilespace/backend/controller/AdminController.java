@@ -38,6 +38,9 @@ public class AdminController {
     @Autowired
     private UserRepository userRepository;
 
+    @Autowired
+    private com.agilespace.backend.service.AdminUserDeletionService userDeletionService;
+
     @GetMapping("/stats")
     public ResponseEntity<Map<String, Object>> getStats() {
         return ResponseEntity.ok(service.getSystemStats());
@@ -110,6 +113,14 @@ public class AdminController {
     @GetMapping("/sessions")
     public ResponseEntity<List<UnifiedSessionDto>> getSessions() {
         return ResponseEntity.ok(service.getSessions());
+    }
+
+    /** Apaga de vez uma conta inativa (desativar vem antes). Ver AdminUserDeletionService. */
+    @DeleteMapping("/users/{id}")
+    public ResponseEntity<com.agilespace.backend.service.AdminUserDeletionService.Resultado> deleteUser(
+            @PathVariable String id, jakarta.servlet.http.HttpServletRequest request) {
+        String caller = (String) request.getAttribute(com.agilespace.backend.security.JwtAuthenticationFilter.ATTR_USER_ID);
+        return ResponseEntity.ok(userDeletionService.apagar(id, caller));
     }
 
     @DeleteMapping("/sessions/{id}")
