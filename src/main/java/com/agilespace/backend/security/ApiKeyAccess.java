@@ -32,6 +32,21 @@ public final class ApiKeyAccess {
         }
     }
 
+    /**
+     * 403 se a chave for restrita a outra squad. Mesma regra do MCP (ApiKeyContext.requireSquad): chave antiga ou sem
+     * squad (as de ADMIN) não tem restrição.
+     */
+    public static void requireSquad(HttpServletRequest request, String squadId) {
+        Boolean grandfathered = (Boolean) request.getAttribute(ApiKeyAuthenticationFilter.ATTR_API_KEY_GRANDFATHERED);
+        String keySquad = (String) request.getAttribute(ApiKeyAuthenticationFilter.ATTR_API_KEY_SQUAD_ID);
+        if (Boolean.TRUE.equals(grandfathered) || keySquad == null) {
+            return;
+        }
+        if (!keySquad.equalsIgnoreCase(squadId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Chave de API restrita à squad " + keySquad + ".");
+        }
+    }
+
     /** dono da chave que autenticou a request, ou o fallback se a chave for anônima/antiga. */
     public static String ownerUserIdOrFallback(HttpServletRequest request, String fallback) {
         String ownerUserId = (String) request.getAttribute(ApiKeyAuthenticationFilter.ATTR_API_KEY_OWNER_ID);

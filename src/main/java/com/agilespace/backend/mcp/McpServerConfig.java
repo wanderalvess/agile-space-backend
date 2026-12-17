@@ -42,9 +42,10 @@ public class McpServerConfig {
             McpKnowledgeTools knowledgeTools,
             McpSquadTools squadTools,
             McpPokerTools pokerTools,
-            McpPromptHubTools promptHubTools) {
+            McpPromptHubTools promptHubTools,
+            McpMassaTools massaTools) {
         return MethodToolCallbackProvider.builder()
-                .toolObjects(knowledgeTools, squadTools, pokerTools, promptHubTools)
+                .toolObjects(knowledgeTools, squadTools, pokerTools, promptHubTools, massaTools)
                 .build();
     }
 
