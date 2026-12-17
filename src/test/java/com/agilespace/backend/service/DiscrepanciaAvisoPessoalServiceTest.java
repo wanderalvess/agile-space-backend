@@ -37,6 +37,7 @@ class DiscrepanciaAvisoPessoalServiceTest {
     @Mock SquadDiscrepanciasService discrepanciasService;
     @Mock NotificationService notificationService;
     @Mock UserRepository userRepository;
+    @Mock UserChatService userChatService;
 
     Squad squad = Squad.builder().id(SQ).name("Squad Um").jiraProjectKey("ABC").build();
     DiscrepanciaAvisoPessoalService service;
@@ -45,7 +46,7 @@ class DiscrepanciaAvisoPessoalServiceTest {
     void setup() {
         MockitoAnnotations.openMocks(this);
         service = new DiscrepanciaAvisoPessoalService(repository, accessService, squadService, discrepanciasService,
-                notificationService, userRepository);
+                notificationService, userRepository, userChatService);
         when(accessService.matchesSquad(eq(SQ), anyString(), any())).thenReturn(true);
         when(accessService.isSquadLeadership(eq(SQ), eq("lider"), any())).thenReturn(true);
         when(repository.findBySquadIdAndUserId(anyString(), anyString())).thenReturn(Optional.empty());
@@ -199,6 +200,36 @@ class DiscrepanciaAvisoPessoalServiceTest {
     }
 
     // ------------------------------------------------------------ envio
+
+    @Test
+    @DisplayName("Meu Google Chat: com webhook pessoal o mesmo aviso vai ao espaço da pessoa; falha do Chat não desfaz o sino")
+    void enviaTambemAoChatPessoal() {
+        DiscrepanciaAvisoPessoal p = pref("dev", "MEUS", "DIARIA", "1,2,3,4,5", "08:00", "SEM_ESTIMATIVA");
+        when(repository.findByAtivoTrue()).thenReturn(List.of(p));
+        when(discrepanciasService.resumoParaAviso(any(), any())).thenReturn(resultado());
+        doReturn(java.util.Set.of("dev")).when(notificationService).notifyUsers(any(), any(), any());
+        when(userChatService.send(eq("dev"), anyString())).thenReturn(Optional.of(new GoogleChatClient.Result(false, 500, "falhou")));
+
+        assertEquals(1, service.rodar(at(9, 8, 0)));
+
+        ArgumentCaptor<String> texto = ArgumentCaptor.forClass(String.class);
+        verify(userChatService).send(eq("dev"), texto.capture());
+        assertTrue(texto.getValue().contains("ABC-1"), texto.getValue());
+        assertFalse(texto.getValue().contains("ABC-3"), "item do colega não vai ao Chat dele");
+        assertNotNull(p.getUltimoEnvioEm());
+        assertTrue(p.getUltimoResultado().contains("Meu Chat: FALHOU"), p.getUltimoResultado());
+    }
+
+    @Test
+    @DisplayName("Meu Google Chat: sem sino enviado (já recebeu hoje) não repete no Chat")
+    void naoRepeteNoChat() {
+        DiscrepanciaAvisoPessoal p = pref("dev", "MEUS", "DIARIA", "1,2,3,4,5", "08:00", "SEM_ESTIMATIVA");
+        when(repository.findByAtivoTrue()).thenReturn(List.of(p));
+        when(discrepanciasService.resumoParaAviso(any(), any())).thenReturn(resultado());
+        doReturn(java.util.Set.of()).when(notificationService).notifyUsers(any(), any(), any());
+        service.rodar(at(9, 8, 0));
+        verifyNoInteractions(userChatService);
+    }
 
     @Test
     @DisplayName("Meus itens: avisa só o dono, só com os itens dele (chave sem diferenciar maiúsculas), sem nomes e sem horas")

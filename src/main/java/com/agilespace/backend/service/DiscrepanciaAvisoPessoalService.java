@@ -43,6 +43,7 @@ public class DiscrepanciaAvisoPessoalService {
     private final SquadDiscrepanciasService discrepanciasService;
     private final NotificationService notificationService;
     private final UserRepository userRepository;
+    private final UserChatService userChatService;
 
     // ---------------------------------------------------------------- contrato
 
@@ -182,7 +183,13 @@ public class DiscrepanciaAvisoPessoalService {
                         composeTexto(r, tipos, meus), DiscrepanciaAvisoService.LINK, null, p.getSquadId(),
                         "DISCREPANCIA_PESSOAL:" + p.getSquadId() + ":" + p.getUserId() + ":" + today),
                 UserSignalService.NOTIFICATION);
-        fechar(p, today, !enviados.isEmpty(), "Sino: " + enviados.size() + " pessoa(s)", now);
+        String canais = "Sino: " + enviados.size() + " pessoa(s)";
+        if (!enviados.isEmpty()) {
+            // "Meu Google Chat": o mesmo aviso vai tambem ao espaco da propria pessoa, se ela configurou um.
+            var chat = userChatService.send(p.getUserId(), composeTexto(r, tipos, meus));
+            if (chat.isPresent()) canais += chat.get().ok() ? "; Meu Chat: enviado" : "; Meu Chat: FALHOU";
+        }
+        fechar(p, today, !enviados.isEmpty(), canais, now);
     }
 
     private void fechar(DiscrepanciaAvisoPessoal p, LocalDate today, boolean enviou, String resultado, ZonedDateTime now) {
