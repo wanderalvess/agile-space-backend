@@ -28,7 +28,7 @@ class SquadProximaSprintServiceTest {
     void somaPorPapel() {
         var roster = List.of(membro("a", "Ana", "Developer"), membro("b", "Bruno", "Developer"), membro("c", "Carla", "QA"));
         var entradas = List.of(item("K-1", "a", "Ana", 10L), item("K-2", "b", "Bruno", 6L), item("K-3", "a", "Ana", 4L), item("K-4", "c", "Carla", 8L));
-        var r = SquadProximaSprintService.calcular(SPRINT, entradas, roster, false);
+        var r = SquadProximaSprintService.calcular(SPRINT, entradas, roster, SquadProximaSprintService.Capacidade.vazia(), false);
         assertEquals(28.0, r.horasTotais());
         assertEquals(2, r.papeis().size());
         assertEquals("Developer", r.papeis().get(0).papel());
@@ -43,7 +43,7 @@ class SquadProximaSprintServiceTest {
     @DisplayName("issue sem estimativa é contada à parte e não vira zero escondido")
     void semEstimativa() {
         var roster = List.of(membro("a", "Ana", "Developer"));
-        var r = SquadProximaSprintService.calcular(SPRINT, List.of(item("K-1", "a", "Ana", 5L), item("K-2", "a", "Ana", null)), roster, false);
+        var r = SquadProximaSprintService.calcular(SPRINT, List.of(item("K-1", "a", "Ana", 5L), item("K-2", "a", "Ana", null)), roster, SquadProximaSprintService.Capacidade.vazia(), false);
         assertEquals(5.0, r.horasTotais());
         assertEquals(1, r.itensSemEstimativa());
         assertEquals(1, r.papeis().get(0).semEstimativa());
@@ -55,7 +55,7 @@ class SquadProximaSprintServiceTest {
     void gruposEspeciais() {
         var roster = List.of(membro("a", "Ana", "QA"));
         var entradas = List.of(item("K-1", null, "", 40L), item("K-2", "x", "Visitante", 3L), item("K-3", "a", "Ana", 2L));
-        var r = SquadProximaSprintService.calcular(SPRINT, entradas, roster, false);
+        var r = SquadProximaSprintService.calcular(SPRINT, entradas, roster, SquadProximaSprintService.Capacidade.vazia(), false);
         assertEquals(1, r.itensSemResponsavel());
         assertEquals("QA", r.papeis().get(0).papel());
         var ultimos = r.papeis().subList(1, 3).stream().map(p -> p.papel()).toList();
@@ -69,7 +69,7 @@ class SquadProximaSprintServiceTest {
     @DisplayName("a conta do Jira casa sem diferenciar maiúsculas")
     void contaSemCaixa() {
         var roster = List.of(membro("AbC123", "Ana", "Developer"));
-        var r = SquadProximaSprintService.calcular(SPRINT, List.of(item("K-1", "abc123", "x", 2L)), roster, false);
+        var r = SquadProximaSprintService.calcular(SPRINT, List.of(item("K-1", "abc123", "x", 2L)), roster, SquadProximaSprintService.Capacidade.vazia(), false);
         assertEquals("Developer", r.papeis().get(0).papel());
         assertEquals("Ana", r.itens().get(0).responsavel());
     }
@@ -77,9 +77,58 @@ class SquadProximaSprintServiceTest {
     @Test
     @DisplayName("sprint sem issues devolve zeros e lista vazia, não erro")
     void vazia() {
-        var r = SquadProximaSprintService.calcular(SPRINT, List.of(), List.of(), false);
+        var r = SquadProximaSprintService.calcular(SPRINT, List.of(), List.of(), SquadProximaSprintService.Capacidade.vazia(), false);
         assertEquals(0.0, r.horasTotais());
         assertTrue(r.papeis().isEmpty());
         assertTrue(r.encontrada());
+    }
+
+    static final java.util.List<java.time.LocalDate> DIAS = java.util.stream.Stream.iterate(java.time.LocalDate.of(2026, 12, 21), d -> d.plusDays(1))
+            .limit(14).filter(com.agilespace.backend.service.SquadHoursService::isBusinessDay).toList();
+
+    @Test
+    @DisplayName("capacidade = horas por dia x dias úteis sem ausência, com padrão da squad quando a pessoa não tem")
+    void capacidadePorPessoa() {
+        var ana = membro("a", "Ana", "Developer");
+        ana.setCapacityHoursPerDay(5.0);
+        var bruno = membro("b", "Bruno", "Developer");
+        var cal = new SquadCalendarService.Calendar(java.util.Map.of(), java.util.Map.of("b", java.util.Map.of(DIAS.get(0), "férias", DIAS.get(1), "férias")));
+        var cap = SquadProximaSprintService.capacidade(List.of(ana, bruno), DIAS, cal, 6.0);
+        assertEquals(10, cap.diasUteis());
+        assertEquals(50.0, cap.porConta().get("a"));
+        assertEquals(48.0, cap.porConta().get("b"));
+    }
+
+    @Test
+    @DisplayName("carga compara horas alocadas com a capacidade, por pessoa, por papel e no total; quem não recebeu issue aparece")
+    void cargaContraCapacidade() {
+        var ana = membro("a", "Ana", "Developer");
+        var bruno = membro("b", "Bruno", "Developer");
+        var carla = membro("c", "Carla", "QA");
+        var cap = SquadProximaSprintService.capacidade(List.of(ana, bruno, carla), DIAS, SquadCalendarService.Calendar.empty(), 6.0);   // 60 h cada
+        var entradas = List.of(item("K-1", "a", "Ana", 72L), item("K-2", "b", "Bruno", 30L), item("K-3", "a", "Ana", 4L));
+        var r = SquadProximaSprintService.calcular(SPRINT, entradas, List.of(ana, bruno, carla), cap, false);
+        assertEquals(180.0, r.capacidadeH());
+        assertEquals(106.0, r.horasTotais());
+        assertEquals(58.9, r.cargaPct());
+        var dev = r.papeis().stream().filter(p -> p.papel().equals("Developer")).findFirst().orElseThrow();
+        assertEquals(120.0, dev.capacidadeH());
+        assertEquals(88.3, dev.cargaPct());
+        var anaP = dev.detalhe().stream().filter(p -> p.nome().equals("Ana")).findFirst().orElseThrow();
+        assertEquals(126.7, anaP.cargaPct());
+        assertEquals("sobrecarga", anaP.sinal());
+        var qa = r.papeis().stream().filter(p -> p.papel().equals("QA")).findFirst().orElseThrow();
+        assertEquals(0.0, qa.horas());
+        assertEquals("folga", qa.detalhe().get(0).sinal());
+        assertEquals("acima da capacidade", SquadProximaSprintService.sinal(110));
+        assertEquals(null, SquadProximaSprintService.sinal(80));
+    }
+
+    @Test
+    @DisplayName("datas da sprint ausentes ou inválidas não geram capacidade")
+    void datasInvalidas() {
+        assertEquals(null, SquadProximaSprintService.dia(null));
+        assertEquals(null, SquadProximaSprintService.dia("amanhã"));
+        assertEquals(java.time.LocalDate.of(2026, 12, 21), SquadProximaSprintService.dia("2026-12-21T00:00:00.000Z"));
     }
 }
