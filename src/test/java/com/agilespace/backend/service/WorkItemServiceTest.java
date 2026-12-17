@@ -252,6 +252,26 @@ public class WorkItemServiceTest {
     }
 
     @Test
+    public void testGetSprintStatsSomaHorasParaSquadQueEstimaEmHoras() {
+        SquadIssueSnapshot feito = item("DDW-1", "committed", null);
+        feito.setOwnOriginalEstimateSec(36000L); // 10 h
+        feito.setStatusCategory("done");
+        SquadIssueSnapshot aberto = item("DDW-2", "committed", null);
+        aberto.setOwnOriginalEstimateSec(5400L); // 1,5 h
+        aberto.setStatusCategory("indeterminate");
+        SquadIssueSnapshot semEstimativa = item("DDW-3", "committed", null);
+        when(issueSnapshotRepository.findBySquadIdAndSprintId("SQ1", "SPRINT-42")).thenReturn(List.of(feito, aberto, semEstimativa));
+
+        Map<String, Object> stats = service.getSprintStats("SQ1", "SPRINT-42");
+
+        assertEquals(11.5, stats.get("horasEstimadas"));
+        assertEquals(10.0, stats.get("horasConcluidas"));
+        assertEquals(0.0, stats.get("previsto"));
+        assertEquals(3, stats.get("totalItens"));
+        assertEquals(1, stats.get("concluidosJira"));
+    }
+
+    @Test
     public void testGetSprintStatsEmptySprintReturnsZeroes() {
         when(issueSnapshotRepository.findBySquadIdAndSprintId("SQ1", "SPRINT-42")).thenReturn(List.of());
 

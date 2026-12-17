@@ -3,6 +3,7 @@ package com.agilespace.backend.service;
 import com.agilespace.backend.domain.AuditLog;
 import com.agilespace.backend.domain.SystemConfig;
 import com.agilespace.backend.repository.*;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.HttpStatus;
@@ -16,6 +17,7 @@ import java.util.*;
 import com.agilespace.backend.dto.UnifiedSessionDto;
 
 @Service
+@Slf4j
 public class AdminService {
 
     @Autowired
@@ -172,42 +174,54 @@ public class AdminService {
         }
     }
 
-    @Transactional(readOnly = true)
-    public List<UnifiedSessionDto> getSessions() {
-        String sql = "SELECT id, 'poker' as type, title, creator_id as creator_id, created_at as created_at, " +
-                     "jsonb_array_length(CASE WHEN jsonb_typeof(participant_ids) = 'array' THEN participant_ids ELSE '[]'::jsonb END) as participant_count " +
-                     "FROM poker_rooms " +
-                     "UNION ALL " +
-                     "SELECT id, 'retro' as type, title, creator_id as creator_id, CAST(created_at AS VARCHAR) as created_at, 0 as participant_count " +
-                     "FROM retro_boards " +
-                     "UNION ALL " +
-                     "SELECT id, 'health' as type, sprint_name as title, creator_id as creator_id, created_at as created_at, " +
-                     "jsonb_array_length(CASE WHEN jsonb_typeof(participant_ids) = 'array' THEN participant_ids ELSE '[]'::jsonb END) as participant_count " +
-                     "FROM health_check_boards " +
-                     "UNION ALL " +
-                     "SELECT id, 'brainstorm' as type, title, creator_id as creator_id, created_at as created_at, " +
-                     "jsonb_array_length(CASE WHEN jsonb_typeof(participant_ids) = 'array' THEN participant_ids ELSE '[]'::jsonb END) as participant_count " +
-                     "FROM brainstorming_boards " +
-                     "UNION ALL " +
-                     "SELECT id, 'sprint_planning' as type, title, created_by as creator_id, created_at as created_at, " +
-                     "jsonb_array_length(CASE WHEN jsonb_typeof(members) = 'array' THEN members ELSE '[]'::jsonb END) as participant_count " +
-                     "FROM sprint_plannings " +
-                     "ORDER BY created_at DESC " +
-                     "LIMIT 100";
+    /** Uma consulta por tipo de sessão: se uma tabela mudar de forma, só aquele tipo some (e fica no log), não a lista inteira. */
+    static final Map<String, String> SESSION_QUERIES = new LinkedHashMap<>();
+    static {
+        SESSION_QUERIES.put("poker", "SELECT id, title, creator_id, CAST(created_at AS VARCHAR) AS created_at, " +
+                "jsonb_array_length(CASE WHEN jsonb_typeof(participant_ids) = 'array' THEN participant_ids ELSE '[]'::jsonb END) AS participant_count " +
+                "FROM poker_rooms ORDER BY created_at DESC NULLS LAST LIMIT 100");
+        SESSION_QUERIES.put("retro", "SELECT id, title, creator_id, CAST(created_at AS VARCHAR) AS created_at, 0 AS participant_count " +
+                "FROM retro_boards ORDER BY created_at DESC NULLS LAST LIMIT 100");
+        SESSION_QUERIES.put("health", "SELECT id, sprint_name AS title, creator_id, CAST(created_at AS VARCHAR) AS created_at, " +
+                "jsonb_array_length(CASE WHEN jsonb_typeof(participant_ids) = 'array' THEN participant_ids ELSE '[]'::jsonb END) AS participant_count " +
+                "FROM health_check_boards ORDER BY created_at DESC NULLS LAST LIMIT 100");
+        SESSION_QUERIES.put("brainstorm", "SELECT id, title, creator_id, CAST(created_at AS VARCHAR) AS created_at, " +
+                "jsonb_array_length(CASE WHEN jsonb_typeof(participant_ids) = 'array' THEN participant_ids ELSE '[]'::jsonb END) AS participant_count " +
+                "FROM brainstorming_boards ORDER BY created_at DESC NULLS LAST LIMIT 100");
+        // Desde a V19 as pessoas do planning ficam em sprint_planning_members (a coluna members JSONB não existe mais).
+        SESSION_QUERIES.put("sprint_planning", "SELECT sp.id, sp.title, sp.created_by AS creator_id, CAST(sp.created_at AS VARCHAR) AS created_at, " +
+                "(SELECT COUNT(*) FROM sprint_planning_members m WHERE m.planning_id = sp.id) AS participant_count " +
+                "FROM sprint_plannings sp ORDER BY sp.created_at DESC NULLS LAST LIMIT 100");
+    }
 
-        try {
-            return jdbcTemplate.query(sql, (rs, rowNum) -> UnifiedSessionDto.builder()
-                    .id(rs.getString("id"))
-                    .type(rs.getString("type"))
-                    .title(rs.getString("title"))
-                    .creatorId(rs.getString("creator_id"))
-                    .createdAt(rs.getString("created_at"))
-                    .participantCount(rs.getInt("participant_count"))
-                    .build());
-        } catch (Exception e) {
-            // Se as tabelas não existirem, retorna lista vazia
-            return new ArrayList<>();
+    // Sem @Transactional de propósito: no Postgres, um erro numa transação aborta as consultas seguintes, e a ideia
+    // aqui é justamente que um tipo quebrado não esconda os outros. Cada consulta roda isolada (só leitura).
+    public List<UnifiedSessionDto> getSessions() {
+        List<UnifiedSessionDto> out = new ArrayList<>();
+        for (Map.Entry<String, String> q : SESSION_QUERIES.entrySet()) {
+            try {
+                out.addAll(jdbcTemplate.query(q.getValue(), (rs, rowNum) -> UnifiedSessionDto.builder()
+                        .id(rs.getString("id"))
+                        .type(q.getKey())
+                        .title(rs.getString("title"))
+                        .creatorId(rs.getString("creator_id"))
+                        .createdAt(rs.getString("created_at"))
+                        .participantCount(rs.getInt("participant_count"))
+                        .build()));
+            } catch (Exception e) {
+                // Antes um erro aqui esvaziava a lista inteira sem aviso (foi o que escondeu o Histórico depois da V19).
+                log.warn("[admin-sessoes] {} ficou fora do histórico: {}", q.getKey(), e.getMessage());
+            }
         }
+        // Datas vêm em formatos diferentes (ISO com T, timestamp com espaço): ordena pelo começo AAAA-MM-DD HH:MM.
+        out.sort(Comparator.comparing((UnifiedSessionDto d) -> ordemData(d.getCreatedAt())).reversed());
+        return out.size() > 100 ? new ArrayList<>(out.subList(0, 100)) : out;
+    }
+
+    static String ordemData(String createdAt) {
+        if (createdAt == null) return "";
+        String s = createdAt.replace('T', ' ');
+        return s.length() > 16 ? s.substring(0, 16) : s;
     }
 
     @Transactional

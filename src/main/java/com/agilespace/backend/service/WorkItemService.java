@@ -139,8 +139,13 @@ public class WorkItemService {
         double carryOverPontos = 0;
         int concluidosJira = 0;
         int bugs = 0;
+        long estimadoSeg = 0;
+        long concluidoSeg = 0;
 
         for (SquadIssueSnapshot item : items) {
+            long est = item.getOwnOriginalEstimateSec() != null ? Math.max(0, item.getOwnOriginalEstimateSec()) : 0;
+            estimadoSeg += est;
+            if ("done".equals(item.getStatusCategory())) concluidoSeg += est;
             double pts = item.getPointsEstimated() != null ? item.getPointsEstimated() : 0;
             previsto += pts;
             if ("delivered".equals(item.getCeremonyStatus())) {
@@ -168,6 +173,9 @@ public class WorkItemService {
         stats.put("concluidosJira", concluidosJira);
         stats.put("bugs", bugs);
         stats.put("carryOverPontos", carryOverPontos);
+        // Squads que estimam em horas (não em pontos): estimativa original de cada item, toda e a dos concluídos no Jira.
+        stats.put("horasEstimadas", Math.round(estimadoSeg / 360.0) / 10.0);
+        stats.put("horasConcluidas", Math.round(concluidoSeg / 360.0) / 10.0);
         return stats;
     }
 
