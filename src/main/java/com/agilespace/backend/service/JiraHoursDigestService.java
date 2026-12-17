@@ -229,7 +229,7 @@ public class JiraHoursDigestService {
         int shown = 0;
         for (SquadDay s : squads) {
             List<String> zero = new ArrayList<>();
-            for (PersonHours p : s.people()) if (p.hours() == 0 && !p.away()) zero.add(firstName(p.name()));
+            for (PersonHours p : s.people()) if (p.hours() == 0 && !p.away()) zero.add(shortName(p.name()));
             String what = zero.isEmpty() ? "todos lançaram" : zero.size() + " com 0h (" + String.join(", ", zero) + ")";
             String part = (shown == 0 ? "" : " · ") + s.squad().getJiraProjectKey() + ": " + what;
             if (sb.length() + part.length() > TEXT_BUDGET - 30) break;
@@ -275,7 +275,7 @@ public class JiraHoursDigestService {
         StringBuilder sb = new StringBuilder(sprintName.isBlank() ? "Na sprint: " : sprintName + ": ");
         int shown = 0;
         for (RiskView r : risks) {
-            String part = (shown == 0 ? "" : " · ") + r.parentKey() + " (" + firstName(r.ownerName()) + ")";
+            String part = (shown == 0 ? "" : " · ") + r.parentKey() + " (" + shortName(r.ownerName()) + ")";
             if (sb.length() + part.length() > RISK_TEXT_BUDGET) break;
             sb.append(part);
             shown++;
@@ -289,7 +289,14 @@ public class JiraHoursDigestService {
         return squadHoursService.leadershipUserIds(squad);
     }
 
-    /** Pessoas do roster (sem as excluídas) com as horas do dia; quem não lançou aparece com 0. Ordem alfabética. */
+    /** Só quem lança horas em tarefa entra no aviso: DEV e QA (pedido da liderança, 2026-12-17). */
+    static final Set<String> PAPEIS_DO_AVISO = Set.of("Developer", "QA");
+
+    static boolean entraNoAviso(String role) {
+        return PAPEIS_DO_AVISO.contains(RoleNames.canonical(role == null ? "" : role));
+    }
+
+    /** Pessoas DEV e QA do roster (sem as excluídas) com as horas do dia; quem não lançou aparece com 0. Ordem alfabética. */
     private List<PersonHours> rosterHours(String squadId, Map<String, Double> hoursByAuthorLower,
                                           SquadCalendarService.Calendar cal, LocalDate day) {
         Set<String> excluded = new HashSet<>();
@@ -301,6 +308,7 @@ public class JiraHoursDigestService {
             String acc = m.getJiraAccountId() == null ? "" : m.getJiraAccountId().toLowerCase(Locale.ROOT);
             // Sem conta do Jira (chave gerada) não há como ter horas: fora do aviso para não acusar 0h todo dia.
             if (acc.isBlank() || excluded.contains(acc) || PersonIdentity.isSyntheticId(acc)) continue;
+            if (!entraNoAviso(m.getRole())) continue;
             String name = m.getDisplayName() != null && !m.getDisplayName().isBlank() ? m.getDisplayName() : m.getJiraAccountId();
             double h = hoursByAuthorLower.getOrDefault(acc, 0.0);
             out.add(new PersonHours(name, h, h == 0 && cal.isAbsent(acc, day)));
@@ -330,7 +338,7 @@ public class JiraHoursDigestService {
         StringBuilder sb = new StringBuilder(DAY_FMT.format(day)).append(": ");
         int shown = 0;
         for (PersonHours p : people) {
-            String part = (shown == 0 ? "" : " · ") + firstName(p.name()) + " "
+            String part = (shown == 0 ? "" : " · ") + shortName(p.name()) + " "
                     + (p.away() && p.hours() == 0 ? "ausente" : formatHours(p.hours()));
             if (sb.length() + part.length() > TEXT_BUDGET) break;
             sb.append(part);
@@ -359,7 +367,7 @@ public class JiraHoursDigestService {
         String footer = portalLink(publicUrl);
         int shown = 0;
         for (PersonHours p : people) {
-            String line = "\n• " + firstName(p.name()) + " — " + (p.away() && p.hours() == 0 ? "ausente" : formatHours(p.hours()));
+            String line = "\n• " + shortName(p.name()) + " — " + (p.away() && p.hours() == 0 ? "ausente" : formatHours(p.hours()));
             // reserva espaço para a linha "… e mais N"
             if (sb.length() + line.length() + footer.length() + CHAT_MORE_RESERVE > CHAT_TEXT_BUDGET) break;
             sb.append(line);
@@ -385,10 +393,11 @@ public class JiraHoursDigestService {
         return (r == Math.floor(r) ? String.valueOf((long) r) : String.valueOf(r).replace('.', ',')) + "h";
     }
 
-    private static String firstName(String name) {
-        String n = name == null ? "" : name.trim();
-        int sp = n.indexOf(' ');
-        return sp > 0 ? n.substring(0, sp) : n;
+    /** Nome e sobrenome: o primeiro e o último nome ("Wanderson Alves Santos" -> "Wanderson Santos"). */
+    static String shortName(String name) {
+        String[] parts = (name == null ? "" : name.trim()).split("\\s+");
+        if (parts.length <= 1) return parts.length == 1 ? parts[0] : "";
+        return parts[0] + " " + parts[parts.length - 1];
     }
 
     private static String firstNonBlank(String... values) {

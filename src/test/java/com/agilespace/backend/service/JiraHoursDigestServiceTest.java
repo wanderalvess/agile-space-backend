@@ -108,6 +108,23 @@ class JiraHoursDigestServiceTest {
     }
 
     @Test
+    @DisplayName("o aviso de horas lista só DEV e QA, com nome e sobrenome")
+    void soDevEQaComSobrenome() {
+        assertTrue(JiraHoursDigestService.entraNoAviso("Developer"));
+        assertTrue(JiraHoursDigestService.entraNoAviso("Desenvolvedor(a)"));
+        assertTrue(JiraHoursDigestService.entraNoAviso("QA"));
+        assertTrue(JiraHoursDigestService.entraNoAviso("Analista de QA"));
+        assertFalse(JiraHoursDigestService.entraNoAviso("Product Owner"));
+        assertFalse(JiraHoursDigestService.entraNoAviso("Agile Master"));
+        assertFalse(JiraHoursDigestService.entraNoAviso("Tech Lead"));
+        assertFalse(JiraHoursDigestService.entraNoAviso(null));
+        assertEquals("Wanderson Santos", JiraHoursDigestService.shortName("Wanderson Alves Santos"));
+        assertEquals("Ana Lima", JiraHoursDigestService.shortName(" Ana   Lima "));
+        assertEquals("Zé", JiraHoursDigestService.shortName("Zé"));
+        assertEquals("", JiraHoursDigestService.shortName(null));
+    }
+
+    @Test
     @DisplayName("Texto do Google Chat: lista inteira em ordem, negrito no título, 'ausente' e link só se houver endereço")
     void composeChatText() {
         var people = List.of(
@@ -115,7 +132,7 @@ class JiraHoursDigestServiceTest {
                 new JiraHoursDigestService.PersonHours("Bruno Dias", 0, true),
                 new JiraHoursDigestService.PersonHours("Carla Reis", 0));
         String text = JiraHoursDigestService.composeChatText("DDWMISSI", LocalDate.of(2026, 12, 9), people, "https://app.x.com.br/");
-        assertEquals("*Horas no Jira — DDWMISSI* · qua. 09/12\n• Ana — 6h\n• Bruno — ausente\n• Carla — 0h\nAbrir o painel: https://app.x.com.br/acompanhamento", text);
+        assertEquals("*Horas no Jira — DDWMISSI* · qua. 09/12\n• Ana Lima — 6h\n• Bruno Dias — ausente\n• Carla Reis — 0h\nAbrir o painel: https://app.x.com.br/acompanhamento", text);
         assertFalse(JiraHoursDigestService.composeChatText("DDWMISSI", LocalDate.of(2026, 12, 9), people, "").contains("Abrir o painel"));
         assertFalse(JiraHoursDigestService.composeChatText("DDWMISSI", LocalDate.of(2026, 12, 9), people, null).contains("Abrir o painel"));
     }
@@ -156,10 +173,10 @@ class JiraHoursDigestServiceTest {
                 ProjectMemberRole.builder().userId("lider1").isLeadership(true).build(),
                 ProjectMemberRole.builder().userId("dev1").isLeadership(false).build()));
         when(squadMemberRepository.findBySquadIdOrderByDisplayNameAsc("SQ1")).thenReturn(List.of(
-                SquadMember.builder().jiraAccountId("w1").displayName("Wanderson Alves").build(),
-                SquadMember.builder().jiraAccountId("h1").displayName("Helen Souza").build(),
-                SquadMember.builder().jiraAccountId("z1").displayName("Zé Silva").build(),
-                SquadMember.builder().jiraAccountId("x1").displayName("Saiu Da Squad").build()));
+                SquadMember.builder().role("Developer").jiraAccountId("w1").displayName("Wanderson Alves").build(),
+                SquadMember.builder().role("Developer").jiraAccountId("h1").displayName("Helen Souza").build(),
+                SquadMember.builder().role("Developer").jiraAccountId("z1").displayName("Zé Silva").build(),
+                SquadMember.builder().role("Developer").jiraAccountId("x1").displayName("Saiu Da Squad").build()));
         when(exclusionRepository.findBySquadId("SQ1")).thenReturn(List.of(
                 SquadMemberExclusion.builder().jiraAccountId("x1").build()));
         when(jiraService.searchIssues(any())).thenReturn(ResponseEntity.ok(issues(
@@ -182,13 +199,13 @@ class JiraHoursDigestServiceTest {
         ArgumentCaptor<String> chat = ArgumentCaptor.forClass(String.class);
         verify(chatService).postDigest(eq("SQ1"), eq(LocalDate.of(2026, 12, 9)), chat.capture());
         assertTrue(chat.getValue().startsWith("*Horas no Jira — DDWMISSI*"), chat.getValue());
-        assertTrue(chat.getValue().indexOf("Helen — 6h") < chat.getValue().indexOf("Wanderson — 3h"), chat.getValue());
+        assertTrue(chat.getValue().indexOf("Helen Souza — 6h") < chat.getValue().indexOf("Wanderson Alves — 3h"), chat.getValue());
         assertEquals(0.0, result.people().get(2).hours()); // Zé lançou em outro dia
         assertEquals(1, result.recipients());
 
         ArgumentCaptor<NotificationService.Draft> draft = ArgumentCaptor.forClass(NotificationService.Draft.class);
         verify(notificationService).notifyUsers(eq(Set.of("lider1")), draft.capture(), any());
-        assertTrue(draft.getValue().text().contains("Helen 6h · Wanderson 3h · Zé 0h"), draft.getValue().text());
+        assertTrue(draft.getValue().text().contains("Helen Souza 6h · Wanderson Alves 3h · Zé Silva 0h"), draft.getValue().text());
         assertEquals("/acompanhamento", draft.getValue().link());
         assertEquals("JIRA_HOURS:SQ1:2026-12-09", draft.getValue().dedupeKey());
     }
@@ -218,7 +235,7 @@ class JiraHoursDigestServiceTest {
         when(projectMemberRoleRepository.findByProjectId("DDWMISSI")).thenReturn(List.of(
                 ProjectMemberRole.builder().userId("guilherme").isLeadership(true).build()));
         when(squadMemberRepository.findBySquadIdOrderByDisplayNameAsc("SQ1")).thenReturn(List.of(
-                SquadMember.builder().jiraAccountId("anderson").displayName("Anderson Lima").build()));
+                SquadMember.builder().role("Developer").jiraAccountId("anderson").displayName("Anderson Lima").build()));
         when(exclusionRepository.findBySquadId("SQ1")).thenReturn(List.of());
         when(jiraService.searchIssues(any())).thenReturn(ResponseEntity.ok(issues(
                 wl("anderson", "2026-12-14T09:00:00.000-0300", 5 * 3600)))); // segunda 14/12
@@ -230,7 +247,7 @@ class JiraHoursDigestServiceTest {
         assertEquals(LocalDate.of(2026, 12, 14), result.get(0).day());
         ArgumentCaptor<NotificationService.Draft> draft = ArgumentCaptor.forClass(NotificationService.Draft.class);
         verify(notificationService).notifyUsers(eq(Set.of("guilherme")), draft.capture(), any());
-        assertTrue(draft.getValue().text().contains("Anderson 5h"), draft.getValue().text());
+        assertTrue(draft.getValue().text().contains("Anderson Lima 5h"), draft.getValue().text());
     }
 
     @Test
@@ -243,7 +260,7 @@ class JiraHoursDigestServiceTest {
         when(projectMemberRoleRepository.findByProjectId("DDWMISSI")).thenReturn(List.of(
                 ProjectMemberRole.builder().userId("lider1").isLeadership(true).build()));
         when(squadMemberRepository.findBySquadIdOrderByDisplayNameAsc("SQ1")).thenReturn(List.of(
-                SquadMember.builder().jiraAccountId("a1").displayName("Ana").build()));
+                SquadMember.builder().role("Developer").jiraAccountId("a1").displayName("Ana").build()));
         when(exclusionRepository.findBySquadId("SQ1")).thenReturn(List.of());
         when(jiraService.searchIssues(any())).thenReturn(ResponseEntity.ok("{\"total\":0,\"issues\":[]}"));
         when(notificationService.notifyUsers(any(), any(), any())).thenAnswer(i -> Set.copyOf(i.getArgument(0)));
@@ -265,8 +282,8 @@ class JiraHoursDigestServiceTest {
         when(projectMemberRoleRepository.findByProjectId("DDWMISSI")).thenReturn(List.of(
                 ProjectMemberRole.builder().userId("lider1").isLeadership(true).build()));
         when(squadMemberRepository.findBySquadIdOrderByDisplayNameAsc("SQ1")).thenReturn(List.of(
-                SquadMember.builder().jiraAccountId("ana").displayName("Ana Lima").build(),
-                SquadMember.builder().jiraAccountId("beto").displayName("Beto Souza").build()));
+                SquadMember.builder().role("Developer").jiraAccountId("ana").displayName("Ana Lima").build(),
+                SquadMember.builder().role("Developer").jiraAccountId("beto").displayName("Beto Souza").build()));
         when(exclusionRepository.findBySquadId("SQ1")).thenReturn(List.of());
         when(notificationService.notifyUsers(any(), any(), any())).thenAnswer(i -> Set.copyOf(i.getArgument(0)));
     }
@@ -296,7 +313,7 @@ class JiraHoursDigestServiceTest {
         assertFalse(result.people().get(1).away());
         ArgumentCaptor<NotificationService.Draft> draft = ArgumentCaptor.forClass(NotificationService.Draft.class);
         verify(notificationService).notifyUsers(any(), draft.capture(), any());
-        assertTrue(draft.getValue().text().contains("Ana ausente · Beto 4h"), draft.getValue().text());
+        assertTrue(draft.getValue().text().contains("Ana Lima ausente · Beto Souza 4h"), draft.getValue().text());
     }
 
     @Test
@@ -328,14 +345,14 @@ class JiraHoursDigestServiceTest {
         assertEquals(Set.of("lider1"), notified);
         ArgumentCaptor<NotificationService.Draft> draft = ArgumentCaptor.forClass(NotificationService.Draft.class);
         verify(notificationService).notifyUsers(eq(Set.of("lider1")), draft.capture(), any());
-        assertTrue(draft.getValue().text().contains("Sprint 5: P-1 (Ana)"), draft.getValue().text());
+        assertTrue(draft.getValue().text().contains("Sprint 5: P-1 (Ana Lima)"), draft.getValue().text());
         assertTrue(draft.getValue().dedupeKey().startsWith("SPRINT_RISK:SQ1:77:"));
         assertEquals("/acompanhamento", draft.getValue().link());
         assertTrue(draft.getValue().text().length() <= 500);
         // e o Google Chat da squad recebe o mesmo aviso, com a mesma chave de repetição
         ArgumentCaptor<String> chat = ArgumentCaptor.forClass(String.class);
         verify(chatService).postRisk(eq("SQ1"), eq(draft.getValue().dedupeKey()), chat.capture());
-        assertTrue(chat.getValue().contains("Sprint 5: P-1 (Ana)"), chat.getValue());
+        assertTrue(chat.getValue().contains("Sprint 5: P-1 (Ana Lima)"), chat.getValue());
     }
 
     @Test
@@ -439,7 +456,7 @@ class JiraHoursDigestServiceTest {
         ArgumentCaptor<NotificationService.Draft> draft = ArgumentCaptor.forClass(NotificationService.Draft.class);
         verify(notificationService).notifyUsers(eq(Set.of("lider1")), draft.capture(), any());
         assertEquals("Horas no Jira — 2 squads", draft.getValue().title());
-        assertEquals("qua. 09/12 — DDWMISSI: todos lançaram · DDWPRIME: 1 com 0h (Beto)", draft.getValue().text());
+        assertEquals("qua. 09/12 — DDWMISSI: todos lançaram · DDWPRIME: 1 com 0h (Beto Souza)", draft.getValue().text());
         assertEquals("JIRA_HOURS_ALL:lider1:2026-12-09", draft.getValue().dedupeKey());
         assertNull(draft.getValue().squadId());
     }
@@ -480,7 +497,7 @@ class JiraHoursDigestServiceTest {
         verify(notificationService).notifyUsers(eq(Set.of("lider1")), draft.capture(), any());
         assertTrue(draft.getValue().title().startsWith("Horas no Jira — DDWMISSI · atualizado às "), draft.getValue().title());
         assertTrue(draft.getValue().dedupeKey().startsWith("JIRA_HOURS_NOW:SQ1:2026-12-09:"));
-        assertTrue(draft.getValue().text().contains("Ana 6h"), draft.getValue().text());
+        assertTrue(draft.getValue().text().contains("Ana Lima 6h"), draft.getValue().text());
         ArgumentCaptor<String> chat = ArgumentCaptor.forClass(String.class);
         verify(chatService).postNow(eq("SQ1"), chat.capture());
         assertTrue(chat.getValue().contains(" · atualizado às " + r.at()), chat.getValue());

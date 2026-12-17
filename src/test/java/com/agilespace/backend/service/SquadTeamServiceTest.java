@@ -197,6 +197,21 @@ class SquadTeamServiceTest {
     }
 
     @Test
+    @DisplayName("Dar papel a quem está só no roster, sem e-mail nem conta vinculada, leva a chave da linha: não nasce outra linha da mesma pessoa")
+    void changeRoleRosterOnlyKeepsKey() {
+        SquadMember m = SquadMember.builder().dbId("SQ1_manual-ze").squadId("SQ1").jiraAccountId("manual-ze").displayName("Zé Lima").build();
+        when(memberRepository.findBySquadIdAndJiraAccountId("SQ1", "manual-ze")).thenReturn(Optional.of(m));
+        when(memberRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        service.changeRole("SQ1", pl, "manual-ze", "QA");
+
+        ArgumentCaptor<ProjectMemberRole> saved = ArgumentCaptor.forClass(ProjectMemberRole.class);
+        verify(projectRoles).save(saved.capture());
+        assertEquals("manual-ze", saved.getValue().getJiraAccountId());
+        assertEquals("QA", saved.getValue().getRoleName());
+    }
+
+    @Test
     @DisplayName("Trocar o papel atualiza o roster e o cadastro do projeto (liderança acompanha) e audita; rebaixar a única liderança dá 409")
     void changeRole() {
         SquadMember m = member("jira-dev", "dev@x.com", "dev1");
