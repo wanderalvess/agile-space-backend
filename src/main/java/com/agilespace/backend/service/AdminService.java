@@ -224,7 +224,43 @@ public class AdminService {
         }
         // Datas vêm em formatos diferentes (ISO com T, timestamp com espaço): ordena pelo começo AAAA-MM-DD HH:MM.
         out.sort(Comparator.comparing((UnifiedSessionDto d) -> ordemData(d.getCreatedAt())).reversed());
-        return out.size() > 100 ? new ArrayList<>(out.subList(0, 100)) : out;
+        List<UnifiedSessionDto> recortado = out.size() > 100 ? new ArrayList<>(out.subList(0, 100)) : out;
+        preencherNomes(recortado);
+        return recortado;
+    }
+
+    /** O autor da sessão vem como id da conta ou como e-mail (depende da ferramenta): troca por nome para a tela. */
+    private void preencherNomes(List<UnifiedSessionDto> sessoes) {
+        Set<String> chaves = new LinkedHashSet<>();
+        for (UnifiedSessionDto s : sessoes) {
+            if (s.getCreatorId() != null && !s.getCreatorId().isBlank()) chaves.add(s.getCreatorId().trim());
+        }
+        if (chaves.isEmpty()) return;
+        Map<String, String> nomes = new HashMap<>();
+        try {
+            String[] ids = chaves.toArray(new String[0]);
+            String[] emails = chaves.stream().map(c -> c.toLowerCase(Locale.ROOT)).toArray(String[]::new);
+            jdbcTemplate.query("SELECT id, email, name FROM users WHERE id = ANY (?) OR lower(email) = ANY (?)", ps -> {
+                ps.setArray(1, ps.getConnection().createArrayOf("varchar", ids));
+                ps.setArray(2, ps.getConnection().createArrayOf("varchar", emails));
+            }, rs -> {
+                String nome = rs.getString("name");
+                if (nome == null || nome.isBlank()) return;
+                nomes.put(rs.getString("id"), nome.trim());
+                String email = rs.getString("email");
+                if (email != null) nomes.put(email.toLowerCase(Locale.ROOT), nome.trim());
+            });
+        } catch (Exception e) {
+            log.warn("[admin-sessoes] nomes dos autores indisponíveis: {}", e.getMessage());
+            return;
+        }
+        for (UnifiedSessionDto s : sessoes) {
+            String c = s.getCreatorId();
+            if (c == null) continue;
+            String nome = nomes.get(c.trim());
+            if (nome == null) nome = nomes.get(c.trim().toLowerCase(Locale.ROOT));
+            s.setCreatorName(nome);
+        }
     }
 
     static String ordemData(String createdAt) {

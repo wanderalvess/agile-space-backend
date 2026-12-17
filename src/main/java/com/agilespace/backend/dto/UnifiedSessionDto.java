@@ -14,6 +14,8 @@ public class UnifiedSessionDto {
     private String type;
     private String title;
     private String creatorId;
+    /** Nome de quem criou (a coluna de autor guarda o id da conta ou o e-mail); null quando não dá para resolver. */
+    private String creatorName;
     private String createdAt;
     private Integer participantCount;
 }

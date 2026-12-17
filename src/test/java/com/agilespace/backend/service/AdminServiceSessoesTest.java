@@ -65,4 +65,39 @@ class AdminServiceSessoesTest {
 
         assertEquals(16L, total, "4 origens de 4 + a que falhou fora");
     }
+
+    @Test
+    @DisplayName("O autor (id da conta ou e-mail) vira nome; sem conta correspondente fica sem nome")
+    @SuppressWarnings("unchecked")
+    void autorViraNome() {
+        AdminService service = new AdminService();
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        ReflectionTestUtils.setField(service, "jdbcTemplate", jdbc);
+        UnifiedSessionDto porId = UnifiedSessionDto.builder().id("1").type("poker").creatorId("u-1").createdAt("2026-12-10 10:00").build();
+        UnifiedSessionDto porEmail = UnifiedSessionDto.builder().id("2").type("retro").creatorId("Helen@Totvs.com.br").createdAt("2026-12-09 10:00").build();
+        UnifiedSessionDto desconhecido = UnifiedSessionDto.builder().id("3").type("health").creatorId("ninguem").createdAt("2026-12-08 10:00").build();
+        when(jdbc.query(contains("FROM poker_rooms"), any(RowMapper.class))).thenReturn(List.of(porId));
+        when(jdbc.query(contains("FROM retro_boards"), any(RowMapper.class))).thenReturn(List.of(porEmail));
+        when(jdbc.query(contains("FROM health_check_boards"), any(RowMapper.class))).thenReturn(List.of(desconhecido));
+        when(jdbc.query(contains("FROM brainstorming_boards"), any(RowMapper.class))).thenReturn(List.of());
+        when(jdbc.query(contains("FROM showcase_sessions"), any(RowMapper.class))).thenReturn(List.of());
+        when(jdbc.query(contains("FROM sprint_plannings"), any(RowMapper.class))).thenReturn(List.of());
+        doAnswer(inv -> {
+            org.springframework.jdbc.core.RowCallbackHandler h = inv.getArgument(2);
+            for (String[] u : new String[][]{{"u-1", "ana@totvs.com.br", "Ana Souza"}, {"u-2", "helen@totvs.com.br", "Helen Amorim"}}) {
+                java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+                when(rs.getString("id")).thenReturn(u[0]);
+                when(rs.getString("email")).thenReturn(u[1]);
+                when(rs.getString("name")).thenReturn(u[2]);
+                h.processRow(rs);
+            }
+            return null;
+        }).when(jdbc).query(startsWith("SELECT id, email, name FROM users"), any(org.springframework.jdbc.core.PreparedStatementSetter.class), any(org.springframework.jdbc.core.RowCallbackHandler.class));
+
+        List<UnifiedSessionDto> out = service.getSessions();
+
+        assertEquals("Ana Souza", out.get(0).getCreatorName());
+        assertEquals("Helen Amorim", out.get(1).getCreatorName());
+        assertNull(out.get(2).getCreatorName());
+    }
 }
