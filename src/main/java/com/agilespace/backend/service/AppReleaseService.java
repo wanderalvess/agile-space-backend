@@ -23,6 +23,39 @@ public class AppReleaseService {
     @Autowired
     private AppReleaseRepository repository;
 
+    /**
+     * Mais nova primeiro, pelo NÚMERO da versão (v4.0.0 antes de v3.120.0); empate ou tag fora do padrão cai na data de
+     * criação. Só a data não basta: versões importadas de uma vez ficam com o mesmo instante e a "mais recente" saía
+     * arbitrária (a tela de Versões mostrava v3.0.0 como último build).
+     */
+    static final java.util.Comparator<AppRelease> MAIS_NOVA_PRIMEIRO = (a, b) -> {
+        long[] va = versao(a.getTag());
+        long[] vb = versao(b.getTag());
+        for (int i = 0; i < 3; i++) {
+            int c = Long.compare(vb[i], va[i]);
+            if (c != 0) return c;
+        }
+        if (a.getCreatedAt() != null && b.getCreatedAt() != null) return b.getCreatedAt().compareTo(a.getCreatedAt());
+        return 0;
+    };
+
+    /** "v3.117.1" -> {3, 117, 1}; qualquer outra coisa -> {-1, -1, -1} (vai para o fim). */
+    static long[] versao(String tag) {
+        if (tag != null) {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("^v?(\\d+)\\.(\\d+)(?:\\.(\\d+))?").matcher(tag.trim());
+            if (m.find()) {
+                return new long[]{Long.parseLong(m.group(1)), Long.parseLong(m.group(2)), m.group(3) == null ? 0 : Long.parseLong(m.group(3))};
+            }
+        }
+        return new long[]{-1, -1, -1};
+    }
+
+    private static List<AppRelease> ordenadas(List<AppRelease> releases) {
+        List<AppRelease> out = new ArrayList<>(releases);
+        out.sort(MAIS_NOVA_PRIMEIRO);
+        return out;
+    }
+
     @Transactional
     public List<AppRelease> getPublishedReleases() {
         List<AppRelease> releases = repository.findByIsPublishedTrueOrderByCreatedAtDesc();
@@ -30,17 +63,17 @@ public class AppReleaseService {
             seedInitialReleasesIfEmpty();
             releases = repository.findByIsPublishedTrueOrderByCreatedAtDesc();
         }
-        return releases;
+        return ordenadas(releases);
     }
 
     @Transactional(readOnly = true)
     public Optional<AppRelease> getLatestRelease() {
-        Optional<AppRelease> release = repository.findFirstByIsPublishedTrueOrderByCreatedAtDesc();
-        if (release.isEmpty() && repository.count() == 0) {
+        List<AppRelease> releases = repository.findByIsPublishedTrueOrderByCreatedAtDesc();
+        if (releases.isEmpty() && repository.count() == 0) {
             seedInitialReleasesIfEmpty();
-            release = repository.findFirstByIsPublishedTrueOrderByCreatedAtDesc();
+            releases = repository.findByIsPublishedTrueOrderByCreatedAtDesc();
         }
-        return release;
+        return ordenadas(releases).stream().findFirst();
     }
 
     @Transactional
@@ -50,7 +83,7 @@ public class AppReleaseService {
             seedInitialReleasesIfEmpty();
             releases = repository.findAllByOrderByCreatedAtDesc();
         }
-        return releases;
+        return ordenadas(releases);
     }
 
     @Transactional(readOnly = true)

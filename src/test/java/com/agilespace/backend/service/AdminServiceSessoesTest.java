@@ -46,4 +46,23 @@ class AdminServiceSessoesTest {
         assertFalse(sql.contains("jsonb_typeof(members)"));
         assertEquals(List.of("poker", "retro", "health", "brainstorm", "sprint_planning"), List.copyOf(AdminService.SESSION_QUERIES.keySet()));
     }
+
+    @Test
+    @DisplayName("Participações: cada origem soma sozinha (uma tabela com erro não zera o total) e usa as tabelas atuais")
+    @SuppressWarnings("unchecked")
+    void participacoesPorOrigem() {
+        assertTrue(AdminService.PARTICIPATION_QUERIES.stream().anyMatch(q -> q.contains("sprint_planning_members")));
+        assertTrue(AdminService.PARTICIPATION_QUERIES.stream().anyMatch(q -> q.contains("showcase_members")));
+        assertTrue(AdminService.PARTICIPATION_QUERIES.stream().noneMatch(q -> q.contains("jsonb_typeof(members)")));
+
+        AdminService service = new AdminService();
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        ReflectionTestUtils.setField(service, "jdbcTemplate", jdbc);
+        when(jdbc.queryForObject(anyString(), eq(Long.class))).thenReturn(4L);
+        when(jdbc.queryForObject(contains("FROM showcase_members"), eq(Long.class))).thenThrow(new RuntimeException("tabela nao existe"));
+
+        long total = ReflectionTestUtils.invokeMethod(service, "countTotalParticipations");
+
+        assertEquals(16L, total, "4 origens de 4 + a que falhou fora");
+    }
 }

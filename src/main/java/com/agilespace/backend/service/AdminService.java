@@ -147,21 +147,26 @@ public class AdminService {
      * então incluir daria uma soma artificialmente baixa sem deixar isso óbvio — melhor
      * omitir do que fingir que é zero de verdade.
      */
+    /** Uma consulta por origem: uma tabela que mudou de forma zera só a parcela dela (e fica no log), não o total. */
+    static final List<String> PARTICIPATION_QUERIES = List.of(
+            "SELECT COALESCE(SUM(jsonb_array_length(participant_ids)), 0) FROM poker_rooms WHERE jsonb_typeof(participant_ids) = 'array'",
+            "SELECT COALESCE(SUM(jsonb_array_length(participant_ids)), 0) FROM health_check_boards WHERE jsonb_typeof(participant_ids) = 'array'",
+            "SELECT COALESCE(SUM(jsonb_array_length(participant_ids)), 0) FROM brainstorming_boards WHERE jsonb_typeof(participant_ids) = 'array'",
+            // Desde a V19 e a V20 as pessoas do Planning e do Review ficam em tabelas próprias (a coluna members JSONB saiu).
+            "SELECT COUNT(*) FROM sprint_planning_members",
+            "SELECT COUNT(*) FROM showcase_members");
+
     private long countTotalParticipations() {
-        String sql =
-                "SELECT " +
-                "  COALESCE((SELECT SUM(jsonb_array_length(participant_ids)) FROM poker_rooms WHERE jsonb_typeof(participant_ids) = 'array'), 0) + " +
-                "  COALESCE((SELECT SUM(jsonb_array_length(participant_ids)) FROM health_check_boards WHERE jsonb_typeof(participant_ids) = 'array'), 0) + " +
-                "  COALESCE((SELECT SUM(jsonb_array_length(participant_ids)) FROM brainstorming_boards WHERE jsonb_typeof(participant_ids) = 'array'), 0) + " +
-                "  COALESCE((SELECT SUM(jsonb_array_length(members)) FROM sprint_plannings WHERE jsonb_typeof(members) = 'array'), 0) + " +
-                "  COALESCE((SELECT SUM(jsonb_array_length(members)) FROM showcase_sessions WHERE jsonb_typeof(members) = 'array'), 0) " +
-                "AS total";
-        try {
-            Long total = jdbcTemplate.queryForObject(sql, Long.class);
-            return total != null ? total : 0L;
-        } catch (Exception e) {
-            return 0L;
+        long total = 0;
+        for (String sql : PARTICIPATION_QUERIES) {
+            try {
+                Long n = jdbcTemplate.queryForObject(sql, Long.class);
+                total += n != null ? n : 0L;
+            } catch (Exception e) {
+                log.warn("[admin-stats] participações: uma origem ficou fora do total: {}", e.getMessage());
+            }
         }
+        return total;
     }
 
     private long countTableRows(String tableName) {

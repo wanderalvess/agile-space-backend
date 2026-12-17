@@ -79,8 +79,38 @@ public class AppReleaseServiceTest {
     }
 
     @Test
+    public void testVersoesImportadasNoMesmoInstanteSaemPeloNumeroDaVersao() {
+        // As 9 versões do banco da homologação têm o mesmo createdAt: a ordem por data era arbitrária.
+        List<AppRelease> mesmoInstante = List.of(release("v3.0.0"), release("v3.100.0"), release("v4.0.0"), release("v3.117.1"), release("v3.50.0"));
+        mesmoInstante.forEach(r -> r.setCreatedAt(LocalDateTime.of(2026, 10, 6, 3, 45, 13)));
+        when(repository.findByIsPublishedTrueOrderByCreatedAtDesc()).thenReturn(mesmoInstante);
+        when(repository.findAllByOrderByCreatedAtDesc()).thenReturn(mesmoInstante);
+
+        assertEquals(List.of("v4.0.0", "v3.117.1", "v3.100.0", "v3.50.0", "v3.0.0"),
+                service.getPublishedReleases().stream().map(AppRelease::getTag).toList());
+        assertEquals("v4.0.0", service.getAllReleasesAdmin().get(0).getTag());
+        assertEquals("v4.0.0", service.getLatestRelease().orElseThrow().getTag());
+    }
+
+    @Test
+    public void testTagForaDoPadraoVaiParaOFimEEmpateUsaAData() {
+        AppRelease estranha = release("hotfix-x");
+        AppRelease velha = release("v1.0.0");
+        velha.setCreatedAt(LocalDateTime.of(2026, 1, 1, 0, 0));
+        AppRelease nova = release("v1.0.0");
+        nova.setId("rel-2");
+        nova.setCreatedAt(LocalDateTime.of(2026, 6, 1, 0, 0));
+        when(repository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(estranha, velha, nova));
+
+        List<AppRelease> out = service.getAllReleasesAdmin();
+
+        assertEquals("rel-2", out.get(0).getId());
+        assertEquals("hotfix-x", out.get(2).getTag());
+    }
+
+    @Test
     public void testGetLatestReleaseDelegates() {
-        when(repository.findFirstByIsPublishedTrueOrderByCreatedAtDesc()).thenReturn(Optional.of(release("v4.0.0")));
+        when(repository.findByIsPublishedTrueOrderByCreatedAtDesc()).thenReturn(List.of(release("v4.0.0")));
 
         assertEquals("v4.0.0", service.getLatestRelease().orElseThrow().getTag());
         verify(repository, never()).save(any());
