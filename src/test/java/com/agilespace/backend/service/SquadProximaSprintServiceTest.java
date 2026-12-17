@@ -131,4 +131,34 @@ class SquadProximaSprintServiceTest {
         assertEquals(null, SquadProximaSprintService.dia("amanhã"));
         assertEquals(java.time.LocalDate.of(2026, 12, 21), SquadProximaSprintService.dia("2026-12-21T00:00:00.000Z"));
     }
+
+    @Test
+    @DisplayName("dias preenchidos pela liderança viram capacidade = (dias) x horas por dia e marcam a origem")
+    void capacidadeInformada() {
+        var ana = membro("a", "Ana", "Developer");
+        var bruno = membro("b", "Bruno", "Developer");
+        var cfgAna = new SquadCapacityService.ResolvedPersonConfig("a", "DEV", 7, 2, 5.5, false, false, false, false, null, null, null, null);
+        var cfgBruno = new SquadCapacityService.ResolvedPersonConfig("b", "DEV", 8, 0, 6.0, false, true, false, false, null, null, null, null);
+        var cfgSem = java.util.Map.of("a", cfgAna, "b", cfgBruno);
+        var cap = SquadProximaSprintService.capacidade(List.of(ana, bruno), DIAS, SquadCalendarService.Calendar.empty(), 6.0, cfgSem);
+        assertEquals(49.5, cap.porConta().get("a"));
+        assertEquals("informada", cap.detalhes().get("a").origem());
+        assertEquals(48.0, cap.porConta().get("b"));
+        assertEquals("herdada", cap.detalhes().get("b").origem());
+        var r = SquadProximaSprintService.calcular(SPRINT, List.of(item("K-1", "a", "Ana", 50L)), List.of(ana, bruno), cap, false);
+        var anaP = r.papeis().get(0).detalhe().stream().filter(p -> p.nome().equals("Ana")).findFirst().orElseThrow();
+        assertEquals(101.0, anaP.cargaPct());
+        assertEquals(7, anaP.cap().diasCodTeste());
+        assertEquals("informada", anaP.cap().origem());
+    }
+
+    @Test
+    @DisplayName("dias zerados voltam para a conta pelo calendário e dizem que foi calculada")
+    void diasZeradosCalculam() {
+        var ana = membro("a", "Ana", "Developer");
+        var cfg = new SquadCapacityService.ResolvedPersonConfig("a", "DEV", 0, 0, 8.0, false, false, false, false, null, null, null, null);
+        var cap = SquadProximaSprintService.capacidade(List.of(ana), DIAS, SquadCalendarService.Calendar.empty(), 6.0, java.util.Map.of("a", cfg));
+        assertEquals(60.0, cap.porConta().get("a"));
+        assertEquals("calculada", cap.detalhes().get("a").origem());
+    }
 }

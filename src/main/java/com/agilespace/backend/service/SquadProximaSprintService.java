@@ -51,6 +51,7 @@ public class SquadProximaSprintService {
     private final SquadMemberRepository memberRepository;
     private final SquadCalendarService calendarService;
     private final SquadCockpitService cockpit;
+    private final SquadCapacityService capacityService;
     private final UserJiraConfigRepository userJiraConfigRepository;
     private final ObjectMapper objectMapper;
 
@@ -59,7 +60,13 @@ public class SquadProximaSprintService {
     public record Sprint(String id, String nome, String inicio, String fim, String objetivo) {}
 
     /** {@code capacidadeH} e {@code cargaPct} são {@code null} para quem não tem capacidade (sem datas ou fora do time). */
-    public record Pessoa(String nome, double horas, int itens, Double capacidadeH, Double cargaPct, String sinal) {}
+    public record Pessoa(String nome, double horas, int itens, Double capacidadeH, Double cargaPct, String sinal, CapDetalhe cap) {}
+
+    /**
+     * De onde veio a capacidade: {@code informada} (a liderança preencheu dias e horas para esta sprint), {@code herdada}
+     * (veio de uma sprint anterior) ou {@code calculada} (horas por dia x dias úteis do período, sem ausências).
+     */
+    public record CapDetalhe(String contaId, String origem, Integer diasCodTeste, Integer diasRegressivo, Double horasPorDia) {}
 
     public record Papel(String papel, int pessoas, double horas, int itens, int semEstimativa, Double capacidadeH,
                         Double cargaPct, List<Pessoa> detalhe) {}
@@ -115,7 +122,12 @@ public class SquadProximaSprintService {
         LocalDate fim = dia(sprint.fim());
         if (ini == null || fim == null || fim.isBefore(ini)) return Capacidade.vazia();
         double padrao = squad.getDefaultDailyCapacityHours() != null ? squad.getDefaultDailyCapacityHours() : DEFAULT_CAPACITY;
-        return capacidade(lancam, SquadCalendarService.workingDays(ini, fim, calendarService.forSquad(squadId, ini, fim)), calendarService.forSquad(squadId, ini, fim), padrao);
+        SquadCalendarService.Calendar cal = calendarService.forSquad(squadId, ini, fim);
+        Map<String, SquadCapacityService.ResolvedPersonConfig> configs = new LinkedHashMap<>();
+        for (SquadMember m : lancam) {
+            configs.put(m.getJiraAccountId().toLowerCase(Locale.ROOT), capacityService.resolve(squadId, sprint.id(), m.getJiraAccountId()));
+        }
+        return capacidade(lancam, SquadCalendarService.workingDays(ini, fim, cal), cal, padrao, configs);
     }
 
     private JsonNode buscar(JiraSearchRequest req) {
@@ -148,22 +160,57 @@ public class SquadProximaSprintService {
     // ----------------------------------------------------------------- conta pura
 
     /** Capacidade em horas por conta (minúscula) e dias úteis do período; {@code porConta} vazio = sem capacidade. */
-    record Capacidade(Map<String, Double> porConta, Map<String, SquadMember> pessoas, Integer diasUteis) {
-        static Capacidade vazia() { return new Capacidade(Map.of(), Map.of(), null); }
+    record Capacidade(Map<String, Double> porConta, Map<String, SquadMember> pessoas, Integer diasUteis, Map<String, CapDetalhe> detalhes) {
+        static Capacidade vazia() { return new Capacidade(Map.of(), Map.of(), null, Map.of()); }
     }
 
     static Capacidade capacidade(List<SquadMember> lancam, List<LocalDate> diasUteis, SquadCalendarService.Calendar cal, double padraoPorDia) {
+        return capacidade(lancam, diasUteis, cal, padraoPorDia, Map.of());
+    }
+
+    /**
+     * Quem tem dias preenchidos (codificação/teste + regressivo) para a sprint, ou herdados de uma anterior, usa
+     * {@code (dias) x horas por dia}, como na planilha da liderança. Sem dias, calcula pelo calendário.
+     */
+    static Capacidade capacidade(List<SquadMember> lancam, List<LocalDate> diasUteis, SquadCalendarService.Calendar cal, double padraoPorDia,
+                                 Map<String, SquadCapacityService.ResolvedPersonConfig> configs) {
         Map<String, Double> horas = new LinkedHashMap<>();
         Map<String, SquadMember> quem = new LinkedHashMap<>();
+        Map<String, CapDetalhe> detalhes = new LinkedHashMap<>();
         for (SquadMember m : lancam) {
             String acc = m.getJiraAccountId().toLowerCase(Locale.ROOT);
-            double porDia = m.getCapacityHoursPerDay() != null ? m.getCapacityHoursPerDay() : padraoPorDia;
-            int livres = 0;
-            for (LocalDate d : diasUteis) if (!cal.isAbsent(acc, d)) livres++;
-            horas.put(acc, round1(porDia * livres));
+            SquadCapacityService.ResolvedPersonConfig c = configs.get(acc);
+            if (c != null && c.diasCodificacaoTeste() + c.diasRegressivo() > 0) {
+                boolean herdada = c.diasCodificacaoTesteInherited() || c.diasRegressivoInherited();
+                horas.put(acc, round1(c.capacityHours()));
+                detalhes.put(acc, new CapDetalhe(m.getJiraAccountId(), herdada ? "herdada" : "informada",
+                        c.diasCodificacaoTeste(), c.diasRegressivo(), c.horasProdutivas()));
+            } else {
+                double porDia = m.getCapacityHoursPerDay() != null ? m.getCapacityHoursPerDay() : padraoPorDia;
+                int livres = 0;
+                for (LocalDate d : diasUteis) if (!cal.isAbsent(acc, d)) livres++;
+                horas.put(acc, round1(porDia * livres));
+                detalhes.put(acc, new CapDetalhe(m.getJiraAccountId(), "calculada", null, null, porDia));
+            }
             quem.put(acc, m);
         }
-        return new Capacidade(horas, quem, diasUteis.size());
+        return new Capacidade(horas, quem, diasUteis.size(), detalhes);
+    }
+
+    /** Guarda o que a liderança preencheu para a pessoa nesta sprint (dias e horas por dia); valida como o Sprint Planner. */
+    public void salvarCapacidade(String squadId, String sprintId, String contaId, Integer diasCodTeste, Integer diasRegressivo, Double horasPorDia) {
+        if (sprintId == null || !sprintId.matches("\\d{1,12}")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Sprint inválida.");
+        }
+        if (contaId == null || contaId.isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Pessoa inválida.");
+        boolean doTime = memberRepository.findBySquadIdOrderByDisplayNameAsc(squadId).stream()
+                .anyMatch(m -> contaId.equalsIgnoreCase(m.getJiraAccountId()));
+        if (!doTime) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Essa pessoa não é do time da squad.");
+        com.agilespace.backend.domain.SquadPersonConfig upd = new com.agilespace.backend.domain.SquadPersonConfig();
+        upd.setDiasCodificacaoTeste(diasCodTeste);
+        upd.setDiasRegressivo(diasRegressivo);
+        upd.setHorasProdutivas(horasPorDia);
+        capacityService.save(squadId, contaId, sprintId, upd);
     }
 
     static LocalDate dia(String iso) {
@@ -184,6 +231,7 @@ public class SquadProximaSprintService {
         for (SquadMember m : roster) {
             if (m.getJiraAccountId() != null && !m.getJiraAccountId().isBlank()) porConta.put(m.getJiraAccountId().toLowerCase(Locale.ROOT), m);
         }
+        Map<String, CapDetalhe> detalheDe = new LinkedHashMap<>();
         Map<String, Map<String, double[]>> acc = new LinkedHashMap<>();   // papel -> pessoa -> [horas, itens, semEstimativa, capacidade, temCapacidade]
         for (Map.Entry<String, SquadMember> e : cap.pessoas().entrySet()) {
             SquadMember m = e.getValue();
@@ -191,6 +239,7 @@ public class SquadProximaSprintService {
                     .computeIfAbsent(m.getDisplayName() == null ? "Pessoa do time" : m.getDisplayName(), k -> new double[5]);
             a[3] = cap.porConta().get(e.getKey());
             a[4] = 1;
+            detalheDe.put(m.getDisplayName() == null ? "Pessoa do time" : m.getDisplayName(), cap.detalhes().get(e.getKey()));
         }
         List<Item> itens = new ArrayList<>();
         double total = 0;
@@ -224,7 +273,7 @@ public class SquadProximaSprintService {
                 double[] a = pe.getValue();
                 boolean tem = a[4] == 1 && a[3] > 0;
                 Double carga = tem ? round1(a[0] * 100 / a[3]) : null;
-                detalhe.add(new Pessoa(pe.getKey(), round1(a[0]), (int) a[1], a[4] == 1 ? round1(a[3]) : null, carga, carga == null ? null : sinal(carga)));
+                detalhe.add(new Pessoa(pe.getKey(), round1(a[0]), (int) a[1], a[4] == 1 ? round1(a[3]) : null, carga, carga == null ? null : sinal(carga), a[4] == 1 ? detalheDe.get(pe.getKey()) : null));
                 h += a[0];
                 n += (int) a[1];
                 se += (int) a[2];
