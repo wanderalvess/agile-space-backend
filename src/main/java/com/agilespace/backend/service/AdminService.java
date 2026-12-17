@@ -193,6 +193,10 @@ public class AdminService {
         SESSION_QUERIES.put("brainstorm", "SELECT id, title, creator_id, CAST(created_at AS VARCHAR) AS created_at, " +
                 "jsonb_array_length(CASE WHEN jsonb_typeof(participant_ids) = 'array' THEN participant_ids ELSE '[]'::jsonb END) AS participant_count " +
                 "FROM brainstorming_boards ORDER BY created_at DESC NULLS LAST LIMIT 100");
+        // Review (showcase): as pessoas ficam em showcase_members desde a V20.
+        SESSION_QUERIES.put("showcase", "SELECT s.id, s.name AS title, s.created_by AS creator_id, CAST(s.created_at AS VARCHAR) AS created_at, " +
+                "(SELECT COUNT(*) FROM showcase_members m WHERE m.session_id = s.id) AS participant_count " +
+                "FROM showcase_sessions s ORDER BY s.created_at DESC NULLS LAST LIMIT 100");
         // Desde a V19 as pessoas do planning ficam em sprint_planning_members (a coluna members JSONB não existe mais).
         SESSION_QUERIES.put("sprint_planning", "SELECT sp.id, sp.title, sp.created_by AS creator_id, CAST(sp.created_at AS VARCHAR) AS created_at, " +
                 "(SELECT COUNT(*) FROM sprint_planning_members m WHERE m.planning_id = sp.id) AS participant_count " +
@@ -248,6 +252,9 @@ public class AdminService {
                 break;
             case "sprint_planning":
                 tableName = "sprint_plannings";
+                break;
+            case "showcase":
+                tableName = "showcase_sessions";
                 break;
             default:
                 throw new IllegalArgumentException("Tipo de sessão inválido: " + type);

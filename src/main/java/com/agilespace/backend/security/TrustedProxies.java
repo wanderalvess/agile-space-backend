@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
  * operador declarou (TRUSTED_PROXIES, lista de IPs/CIDRs); aí o cliente é o último IP da cadeia que não é proxy
  * confiável (o que o nosso proxy acrescentou), nunca o primeiro (que o cliente controla).
  */
-final class TrustedProxies {
+public final class TrustedProxies {
 
     private static final Pattern IP_LITERAL = Pattern.compile("^[0-9A-Fa-f:.]+$");
 
@@ -32,7 +32,7 @@ final class TrustedProxies {
 
     private final List<Cidr> trusted;
 
-    TrustedProxies(String config) {
+    public TrustedProxies(String config) {
         List<Cidr> list = new ArrayList<>();
         if (config != null) {
             for (String raw : config.split(",")) {
@@ -62,7 +62,7 @@ final class TrustedProxies {
      * IP do cliente para o limitador. Sem proxy confiável configurado, ou com a conexão vinda de outro lugar, o
      * cabeçalho é ignorado e vale o endereço da conexão.
      */
-    String clientIp(String remoteAddr, String forwardedFor) {
+    public String clientIp(String remoteAddr, String forwardedFor) {
         if (trusted.isEmpty() || !isTrusted(remoteAddr) || forwardedFor == null || forwardedFor.isBlank()) {
             return remoteAddr;
         }

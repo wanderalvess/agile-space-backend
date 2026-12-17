@@ -44,7 +44,7 @@ class AdminServiceSessoesTest {
         String sql = AdminService.SESSION_QUERIES.get("sprint_planning");
         assertTrue(sql.contains("sprint_planning_members"));
         assertFalse(sql.contains("jsonb_typeof(members)"));
-        assertEquals(List.of("poker", "retro", "health", "brainstorm", "sprint_planning"), List.copyOf(AdminService.SESSION_QUERIES.keySet()));
+        assertEquals(List.of("poker", "retro", "health", "brainstorm", "showcase", "sprint_planning"), List.copyOf(AdminService.SESSION_QUERIES.keySet()));
     }
 
     @Test
