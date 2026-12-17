@@ -3,6 +3,7 @@ package com.agilespace.backend.controller;
 import com.agilespace.backend.domain.Squad;
 import com.agilespace.backend.security.JwtAuthenticationFilter;
 import com.agilespace.backend.service.SquadAccessService;
+import com.agilespace.backend.service.SquadPainelService;
 import com.agilespace.backend.service.SquadResumoService;
 import com.agilespace.backend.service.SquadService;
 import com.agilespace.backend.service.UserUiPreferenceService;
@@ -29,6 +30,7 @@ public class SquadResumoController {
     private static final ZoneId ZONE = ZoneId.of("America/Sao_Paulo");
 
     private final SquadResumoService resumo;
+    private final SquadPainelService painel;
     private final SquadAccessService access;
     private final SquadService squadService;
     private final UserUiPreferenceService prefs;
@@ -61,6 +63,10 @@ public class SquadResumoController {
     @GetMapping("/cartoes/{cardId}")
     public SquadResumoService.Card card(@PathVariable String squadId, @PathVariable String cardId, HttpServletRequest request) {
         Caller c = caller(squadId, request);
+        if (SquadPainelService.isCustom(cardId)) {
+            String role = (String) request.getAttribute(JwtAuthenticationFilter.ATTR_USER_ROLE);
+            return painel.card(cardId, squadId, c.userId(), role, c.leadership(), LocalDate.now(ZONE));
+        }
         Double goal = null;
         String owner = null;
         if (c.leadership()) {

@@ -65,6 +65,9 @@ public class SquadResumoService {
         add(new Def("em-andamento", "Em andamento", "itens", Direction.NEUTRAL, false, s -> n(s.getInProgressIssues())));
         add(new Def("parados", "Itens parados", "itens", Direction.LOWER, false, s -> n(s.getStaleIssues())));
         add(new Def("bugs", "Bugs na sprint", "itens", Direction.LOWER, false, s -> n(s.getBugIssues())));
+        add(new Def("progresso-horas", "Horas concluídas", "%", Direction.HIGHER, true,
+                s -> s.getScopeEstimateSec() == null || s.getScopeEstimateSec() <= 0 || s.getDoneEstimateSec() == null ? null
+                        : Math.round(s.getDoneEstimateSec() * 1000.0 / s.getScopeEstimateSec()) / 10.0));
         add(new Def("horas", "Horas registradas", "h", Direction.HIGHER, true,
                 s -> s.getLoggedSec() == null ? null : Math.round(s.getLoggedSec() / 360.0) / 10.0));
     }

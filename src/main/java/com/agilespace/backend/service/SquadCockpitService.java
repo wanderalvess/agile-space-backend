@@ -172,7 +172,7 @@ public class SquadCockpitService {
         return in;
     }
 
-    private List<SquadMember> hoursRoster(String squadId) {
+    List<SquadMember> hoursRoster(String squadId) {
         List<SquadMember> out = new ArrayList<>();
         for (SquadMember m : nullSafe(memberRepository.findBySquadIdOrderByDisplayNameAsc(squadId))) {
             String acc = m.getJiraAccountId() == null ? "" : m.getJiraAccountId();
