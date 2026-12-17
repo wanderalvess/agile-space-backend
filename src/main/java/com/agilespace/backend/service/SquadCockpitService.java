@@ -128,8 +128,35 @@ public class SquadCockpitService {
         return compute(loadInputs(squad, squadId, leadership, today));
     }
 
+    /**
+     * Cache curto do que {@link #loadInputs} lê. Resumo, Métricas, discrepâncias e cartões da mesma squad pedem os
+     * mesmos dados quase ao mesmo tempo (e de novo a cada troca de aba); cada leitura passa por todas as issues da
+     * squad, transições, 180 dias de snapshots e worklogs. A chave leva a última sincronização e o fim da última
+     * alteração da squad: sincronizar ou mudar a configuração já faz ler de novo, sem precisar avisar ninguém.
+     * O resto (time, feriados) pode ficar até {@code INPUTS_TTL} atrasado.
+     */
+    static final java.time.Duration INPUTS_TTL = java.time.Duration.ofSeconds(45);
+    private static final int INPUTS_MAX = 200;
+    private record CachedInputs(Instant at, Inputs inputs) {}
+    private final Map<String, CachedInputs> inputsCache = new java.util.concurrent.ConcurrentHashMap<>();
+
+    static String inputsKey(Squad squad, String squadId, boolean leadership, LocalDate today) {
+        return squadId + "|" + leadership + "|" + today + "|" + squad.getActiveSprintId() + "|" + squad.getLastSyncAt() + "|" + squad.getUpdatedAt();
+    }
+
     /** Dados da sprint ativa carregados do banco; compartilhado com as discrepâncias (mesma regra de "parados"). */
     Inputs loadInputs(Squad squad, String squadId, boolean leadership, LocalDate today) {
+        String key = inputsKey(squad, squadId, leadership, today);
+        Instant now = Instant.now();
+        CachedInputs hit = inputsCache.get(key);
+        if (hit != null && hit.at().plus(INPUTS_TTL).isAfter(now)) return hit.inputs();
+        Inputs fresh = readInputs(squad, squadId, leadership, today);
+        if (inputsCache.size() >= INPUTS_MAX) inputsCache.entrySet().removeIf(e -> !e.getValue().at().plus(INPUTS_TTL).isAfter(now));
+        if (inputsCache.size() < INPUTS_MAX) inputsCache.put(key, new CachedInputs(now, fresh));
+        return fresh;
+    }
+
+    private Inputs readInputs(Squad squad, String squadId, boolean leadership, LocalDate today) {
         String sprintId = squad.getActiveSprintId();
 
         LocalDate start = null, end = null;
@@ -167,8 +194,10 @@ public class SquadCockpitService {
         List<SquadWorklogDay> worklogs = leadership ? nullSafe(worklogRepository.findBySquadIdAndWorkDayBetween(squadId, from, to)) : List.of();
         double defCap = squad.getDefaultDailyCapacityHours() != null ? squad.getDefaultDailyCapacityHours() : DEFAULT_CAPACITY;
 
-        Inputs in = new Inputs(squadId, sprintId, sprintNome, today, start, end, cal, issues, transitions, hasHistory, daily,
-                roster, defCap, worklogs, store.latestCloseItems(squadId), byKey, all, leadership);
+        // Listas imutáveis: o mesmo Inputs pode servir várias leituras (cache acima), ninguém pode mexer nele.
+        Inputs in = new Inputs(squadId, sprintId, sprintNome, today, start, end, cal, List.copyOf(issues), List.copyOf(transitions), hasHistory,
+                List.copyOf(daily), List.copyOf(roster), defCap, List.copyOf(worklogs), List.copyOf(nullSafe(store.latestCloseItems(squadId))),
+                java.util.Collections.unmodifiableMap(byKey), List.copyOf(all), leadership);
         return in;
     }
 
