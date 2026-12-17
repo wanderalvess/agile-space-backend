@@ -1,0 +1,85 @@
+package com.agilespace.backend.service;
+
+import com.agilespace.backend.domain.SquadMember;
+import com.agilespace.backend.service.SquadProximaSprintService.Entrada;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@DisplayName("SquadProximaSprintService - horas por papel na próxima sprint")
+class SquadProximaSprintServiceTest {
+
+    static final SquadProximaSprintService.Sprint SPRINT = new SquadProximaSprintService.Sprint("77", "Sprint 15", "2026-12-21", "2026-01-01", null);
+
+    static SquadMember membro(String conta, String nome, String papel) {
+        return SquadMember.builder().jiraAccountId(conta).displayName(nome).role(papel).build();
+    }
+
+    static Entrada item(String chave, String conta, String nome, Long horas) {
+        return new Entrada(chave, "Tarefa " + chave, "Sub-task", "To Do", false, conta, nome, horas == null ? null : horas * 3600);
+    }
+
+    @Test
+    @DisplayName("soma por papel e por pessoa e ordena do papel com mais horas")
+    void somaPorPapel() {
+        var roster = List.of(membro("a", "Ana", "Developer"), membro("b", "Bruno", "Developer"), membro("c", "Carla", "QA"));
+        var entradas = List.of(item("K-1", "a", "Ana", 10L), item("K-2", "b", "Bruno", 6L), item("K-3", "a", "Ana", 4L), item("K-4", "c", "Carla", 8L));
+        var r = SquadProximaSprintService.calcular(SPRINT, entradas, roster, false);
+        assertEquals(28.0, r.horasTotais());
+        assertEquals(2, r.papeis().size());
+        assertEquals("Developer", r.papeis().get(0).papel());
+        assertEquals(20.0, r.papeis().get(0).horas());
+        assertEquals(2, r.papeis().get(0).pessoas());
+        assertEquals("Ana", r.papeis().get(0).detalhe().get(0).nome());
+        assertEquals(14.0, r.papeis().get(0).detalhe().get(0).horas());
+        assertEquals("QA", r.papeis().get(1).papel());
+    }
+
+    @Test
+    @DisplayName("issue sem estimativa é contada à parte e não vira zero escondido")
+    void semEstimativa() {
+        var roster = List.of(membro("a", "Ana", "Developer"));
+        var r = SquadProximaSprintService.calcular(SPRINT, List.of(item("K-1", "a", "Ana", 5L), item("K-2", "a", "Ana", null)), roster, false);
+        assertEquals(5.0, r.horasTotais());
+        assertEquals(1, r.itensSemEstimativa());
+        assertEquals(1, r.papeis().get(0).semEstimativa());
+        assertEquals(2, r.itensTotais());
+    }
+
+    @Test
+    @DisplayName("sem responsável e pessoa fora do time ficam em grupos próprios, no fim")
+    void gruposEspeciais() {
+        var roster = List.of(membro("a", "Ana", "QA"));
+        var entradas = List.of(item("K-1", null, "", 40L), item("K-2", "x", "Visitante", 3L), item("K-3", "a", "Ana", 2L));
+        var r = SquadProximaSprintService.calcular(SPRINT, entradas, roster, false);
+        assertEquals(1, r.itensSemResponsavel());
+        assertEquals("QA", r.papeis().get(0).papel());
+        var ultimos = r.papeis().subList(1, 3).stream().map(p -> p.papel()).toList();
+        assertTrue(ultimos.contains("Sem responsável") && ultimos.contains("Fora do time"), ultimos.toString());
+        var semResp = r.papeis().stream().filter(p -> p.papel().equals("Sem responsável")).findFirst().orElseThrow();
+        assertEquals(0, semResp.pessoas());
+        assertEquals(40.0, semResp.horas());
+    }
+
+    @Test
+    @DisplayName("a conta do Jira casa sem diferenciar maiúsculas")
+    void contaSemCaixa() {
+        var roster = List.of(membro("AbC123", "Ana", "Developer"));
+        var r = SquadProximaSprintService.calcular(SPRINT, List.of(item("K-1", "abc123", "x", 2L)), roster, false);
+        assertEquals("Developer", r.papeis().get(0).papel());
+        assertEquals("Ana", r.itens().get(0).responsavel());
+    }
+
+    @Test
+    @DisplayName("sprint sem issues devolve zeros e lista vazia, não erro")
+    void vazia() {
+        var r = SquadProximaSprintService.calcular(SPRINT, List.of(), List.of(), false);
+        assertEquals(0.0, r.horasTotais());
+        assertTrue(r.papeis().isEmpty());
+        assertTrue(r.encontrada());
+    }
+}
