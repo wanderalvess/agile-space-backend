@@ -36,6 +36,7 @@ public class SquadPainelService {
 
     private final SquadCockpitService cockpit;
     private final SquadService squadService;
+    private final com.agilespace.backend.repository.SquadWorklogSyncRepository worklogSyncRepository;
 
     public static boolean isCustom(String cardId) {
         return SEM_APONTAMENTO.equals(cardId) || CAPACIDADE.equals(cardId);
@@ -47,7 +48,8 @@ public class SquadPainelService {
         Squad squad = squadService.getSquad(squadId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Squad sem configuração."));
         if (SEM_APONTAMENTO.equals(cardId)) {
-            return semApontamento(cockpit.loadInputs(squad, squadId, true, today), cockpit.hoursRoster(squadId));
+            return semApontamento(cockpit.loadInputs(squad, squadId, true, today), cockpit.hoursRoster(squadId),
+                    worklogSyncRepository.findById(squadId).orElse(null));
         }
         return capacidade(cockpit.load(squadId, userId, role, today).pessoas());
     }
@@ -63,10 +65,27 @@ public class SquadPainelService {
 
     /** Conta pura: quem devia ter lançado no último dia útil (não estava de folga) e não lançou nada. */
     static Card semApontamento(SquadCockpitService.Inputs in, List<SquadMember> roster) {
+        return semApontamento(in, roster, null, false);
+    }
+
+    static Card semApontamento(SquadCockpitService.Inputs in, List<SquadMember> roster, com.agilespace.backend.domain.SquadWorklogSync sync) {
+        return semApontamento(in, roster, sync, true);
+    }
+
+    /**
+     * {@code conferirLeitura}: só afirma "não lançou" se a leitura de horas do Jira cobre o dia e foi feita depois dele;
+     * senão quem lançou depois da última leitura apareceria com 0 h.
+     */
+    static Card semApontamento(SquadCockpitService.Inputs in, List<SquadMember> roster, com.agilespace.backend.domain.SquadWorklogSync sync, boolean conferirLeitura) {
         LocalDate dia = ultimoDiaUtil(in.today(), in.calendar());
-        if (dia == null || in.sprintStart() == null || dia.isBefore(in.sprintStart()) || roster.isEmpty()) {
+        if (dia == null || in.sprintStart() == null || dia.isBefore(in.sprintStart())
+                || (in.sprintEnd() != null && dia.isAfter(in.sprintEnd())) || roster.isEmpty()) {
             return semDado(SEM_APONTAMENTO, "Horas sem apontamento", "pessoas",
                     "Sem dado: não há um dia útil da sprint anterior a hoje para conferir.");
+        }
+        if (conferirLeitura && !PersonalAlertService.leituraRecente(sync, dia)) {
+            return semDado(SEM_APONTAMENTO, "Horas sem apontamento", "pessoas",
+                    "Sem dado: as horas de " + dia.format(BR) + " ainda não foram lidas do Jira. Abra o Acompanhamento para atualizar.");
         }
         List<Item> faltando = new ArrayList<>();
         int conferidas = 0;

@@ -203,14 +203,16 @@ public class SquadProximaSprintService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Sprint inválida.");
         }
         if (contaId == null || contaId.isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Pessoa inválida.");
-        boolean doTime = memberRepository.findBySquadIdOrderByDisplayNameAsc(squadId).stream()
-                .anyMatch(m -> contaId.equalsIgnoreCase(m.getJiraAccountId()));
+        String conta = memberRepository.findBySquadIdOrderByDisplayNameAsc(squadId).stream()
+                .map(SquadMember::getJiraAccountId).filter(contaId::equalsIgnoreCase).findFirst().orElse(null);
+        boolean doTime = conta != null;
         if (!doTime) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Essa pessoa não é do time da squad.");
         com.agilespace.backend.domain.SquadPersonConfig upd = new com.agilespace.backend.domain.SquadPersonConfig();
         upd.setDiasCodificacaoTeste(diasCodTeste);
         upd.setDiasRegressivo(diasRegressivo);
         upd.setHorasProdutivas(horasPorDia);
-        capacityService.save(squadId, contaId, sprintId, upd);
+        // Grava com a grafia do roster: é com ela que a capacidade é lida.
+        capacityService.save(squadId, conta, sprintId, upd);
     }
 
     static LocalDate dia(String iso) {

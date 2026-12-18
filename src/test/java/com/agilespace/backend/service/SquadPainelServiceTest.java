@@ -116,4 +116,27 @@ class SquadPainelServiceTest {
         s.setScopeEstimateSec(0L);
         assertEquals(null, def.read().apply(s));
     }
+
+    @Test
+    @DisplayName("sprint já terminou antes do último dia útil: sem dado, não acusa todo mundo")
+    void depoisDoFimDaSprint() {
+        var roster = List.of(membro("a", "Ana"));
+        var in = new SquadCockpitService.Inputs("s1", "sp1", "Sprint 14", HOJE, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 11), Calendar.empty(),
+                List.of(), List.of(), false, List.<SquadDailySnapshot>of(), roster, 6.0, List.of(), List.of(), Map.of(), List.of(), true);
+        assertEquals("sem-dado", SquadPainelService.semApontamento(in, roster).estado());
+    }
+
+    @Test
+    @DisplayName("leitura de horas de antes do fim do dia: sem dado; leitura boa: confere")
+    void leituraDasHoras() {
+        var roster = List.of(membro("a", "Ana"));
+        var in = entrada(Calendar.empty(), LocalDate.of(2026, 12, 7), roster, List.of());
+        var velha = com.agilespace.backend.domain.SquadWorklogSync.builder().squadId("s1").status("OK")
+                .syncedAt(QUARTA.atTime(15, 0)).windowFrom(QUARTA.minusDays(10)).windowTo(QUARTA).build();
+        assertEquals("sem-dado", SquadPainelService.semApontamento(in, roster, velha).estado());
+        assertEquals("sem-dado", SquadPainelService.semApontamento(in, roster, null).estado());
+        var boa = com.agilespace.backend.domain.SquadWorklogSync.builder().squadId("s1").status("OK")
+                .syncedAt(HOJE.atTime(7, 30)).windowFrom(QUARTA.minusDays(10)).windowTo(QUARTA).build();
+        assertEquals("ok", SquadPainelService.semApontamento(in, roster, boa).estado());
+    }
 }

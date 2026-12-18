@@ -149,6 +149,14 @@ public class SquadCockpitService {
     private record CachedInputs(Instant at, Inputs inputs) {}
     private final Map<String, CachedInputs> inputsCache = new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** Horas lidas do Jira, capacidade ou papel mudaram: a próxima leitura da squad vai ao banco. */
+    @org.springframework.context.event.EventListener
+    public void onSquadDadosMudaram(SquadDadosMudaram e) {
+        if (e == null || e.squadId() == null) return;
+        String prefix = e.squadId() + "|";
+        inputsCache.keySet().removeIf(k -> k.startsWith(prefix));
+    }
+
     static String inputsKey(Squad squad, String squadId, boolean leadership, LocalDate today) {
         return squadId + "|" + leadership + "|" + today + "|" + squad.getActiveSprintId() + "|" + squad.getLastSyncAt() + "|" + squad.getUpdatedAt();
     }

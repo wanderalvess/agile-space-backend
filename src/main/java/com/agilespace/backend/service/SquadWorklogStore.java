@@ -23,6 +23,10 @@ public class SquadWorklogStore {
     private final SquadWorklogDayRepository dayRepository;
     private final SquadWorklogSyncRepository syncRepository;
 
+    /** Avisa o cache do cockpit; opcional em testes. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher events;
+
     /** Troca tudo o que a squad tem entre {@code from} e {@code to} pelas linhas lidas e marca a leitura como boa. */
     @Transactional
     public void replaceWindow(String squadId, LocalDate from, LocalDate to, List<SquadHoursService.WorklogRow> rows, LocalDateTime now) {
@@ -39,6 +43,7 @@ public class SquadWorklogStore {
         sync.setStatus(SquadWorklogSync.OK);
         sync.setError(null);
         syncRepository.save(sync);
+        if (events != null) events.publishEvent(new SquadDadosMudaram(squadId));
     }
 
     /** Registra a tentativa que falhou sem apagar o dado da última leitura boa. */

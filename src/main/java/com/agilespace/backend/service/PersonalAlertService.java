@@ -5,6 +5,7 @@ import com.agilespace.backend.domain.PersonalAlert;
 import com.agilespace.backend.domain.Squad;
 import com.agilespace.backend.domain.SquadIssueSnapshot;
 import com.agilespace.backend.domain.SquadMember;
+import com.agilespace.backend.domain.User;
 import com.agilespace.backend.domain.SquadWorklogDay;
 import com.agilespace.backend.domain.SquadWorklogSync;
 import com.agilespace.backend.repository.PersonalAlertRepository;
@@ -61,6 +62,7 @@ public class PersonalAlertService {
     private final SquadWorklogSyncRepository worklogSyncRepository;
     private final NotificationService notificationService;
     private final UserChatService userChatService;
+    private final MeuTrabalhoService meuTrabalhoService;
 
     // ---------------------------------------------------------------- contrato
 
@@ -165,6 +167,10 @@ public class PersonalAlertService {
             fechar(p, today, false, "Conta do Jira não cadastrada: nada enviado.", now);
             return;
         }
+        if (feriadoHoje(membros(p.getUserId()), today)) {
+            fechar(p, today, false, "Feriado da squad: nada enviado.", now);
+            return;
+        }
         Optional<Texto> t = compor(p, now);
         if (t.isEmpty()) {
             fechar(p, today, false, "Nada a avisar: " + motivoVazio(p.getTipo()), now);
@@ -187,11 +193,37 @@ public class PersonalAlertService {
         return canais;
     }
 
+    /**
+     * Grava só o resultado do dia sobre a linha relida: a pessoa pode ter mudado o aviso (desligado, outro horário)
+     * enquanto a rodada processava os outros, e a cópia carregada no começo não pode desfazer isso.
+     */
     private void fechar(PersonalAlert p, LocalDate today, boolean enviou, String resultado, ZonedDateTime now) {
-        p.setUltimoDiaProcessado(today);
-        if (enviou) p.setUltimoEnvioEm(now.toLocalDateTime());
-        p.setUltimoResultado(resultado.length() > 300 ? resultado.substring(0, 300) : resultado);
-        repository.save(p);
+        PersonalAlert atual = p.getId() == null ? p : repository.findById(p.getId()).orElse(p);
+        atual.setUltimoDiaProcessado(today);
+        if (enviou) atual.setUltimoEnvioEm(now.toLocalDateTime());
+        atual.setUltimoResultado(resultado.length() > 300 ? resultado.substring(0, 300) : resultado);
+        repository.save(atual);
+    }
+
+    /** Feriado em alguma squad da pessoa: o aviso não sai (a descrição promete "dia útil"). */
+    private boolean feriadoHoje(List<SquadMember> meus, LocalDate today) {
+        for (SquadMember m : meus) {
+            if (calendarService.forSquad(m.getSquadId(), today, today).isHoliday(today)) return true;
+        }
+        return false;
+    }
+
+    /** Todas as identificações da pessoa no Jira (conta do cadastro e a de cada squad), em minúsculas. */
+    private Set<String> idsDaPessoa(String userId, List<SquadMember> meus) {
+        Set<String> ids = new java.util.HashSet<>();
+        for (SquadMember m : meus) if (m.getJiraAccountId() != null && !m.getJiraAccountId().isBlank()) ids.add(m.getJiraAccountId().trim().toLowerCase(Locale.ROOT));
+        userRepository.findById(userId).map(User::getJiraAccountId).filter(j -> j != null && !j.isBlank())
+                .ifPresent(j -> ids.add(j.trim().toLowerCase(Locale.ROOT)));
+        return ids;
+    }
+
+    private static boolean ehDela(String id, Set<String> ids) {
+        return id != null && ids.contains(id.trim().toLowerCase(Locale.ROOT));
     }
 
     // ---------------------------------------------------------------- dados da pessoa
@@ -205,32 +237,34 @@ public class PersonalAlertService {
         LocalDate today = now.toLocalDate();
         List<SquadMember> meus = membros(p.getUserId());
         return switch (p.getTipo()) {
-            case LEMBRETE_HORAS -> lembreteHoras(meus, today);
-            case MEUS_PARADOS -> meusParados(meus, p.getLimiteDias() == null ? 3 : p.getLimiteDias());
-            case RESUMO_SEMANAL -> resumoSemanal(meus, today);
+            case LEMBRETE_HORAS -> lembreteHoras(p.getUserId(), meus, today);
+            case MEUS_PARADOS -> meusParados(meus, idsDaPessoa(p.getUserId(), meus), p.getLimiteDias() == null ? 3 : p.getLimiteDias());
+            case RESUMO_SEMANAL -> resumoSemanal(meus, idsDaPessoa(p.getUserId(), meus), today);
             default -> Optional.empty();
         };
     }
 
-    private Optional<Texto> lembreteHoras(List<SquadMember> meus, LocalDate today) {
+    /**
+     * Lê no Jira, na hora e com o token da própria pessoa, as horas dela no último dia útil, em qualquer projeto: quem
+     * está em mais de uma squad ou lançou depois da última leitura do Acompanhamento não recebe um "0 h" falso.
+     * Folga, ausência ou feriado em alguma squad dela: nada a cobrar. Sem token ou com o Jira fora: não envia.
+     */
+    private Optional<Texto> lembreteHoras(String userId, List<SquadMember> meus, LocalDate today) {
         LocalDate dia = null;
-        boolean leituraBoa = false;
-        double horas = 0;
         for (SquadMember m : meus) {
             SquadCalendarService.Calendar cal = calendarService.forSquad(m.getSquadId(), today.minusDays(10), today);
             LocalDate d = SquadPainelService.ultimoDiaUtil(today, cal);
             if (d == null) continue;
-            String acc = m.getJiraAccountId().toLowerCase(Locale.ROOT);
-            if (cal.isOff(acc, d)) return Optional.empty();   // folga ou feriado: nada a cobrar
-            SquadWorklogSync sync = worklogSyncRepository.findById(m.getSquadId()).orElse(null);
-            if (!leituraRecente(sync, d)) continue;
-            leituraBoa = true;
-            dia = d;
-            for (SquadWorklogDay w : worklogRepository.findBySquadIdAndWorkDayBetween(m.getSquadId(), d, d)) {
-                if (w.getAuthorId() != null && acc.equals(w.getAuthorId().toLowerCase(Locale.ROOT))) horas += w.getSeconds() / 3600.0;
-            }
+            if (cal.isOff(m.getJiraAccountId().toLowerCase(Locale.ROOT), d)) return Optional.empty();
+            if (dia == null || d.isAfter(dia)) dia = d;
         }
-        return leituraBoa ? textoHoras(dia, horas) : Optional.empty();
+        if (dia == null) return Optional.empty();
+        try {
+            return textoHoras(dia, meuTrabalhoService.listar(userId, dia, dia).horasTotais());
+        } catch (RuntimeException e) {
+            log.info("[aviso-pessoal] lembrete de horas sem leitura do Jira: {}", e.getClass().getSimpleName());
+            return Optional.empty();
+        }
     }
 
     /** A leitura só vale se foi feita depois de o dia terminar e cobre o dia: senão "0 h" poderia ser só atraso do sync. */
@@ -247,18 +281,15 @@ public class PersonalAlertService {
                 + " no Jira. Se trabalhou nesse dia, lance as horas para a sprint ficar certa."));
     }
 
-    private Optional<Texto> meusParados(List<SquadMember> meus, int limite) {
-        List<SquadIssueSnapshot> parados = new ArrayList<>();
+    private Optional<Texto> meusParados(List<SquadMember> meus, Set<String> ids, int limite) {
+        List<SquadIssueSnapshot> meusItens = new ArrayList<>();
+        Set<String> vistas = new java.util.HashSet<>();
         for (SquadMember m : meus) {
+            if (!vistas.add(m.getSquadId())) continue;
             Squad squad = squadService.getSquad(m.getSquadId()).orElse(null);
             if (squad == null || squad.getActiveSprintId() == null) continue;
-            for (SquadIssueSnapshot i : squadService.getIssues(m.getSquadId(), squad.getActiveSprintId())) parados.add(i);
-        }
-        List<SquadIssueSnapshot> meusItens = new ArrayList<>();
-        for (SquadMember m : meus) {
-            String acc = m.getJiraAccountId().toLowerCase(Locale.ROOT);
-            for (SquadIssueSnapshot i : parados) {
-                if (m.getSquadId().equals(i.getSquadId()) && i.getAssigneeId() != null && acc.equals(i.getAssigneeId().toLowerCase(Locale.ROOT))) meusItens.add(i);
+            for (SquadIssueSnapshot i : squadService.getIssues(m.getSquadId(), squad.getActiveSprintId())) {
+                if (ehDela(i.getAssigneeId(), ids)) meusItens.add(i);
             }
         }
         return textoParados(meusItens, limite);
@@ -280,7 +311,7 @@ public class PersonalAlertService {
         return Optional.of(new Texto("Seus itens parados", sb.append('.').toString()));
     }
 
-    private Optional<Texto> resumoSemanal(List<SquadMember> meus, LocalDate today) {
+    private Optional<Texto> resumoSemanal(List<SquadMember> meus, Set<String> ids, LocalDate today) {
         int concl = 0, andam = 0, afazer = 0;
         double restH = 0;
         String sprintNome = null;
@@ -290,9 +321,8 @@ public class PersonalAlertService {
         for (SquadMember m : meus) {
             Squad squad = squadService.getSquad(m.getSquadId()).orElse(null);
             if (squad == null || squad.getActiveSprintId() == null) continue;
-            String acc = m.getJiraAccountId().toLowerCase(Locale.ROOT);
             for (SquadIssueSnapshot i : squadService.getIssues(m.getSquadId(), squad.getActiveSprintId())) {
-                if (i.getAssigneeId() == null || !acc.equals(i.getAssigneeId().toLowerCase(Locale.ROOT))) continue;
+                if (!ehDela(i.getAssigneeId(), ids)) continue;
                 if (sprintNome == null) sprintNome = i.getSprintName();
                 if ("done".equals(i.getStatusCategory())) concl++;
                 else {
@@ -305,7 +335,7 @@ public class PersonalAlertService {
             if (sync != null && SquadWorklogSync.OK.equals(sync.getStatus()) && sync.getWindowTo() != null && !sync.getWindowTo().isBefore(today.minusDays(1))) {
                 double h = 0;
                 for (SquadWorklogDay w : worklogRepository.findBySquadIdAndWorkDayBetween(m.getSquadId(), segunda, today)) {
-                    if (w.getAuthorId() != null && acc.equals(w.getAuthorId().toLowerCase(Locale.ROOT))) h += w.getSeconds() / 3600.0;
+                    if (ehDela(w.getAuthorId(), ids)) h += w.getSeconds() / 3600.0;
                 }
                 horasSemana = (horasSemana == null ? 0 : horasSemana) + h;
             }
@@ -338,7 +368,7 @@ public class PersonalAlertService {
 
     static String motivoVazio(String tipo) {
         return switch (tipo) {
-            case LEMBRETE_HORAS -> "você tem horas no último dia útil, estava de folga, ou ainda não há leitura recente das horas.";
+            case LEMBRETE_HORAS -> "você tem horas no último dia útil, estava de folga, ou não foi possível ler o Jira com o seu token.";
             case MEUS_PARADOS -> "nenhum item seu está parado acima do limite.";
             default -> "você não tem itens na sprint atual.";
         };
@@ -368,7 +398,9 @@ public class PersonalAlertService {
 
     static String proximoEnvio(PersonalAlert p, ZonedDateTime now) {
         LocalTime hora = parseHora(p.getHora());
-        for (int i = 0; i <= 8; i++) {
+        // Já processado hoje (enviado ou nada a avisar): o próximo é a partir de amanhã, mesmo mudando o horário.
+        int inicio = now.toLocalDate().equals(p.getUltimoDiaProcessado()) ? 1 : 0;
+        for (int i = inicio; i <= 8; i++) {
             LocalDate d = now.toLocalDate().plusDays(i);
             if (!isDiaAgendado(p, d)) continue;
             ZonedDateTime at = ZonedDateTime.of(d, hora, now.getZone());

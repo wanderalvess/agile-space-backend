@@ -654,7 +654,8 @@ public class SquadSyncService {
         List<WorklogEntry> worklogs = new ArrayList<>();
         for (JsonNode wl : fields.path("worklog").path("worklogs")) {
             JsonNode author = wl.path("author");
-            String wid = firstNonBlank(author.path("accountId").asText(""), author.path("key").asText(""), author.path("name").asText(""));
+            // Mesma ordem do responsável da issue (conta, usuário, chave): a pessoa é uma linha só nas métricas por pessoa.
+            String wid = firstNonBlank(author.path("accountId").asText(""), author.path("name").asText(""), author.path("key").asText(""));
             if (wid.isBlank()) continue;
             String wname = author.path("displayName").asText("");
             worklogs.add(new WorklogEntry(wid, wname.isBlank() ? wid : wname, wl.path("timeSpentSeconds").asLong(0),

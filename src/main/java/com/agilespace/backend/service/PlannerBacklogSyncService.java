@@ -325,8 +325,8 @@ public class PlannerBacklogSyncService {
         JsonNode parent = f.path("parent");
         JsonNode assignee = f.path("assignee");
         String parentKey = parent.isTextual() ? parent.asText("") : parent.path("key").asText("");
-        String assigneeId = firstNonBlank(assignee.path("accountId").asText(""), assignee.path("key").asText(""),
-                assignee.path("name").asText(""));
+        String assigneeId = firstNonBlank(assignee.path("accountId").asText(""), assignee.path("name").asText(""),
+                assignee.path("key").asText(""));
         return new JiraIssue(n.path("key").asText(""), f.path("summary").asText(""),
                 blankToNull(type.path("id").asText("")), type.path("name").asText(""), type.path("subtask").asBoolean(false),
                 blankToNull(status.path("id").asText("")), status.path("name").asText(""),

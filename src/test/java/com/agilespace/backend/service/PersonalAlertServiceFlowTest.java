@@ -37,11 +37,15 @@ class PersonalAlertServiceFlowTest {
     NotificationService notifications = mock(NotificationService.class);
     UserChatService chat = mock(UserChatService.class);
     PersonalAlertService service;
+    MeuTrabalhoService meuTrabalho = mock(MeuTrabalhoService.class);
+    SquadCalendarService calendar;
 
     @BeforeEach
     void setUp() {
-        service = new PersonalAlertService(repo, users, members, mock(SquadService.class), mock(SquadCalendarService.class),
-                mock(SquadWorklogDayRepository.class), mock(SquadWorklogSyncRepository.class), notifications, chat);
+        calendar = mock(SquadCalendarService.class);
+        org.mockito.Mockito.lenient().when(calendar.forSquad(any(), any(), any())).thenReturn(SquadCalendarService.Calendar.empty());
+        service = new PersonalAlertService(repo, users, members, mock(SquadService.class), calendar,
+                mock(SquadWorklogDayRepository.class), mock(SquadWorklogSyncRepository.class), notifications, chat, meuTrabalho);
         when(repo.findByUserIdAndTipo(any(), any())).thenReturn(Optional.empty());
         when(repo.save(any(PersonalAlert.class))).thenAnswer(i -> i.getArgument(0));
         when(users.findById(any())).thenReturn(Optional.empty());
@@ -106,5 +110,71 @@ class PersonalAlertServiceFlowTest {
         assertTrue(p.getUltimoResultado().contains("Conta do Jira não cadastrada"));
         verify(notifications, never()).notifyUsers(any(), any(), any());
         assertEquals(0, service.rodar(now));
+    }
+
+    PersonalAlert ligado(String tipo) {
+        PersonalAlert p = PersonalAlertService.padrao("u", tipo);
+        p.setAtivo(true);
+        p.setId(7L);
+        return p;
+    }
+
+    @Test
+    @DisplayName("lembrete de horas lê as horas da pessoa no Jira, com o token dela: 0 h avisa, com horas não avisa")
+    void lembreteLeJiraAoVivo() {
+        comJira();
+        PersonalAlert p = ligado("LEMBRETE_HORAS");
+        when(repo.findByAtivoTrue()).thenReturn(List.of(p));
+        when(repo.findById(7L)).thenReturn(Optional.of(p));
+        when(notifications.notifyUsers(any(), any(), any())).thenReturn(java.util.Set.of("u"));
+        when(meuTrabalho.listar("u", LocalDate.of(2026, 12, 16), LocalDate.of(2026, 12, 16)))
+                .thenReturn(new MeuTrabalhoService.Resultado("2026-12-16", "2026-12-16", 0.0, false, "", List.of()));
+        service.rodar(ZonedDateTime.of(LocalDate.of(2026, 12, 17), LocalTime.of(9, 31), PersonalAlertService.ZONE));
+        verify(notifications).notifyUsers(any(), any(), any());
+
+        PersonalAlert q = ligado("LEMBRETE_HORAS");
+        when(repo.findByAtivoTrue()).thenReturn(List.of(q));
+        when(repo.findById(7L)).thenReturn(Optional.of(q));
+        when(meuTrabalho.listar("u", LocalDate.of(2026, 12, 17), LocalDate.of(2026, 12, 17)))
+                .thenReturn(new MeuTrabalhoService.Resultado("2026-12-17", "2026-12-17", 6.5, false, "", List.of()));
+        service.rodar(ZonedDateTime.of(LocalDate.of(2026, 12, 18), LocalTime.of(9, 31), PersonalAlertService.ZONE));
+        verify(notifications, org.mockito.Mockito.times(1)).notifyUsers(any(), any(), any());
+        assertTrue(q.getUltimoResultado().startsWith("Nada a avisar"));
+    }
+
+    @Test
+    @DisplayName("sem token ou com o Jira fora, o lembrete de horas não afirma 0 h")
+    void lembreteSemJiraNaoEnvia() {
+        comJira();
+        PersonalAlert p = ligado("LEMBRETE_HORAS");
+        when(repo.findByAtivoTrue()).thenReturn(List.of(p));
+        when(meuTrabalho.listar(any(), any(), any())).thenThrow(new RuntimeException("sem token"));
+        service.rodar(ZonedDateTime.of(LocalDate.of(2026, 12, 17), LocalTime.of(9, 31), PersonalAlertService.ZONE));
+        verify(notifications, never()).notifyUsers(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("fechar o dia grava sobre a linha relida: um 'desligar' feito no meio da rodada não é desfeito")
+    void fecharReleLinha() {
+        PersonalAlert carregado = ligado("MEUS_PARADOS");
+        PersonalAlert atual = ligado("MEUS_PARADOS");
+        atual.setAtivo(false);
+        when(repo.findByAtivoTrue()).thenReturn(List.of(carregado));
+        when(repo.findById(7L)).thenReturn(Optional.of(atual));
+        service.rodar(ZonedDateTime.of(LocalDate.of(2026, 12, 17), LocalTime.of(9, 31), PersonalAlertService.ZONE));
+        org.mockito.ArgumentCaptor<PersonalAlert> salvo = org.mockito.ArgumentCaptor.forClass(PersonalAlert.class);
+        verify(repo).save(salvo.capture());
+        assertFalse(salvo.getValue().isAtivo());
+        assertEquals(LocalDate.of(2026, 12, 17), salvo.getValue().getUltimoDiaProcessado());
+    }
+
+    @Test
+    @DisplayName("depois de processado hoje, o próximo envio é amanhã mesmo que o horário mude para mais tarde")
+    void proximoEnvioDepoisDeProcessado() {
+        PersonalAlert p = ligado("LEMBRETE_HORAS");
+        p.setUltimoDiaProcessado(LocalDate.of(2026, 12, 17));
+        p.setHora("15:00");
+        String prox = PersonalAlertService.proximoEnvio(p, ZonedDateTime.of(LocalDate.of(2026, 12, 17), LocalTime.of(10, 0), PersonalAlertService.ZONE));
+        assertTrue(prox.startsWith("2026-12-18"), prox);
     }
 }

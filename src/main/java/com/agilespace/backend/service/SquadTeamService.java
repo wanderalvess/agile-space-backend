@@ -36,6 +36,10 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class SquadTeamService {
 
+    /** Avisa o cache do cockpit; opcional em testes. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher events;
+
     /** Papéis que gerenciam o time. */
     private static final Set<String> MANAGER_KEYS = Set.of("AGILE_MASTER", "SCRUM_MASTER", "PEOPLE_LEAD");
 
@@ -242,6 +246,7 @@ public class SquadTeamService {
             projectMemberRoleRepository.saveAll(rows);
         }
         if (teamRosterSync != null) teamRosterSync.afterCommit(squadId);
+        if (events != null) events.publishEvent(new SquadDadosMudaram(squadId));
         audit(caller, "SQUAD_TEAM_ROLE_CHANGED", squadId, member.getDisplayName() + ": " + previous + " -> " + role.name());
         return member;
     }

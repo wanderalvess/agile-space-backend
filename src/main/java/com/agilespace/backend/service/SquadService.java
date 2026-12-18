@@ -21,6 +21,10 @@ import java.util.UUID;
 @Slf4j
 public class SquadService {
 
+    /** Avisa o cache do cockpit quando o roster muda (capacidade, papel); opcional em testes. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher events;
+
     private final SquadRepository squadRepository;
     private final SquadMetricsRollupRepository rollupRepository;
     private final SquadIssueSnapshotRepository issueSnapshotRepository;
@@ -340,6 +344,7 @@ public class SquadService {
         try {
             SquadMember saved = memberRepository.save(member);
             memberRepository.flush();
+            if (events != null && saved.getSquadId() != null) events.publishEvent(new SquadDadosMudaram(saved.getSquadId()));
             return saved;
         } catch (org.springframework.dao.DataIntegrityViolationException ex) {
             throw rosterConflict(member, ex);
@@ -434,6 +439,7 @@ public class SquadService {
                 // Etapa 5 do vínculo: remover do roster não mexe mais na conta (users.squad_id foi aposentada; o
                 // vínculo de acesso vive em project_member_roles e é desfeito por SquadTeamService.remove).
                 .ifPresent(memberRepository::delete);
+        if (events != null) events.publishEvent(new SquadDadosMudaram(squadId));
     }
 
     // ----- Member Metrics -----
