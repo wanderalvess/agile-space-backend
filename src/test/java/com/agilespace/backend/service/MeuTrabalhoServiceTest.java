@@ -80,6 +80,31 @@ class MeuTrabalhoServiceTest {
     }
 
     @Test
+    @DisplayName("subtarefa sem anotação mostra a da principal, campo a campo, e diz de onde veio; a dela vale primeiro")
+    void herdaDaPrincipal() {
+        LocalDate d = LocalDate.of(2026, 12, 10);
+        var semNada = new MeuTrabalhoService.Trabalho("VD-11", "Codificação", "Codificação (Sub-tarefa)", 3600, d).comPrincipal("VD-10", "Venda com lote");
+        var comStack = new MeuTrabalhoService.Trabalho("VD-12", "Defeito", "Defeito (Sub-tarefa)", 3600, d).comPrincipal("VD-10", "Venda com lote");
+        var semPai = new MeuTrabalhoService.Trabalho("VD-20", "Gestão", "Gestão", 3600, d).comPrincipal("", "");
+        var pai = MeuTrabalhoNota.builder().userId("u").issueKey("VD-10").stack("Banco").observacao("lote vazio na venda").build();
+        var dela = MeuTrabalhoNota.builder().userId("u").issueKey("VD-12").stack("Java").build();
+        var r = MeuTrabalhoService.montar(d, d, List.of(semNada, comStack, semPai), Map.of("VD-10", pai, "VD-12", dela), false, "");
+        var i11 = r.itens().stream().filter(i -> i.chave().equals("VD-11")).findFirst().orElseThrow();
+        assertEquals("Banco", i11.stack());
+        assertEquals("lote vazio na venda", i11.observacao());
+        assertEquals("VD-10", i11.principal());
+        assertEquals("Venda com lote", i11.principalTitulo());
+        assertEquals("VD-10", i11.herdadaDe());
+        var i12 = r.itens().stream().filter(i -> i.chave().equals("VD-12")).findFirst().orElseThrow();
+        assertEquals("Java", i12.stack(), "a stack da própria subtarefa vale");
+        assertEquals("lote vazio na venda", i12.observacao(), "a observação que falta vem da principal");
+        assertEquals("VD-10", i12.herdadaDe());
+        var i20 = r.itens().stream().filter(i -> i.chave().equals("VD-20")).findFirst().orElseThrow();
+        assertNull(i20.principal());
+        assertNull(i20.herdadaDe());
+    }
+
+    @Test
     @DisplayName("o endereço do Jira ganha https e só aceita http(s)")
     void urlBase() {
         assertEquals("https://empresa.atlassian.net", MeuTrabalhoService.urlBase("empresa.atlassian.net"));

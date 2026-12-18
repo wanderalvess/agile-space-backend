@@ -7,6 +7,11 @@ Aba "Meu trabalho" no Meu espaço: as issues em que a própria pessoa lançou ho
 - `GET /api/me/meu-trabalho?de=AAAA-MM-DD&ate=AAAA-MM-DD`: lê o Jira **na hora** com o token da própria pessoa (`UserJiraConfig`), porque o período pode passar da janela de 10 dias úteis que o Acompanhamento guarda. JQL: `worklogAuthor = currentUser()` com as datas alargadas em um dia; o dia de cada lançamento vem do `started` (fuso de São Paulo). Período de até 366 dias; até 10 páginas de 50 issues (`truncado` avisa quando passa).
 - `PUT /api/me/meu-trabalho/{chave}` com `{stack, observacao}`: stack vazia ou `Java`/`Banco`/`Delphi`/`WSH`/`Gestão`; observação de até 500 caracteres. Guarda em `meu_trabalho_nota` (V122), uma linha por pessoa e issue.
 
+## Subtarefa e principal
+
+- As horas costumam ser lançadas na subtarefa (Codificação, Defeito…), e a planilha de controle usa a issue principal. O `GET` pede o campo `parent` ao Jira e devolve `principal` e `principalTitulo` em cada subtarefa.
+- Anotação herdada, campo a campo: se a subtarefa não tem stack (ou observação) própria e a principal tem, o item mostra a da principal e `herdadaDe` traz a chave dela. O que a subtarefa tem vale primeiro. Ao gravar pela linha, a anotação fica na própria subtarefa.
+
 ## Regras
 
 - **Só as horas da pessoa.** Lançamentos de colegas na mesma issue não entram na soma. A pessoa é reconhecida por `accountId`, `name`, `key` ou e-mail do autor contra a conta do cadastro (`User.jiraAccountId`) e as contas dos vínculos com squads, sem diferenciar maiúsculas e nunca pelo nome de exibição. Sem conta cadastrada: 409.

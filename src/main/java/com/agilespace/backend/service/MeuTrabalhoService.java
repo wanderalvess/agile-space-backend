@@ -66,8 +66,18 @@ public class MeuTrabalhoService {
     private final MeuTrabalhoManualRepository manualRepository;
     private final ObjectMapper objectMapper;
 
-    /** {@code manual} = tarefa feita fora do Jira (chave MEU-n), com horas e data escritas pela própria pessoa. */
-    public record Item(String chave, String titulo, String tipo, double horas, String ultimoDia, String stack, String observacao, boolean manual) {
+    /**
+     * {@code manual} = tarefa feita fora do Jira (chave MEU-n), com horas e data escritas pela própria pessoa.
+     * {@code principal}/{@code principalTitulo}: a issue mãe, quando é subtarefa (as horas vão na sub, a planilha e a
+     * conversa usam a principal). {@code herdadaDe}: a stack ou a observação veio da anotação da principal, porque a
+     * subtarefa não tem a sua; nulo quando tudo é da própria linha.
+     */
+    public record Item(String chave, String titulo, String tipo, double horas, String ultimoDia, String stack, String observacao, boolean manual,
+                       String principal, String principalTitulo, String herdadaDe) {
+        public Item(String chave, String titulo, String tipo, double horas, String ultimoDia, String stack, String observacao, boolean manual) {
+            this(chave, titulo, tipo, horas, ultimoDia, stack, observacao, manual, null, null, null);
+        }
+
         public Item(String chave, String titulo, String tipo, double horas, String ultimoDia, String stack, String observacao) {
             this(chave, titulo, tipo, horas, ultimoDia, stack, observacao, false);
         }
@@ -83,7 +93,15 @@ public class MeuTrabalhoService {
     public record Nota(String chave, String stack, String observacao) {}
 
     /** Uma issue com as horas da pessoa no período, antes de juntar com as anotações. */
-    record Trabalho(String chave, String titulo, String tipo, long segundos, LocalDate ultimoDia) {}
+    record Trabalho(String chave, String titulo, String tipo, long segundos, LocalDate ultimoDia, String principal, String principalTitulo) {
+        Trabalho(String chave, String titulo, String tipo, long segundos, LocalDate ultimoDia) {
+            this(chave, titulo, tipo, segundos, ultimoDia, null, null);
+        }
+
+        Trabalho comPrincipal(String chave, String titulo) {
+            return chave == null || chave.isBlank() ? this : new Trabalho(this.chave, this.titulo, tipo, segundos, ultimoDia, chave, titulo);
+        }
+    }
 
     // ---------------------------------------------------------------- leitura
 
@@ -105,7 +123,7 @@ public class MeuTrabalhoService {
             req.setDomain(cfg.getDomain());
             req.setToken(cfg.getToken());
             req.setJql(jql);
-            req.setFields(List.of("summary", "issuetype", "worklog"));
+            req.setFields(List.of("summary", "issuetype", "worklog", "parent"));
             req.setMaxResults(PAGE);
             req.setStartAt(page * PAGE);
             JsonNode root = buscar(req);
@@ -120,11 +138,16 @@ public class MeuTrabalhoService {
                 else logs.forEach(todos::add);
                 acumular(acc, key, issue.path("fields").path("summary").asText(""), issue.path("fields").path("issuetype").path("name").asText(""),
                         todos, minhas, de, ate);
+                JsonNode pai = issue.path("fields").path("parent");
+                acc.computeIfPresent(key, (k, t) -> t.comPrincipal(pai.path("key").asText(""), pai.path("fields").path("summary").asText("")));
             }
             if ((page + 1) * PAGE >= root.path("total").asInt(0)) break;
             if (page == MAX_PAGES - 1) truncado = true;
         }
-        Resultado jira = montar(de, ate, new ArrayList<>(acc.values()), anotacoes(userId, acc.keySet()), truncado, urlBase(cfg.getDomain()));
+        // As anotações das principais entram também: a planilha (e a conversa) usam a principal; as horas, a subtarefa.
+        Set<String> chaves = new HashSet<>(acc.keySet());
+        for (Trabalho t : acc.values()) if (t.principal() != null) chaves.add(t.principal());
+        Resultado jira = montar(de, ate, new ArrayList<>(acc.values()), anotacoes(userId, chaves), truncado, urlBase(cfg.getDomain()));
         return comManuais(jira, manualRepository.findByUserIdAndDataBetween(userId, de, ate));
     }
 
@@ -183,13 +206,24 @@ public class MeuTrabalhoService {
         double total = 0;
         for (Trabalho t : trabalhos) {
             MeuTrabalhoNota n = notas.get(t.chave());
+            MeuTrabalhoNota p = t.principal() == null ? null : notas.get(t.principal());
             double h = Math.round(t.segundos() / 360.0) / 10.0;
             total += t.segundos();
-            itens.add(new Item(t.chave(), t.titulo(), t.tipo().isBlank() ? "Sem tipo" : t.tipo(), h, t.ultimoDia().toString(),
-                    n == null || n.getStack() == null ? "" : n.getStack(), n == null || n.getObservacao() == null ? "" : n.getObservacao()));
+            // Campo a campo: o que a subtarefa tem é dela; o que falta vem da principal (e a linha diz de onde veio).
+            String stack = texto(n == null ? null : n.getStack());
+            String obs = texto(n == null ? null : n.getObservacao());
+            boolean herdou = false;
+            if (stack.isEmpty() && p != null && !texto(p.getStack()).isEmpty()) { stack = texto(p.getStack()); herdou = true; }
+            if (obs.isEmpty() && p != null && !texto(p.getObservacao()).isEmpty()) { obs = texto(p.getObservacao()); herdou = true; }
+            itens.add(new Item(t.chave(), t.titulo(), t.tipo().isBlank() ? "Sem tipo" : t.tipo(), h, t.ultimoDia().toString(), stack, obs, false,
+                    t.principal(), t.principal() == null ? null : t.principalTitulo(), herdou ? t.principal() : null));
         }
         itens.sort(Comparator.comparing(Item::ultimoDia).reversed().thenComparing(Item::chave));
         return new Resultado(de.toString(), ate.toString(), Math.round(total / 360.0) / 10.0, truncado, jiraUrl, itens);
+    }
+
+    private static String texto(String s) {
+        return s == null ? "" : s;
     }
 
     // ---------------------------------------------------------------- anotações
