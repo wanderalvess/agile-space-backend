@@ -421,6 +421,18 @@ public class SquadAccessService {
     }
 
     /**
+     * Vínculo (project_member_roles, direto ou por tribo/segmento) da pessoa nesta squad, sem considerar ADMIN/LEAD,
+     * roster nem users.squad_id. Usada nos avisos: cada pessoa configura e recebe os avisos das squads em que tem vínculo.
+     */
+    public boolean hasMembershipLink(String userId, String squadId) {
+        if (membershipService == null || userId == null || squadId == null || squadId.isBlank()) {
+            return false;
+        }
+        User caller = userRepository.findById(userId).orElse(null);
+        return caller != null && membershipService.membershipIn(caller, squadId) != null;
+    }
+
+    /**
      * Squad "do usuário" para quem precisa de UMA (autoria de documento, chave de API, atribuição do Prompt Hub).
      * Legado: {@code users.default_project_id} (a coluna squad_id foi aposentada). Novo: a squad ativa validada contra
      * os vínculos (null sem vínculo nenhum).

@@ -78,7 +78,11 @@ class NotificationPreferenceServiceTest {
         assertTrue(item(l, "RETRO_ACAO").ativo());
         assertTrue(item(l, "CONVITE").ativo());
         assertTrue(item(l, "CONVITE").essencial());
-        assertEquals("/squad/pessoas/avisos", item(l, "HORAS").gerenciadoEm());
+        assertEquals("minhas-squads", item(l, "HORAS").gerenciadoEm());
+        assertEquals("minhas-squads", item(l, "DISCREPANCIAS").gerenciadoEm());
+        assertEquals("Só para a liderança. Você escolhe por squad em Minhas squads, logo abaixo.", item(l, "HORAS").descricao());
+        assertEquals("Itens sem estimativa, parados ou sem responsável. Você escolhe por squad em Minhas squads, logo abaixo.",
+                item(l, "DISCREPANCIAS").descricao());
         assertTrue(item(l, "HORAS").ativo());
     }
 
@@ -99,7 +103,11 @@ class NotificationPreferenceServiceTest {
     @DisplayName("Essencial, gerenciado em outra tela, desconhecido e valor ausente são recusados")
     void recusas() {
         assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class, () -> service.definir("ana", "CONVITE", false)).getStatusCode());
-        assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class, () -> service.definir("ana", "HORAS", false)).getStatusCode());
+        ResponseStatusException horas = assertThrows(ResponseStatusException.class, () -> service.definir("ana", "HORAS", false));
+        assertEquals(HttpStatus.BAD_REQUEST, horas.getStatusCode());
+        assertEquals("Este aviso é escolhido por squad, em Minhas squads.", horas.getReason());
+        assertEquals("Este aviso é escolhido por squad, em Minhas squads.",
+                assertThrows(ResponseStatusException.class, () -> service.definir("ana", "DISCREPANCIAS", true)).getReason());
         assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class, () -> service.definir("ana", "INVENTADO", false)).getStatusCode());
         assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class, () -> service.definir("ana", null, false)).getStatusCode());
         assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class, () -> service.definir("ana", "POKER", null)).getStatusCode());

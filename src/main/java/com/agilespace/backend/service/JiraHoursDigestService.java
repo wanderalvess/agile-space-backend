@@ -45,6 +45,12 @@ import java.util.Set;
 public class JiraHoursDigestService {
 
     static final String LINK = "/acompanhamento";
+
+    /** Link do painel já na squad do aviso (nunca depende da squad ativa da sessão). Sem squad = o painel geral. */
+    static String link(String squadId) {
+        if (squadId == null || squadId.isBlank()) return LINK;
+        return LINK + "?squadId=" + java.net.URLEncoder.encode(squadId, java.nio.charset.StandardCharsets.UTF_8);
+    }
     static final int RISK_TEXT_BUDGET = 420;
     /** Teto do texto da notificação (NotificationService.MAX_TEXT = 500), com folga para o sufixo "e mais N". */
     static final int TEXT_BUDGET = 460;
@@ -163,7 +169,7 @@ public class JiraHoursDigestService {
         for (String u : together) consolidated.computeIfAbsent(u, k -> new ArrayList<>()).add(new SquadDay(squad, day, people));
         log.info("[jira-hours-digest] {} {}: {} pessoas, {} avisadas", squad.getId(), day, people.size(), notified.size());
         // Google Chat da squad (se a liderança ligou um webhook). Nunca lança e não depende de o sino ter avisado agora.
-        chatService.postDigest(squad.getId(), day, composeChatText(squad.getJiraProjectKey(), day, people, publicUrl));
+        chatService.postDigest(squad.getId(), day, composeChatText(squad.getId(), squad.getJiraProjectKey(), day, people, publicUrl));
         return new SquadDigest(squad.getId(), day, people, notified.size());
     }
 
@@ -184,14 +190,14 @@ public class JiraHoursDigestService {
         String title = "Entregas que dependem de uma pessoa só — " + squad.getJiraProjectKey();
         String key = "SPRINT_RISK:" + squad.getId() + ":" + squad.getActiveSprintId() + ":" + riskSignature(risks);
         Set<String> notified = recipients.isEmpty() ? Set.of() : notificationService.notifyUsers(recipients,
-                new NotificationService.Draft(Notification.REMINDER, title, composeRiskText(sprintName, risks), LINK, null,
+                new NotificationService.Draft(Notification.REMINDER, title, composeRiskText(sprintName, risks), link(squad.getId()), null,
                         squad.getId(), key),
                 UserSignalService.NOTIFICATION);
         if (!notified.isEmpty()) {
             log.info("[jira-hours-digest] {}: aviso de {} entrega(s) com dono único para {} pessoa(s)", squad.getId(), risks.size(), notified.size());
         }
         chatService.postRisk(squad.getId(), key,
-                composeChatRiskText(squad.getJiraProjectKey(), composeRiskText(sprintName, risks), publicUrl));
+                composeChatRiskText(squad.getId(), squad.getJiraProjectKey(), composeRiskText(sprintName, risks), publicUrl));
         return notified;
     }
 
@@ -199,7 +205,7 @@ public class JiraHoursDigestService {
         if (recipients.isEmpty()) return Set.of();
         return notificationService.notifyUsers(recipients,
                 new NotificationService.Draft(Notification.REMINDER, "Horas no Jira — " + squad.getJiraProjectKey(),
-                        composeText(day, people), LINK, null, squad.getId(), "JIRA_HOURS:" + squad.getId() + ":" + day),
+                        composeText(day, people), link(squad.getId()), null, squad.getId(), "JIRA_HOURS:" + squad.getId() + ":" + day),
                 UserSignalService.NOTIFICATION);
     }
 
@@ -257,11 +263,11 @@ public class JiraHoursDigestService {
         String at = LocalTime.now(zone).withSecond(0).withNano(0).toString(); // HH:mm
         notificationService.notifyUsers(Set.of(callerId),
                 new NotificationService.Draft(Notification.REMINDER,
-                        "Horas no Jira — " + squad.getJiraProjectKey() + " · atualizado às " + at, composeText(day, people), LINK,
+                        "Horas no Jira — " + squad.getJiraProjectKey() + " · atualizado às " + at, composeText(day, people), link(squad.getId()),
                         null, squad.getId(), "JIRA_HOURS_NOW:" + squad.getId() + ":" + day + ":" + System.currentTimeMillis()),
                 UserSignalService.NOTIFICATION);
         SquadChatService.Delivery chat = chatService.postNow(squad.getId(),
-                composeChatText(squad.getJiraProjectKey(), day, people, publicUrl, at));
+                composeChatText(squad.getId(), squad.getJiraProjectKey(), day, people, publicUrl, at));
         log.info("[jira-hours-digest] {} {}: envio imediato ({} pessoas, chat {})", squad.getId(), day, people.size(), chat);
         return new SendNow(SendOutcome.SENT, day, people.size(), chat, at);
     }
@@ -356,15 +362,16 @@ public class JiraHoursDigestService {
      * Texto do aviso de horas no Google Chat: a lista inteira em ordem alfabética (sem ranking), com "ausente" no lugar
      * de 0h para quem tem ausência lançada. Usa a marcação do Chat: *negrito*.
      */
-    static String composeChatText(String projectKey, LocalDate day, List<PersonHours> people, String publicUrl) {
-        return composeChatText(projectKey, day, people, publicUrl, null);
+    static String composeChatText(String squadId, String projectKey, LocalDate day, List<PersonHours> people, String publicUrl) {
+        return composeChatText(squadId, projectKey, day, people, publicUrl, null);
     }
 
     /** Igual ao aviso normal; com {@code updatedAt} (HH:mm) o cabeçalho diz que é uma atualização pedida pela liderança. */
-    static String composeChatText(String projectKey, LocalDate day, List<PersonHours> people, String publicUrl, String updatedAt) {
+    static String composeChatText(String squadId, String projectKey, LocalDate day, List<PersonHours> people, String publicUrl,
+                                  String updatedAt) {
         StringBuilder sb = new StringBuilder("*Horas no Jira — ").append(projectKey).append("* · ").append(DAY_FMT.format(day));
         if (updatedAt != null && !updatedAt.isBlank()) sb.append(" · atualizado às ").append(updatedAt);
-        String footer = portalLink(publicUrl);
+        String footer = portalLink(publicUrl, squadId);
         int shown = 0;
         for (PersonHours p : people) {
             String line = "\n• " + shortName(p.name()) + " — " + (p.away() && p.hours() == 0 ? "ausente" : formatHours(p.hours()));
@@ -377,15 +384,15 @@ public class JiraHoursDigestService {
         return sb.append(footer).toString();
     }
 
-    static String composeChatRiskText(String projectKey, String riskText, String publicUrl) {
-        return "*Entregas que dependem de uma pessoa só — " + projectKey + "*\n" + riskText + portalLink(publicUrl);
+    static String composeChatRiskText(String squadId, String projectKey, String riskText, String publicUrl) {
+        return "*Entregas que dependem de uma pessoa só — " + projectKey + "*\n" + riskText + portalLink(publicUrl, squadId);
     }
 
-    private static String portalLink(String publicUrl) {
+    private static String portalLink(String publicUrl, String squadId) {
         if (publicUrl == null || publicUrl.isBlank()) return "";
         String base = publicUrl.trim();
         while (base.endsWith("/")) base = base.substring(0, base.length() - 1);
-        return "\nAbrir o painel: " + base + LINK;
+        return "\nAbrir o painel: " + base + link(squadId);
     }
 
     static String formatHours(double h) {

@@ -70,11 +70,20 @@ public class SquadChatService {
         Optional<SquadChatWebhook> found = repository.findById(squadId);
         if (found.isEmpty()) return Optional.empty();
         SquadChatWebhook w = found.get();
-        String name = squadName == null || squadName.isBlank() ? squadId : squadName;
-        GoogleChatClient.Result r = client.send(w.getWebhookUrl(),
-                "Teste do Portal Tech V&D: os avisos de horas da squad " + name + " passarão a chegar neste espaço.");
+        GoogleChatClient.Result r = client.send(w.getWebhookUrl(), testText(squadId, squadName));
         record(w, r);
         return Optional.of(r);
+    }
+
+    /**
+     * Frase do teste: diz quais avisos da squad chegam ao espaço. Nome que já começa com "Squad" não ganha o "da squad"
+     * repetido ("os avisos da Squad Missão", não "da squad Squad Missão").
+     */
+    static String testText(String squadId, String squadName) {
+        String name = squadName == null || squadName.isBlank() ? squadId : squadName.trim();
+        String quem = name != null && name.toLowerCase(java.util.Locale.ROOT).startsWith("squad ") ? "da " + name : "da squad " + name;
+        return "Teste do Portal Tech V&D: os avisos " + quem
+                + " (horas, entregas de dono único e discrepâncias da sprint) passarão a chegar neste espaço.";
     }
 
     /** Envia o aviso de horas de {@code day} uma vez só. Devolve true se postou agora. */

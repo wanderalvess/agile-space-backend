@@ -56,8 +56,11 @@ public class UserChatService {
     }
 
     /** Frase fixa para a pessoa conferir que o espaco certo foi ligado. Vazio = sem webhook. */
+    static final String TEST_TEXT = "Teste do Portal Tech V&D: os seus avisos pessoais (lembretes pessoais e discrepâncias da sprint) "
+            + "passarão a chegar neste espaço.";
+
     public Optional<GoogleChatClient.Result> sendTest(String userId) {
-        return send(userId, "Teste do Portal Tech V&D: os seus avisos pessoais passarão a chegar neste espaço.");
+        return send(userId, TEST_TEXT);
     }
 
     /** Envia o texto ao Chat da pessoa. Vazio = sem webhook. Nunca lanca. */

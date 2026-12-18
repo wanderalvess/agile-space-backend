@@ -131,10 +131,10 @@ class JiraHoursDigestServiceTest {
                 new JiraHoursDigestService.PersonHours("Ana Lima", 6),
                 new JiraHoursDigestService.PersonHours("Bruno Dias", 0, true),
                 new JiraHoursDigestService.PersonHours("Carla Reis", 0));
-        String text = JiraHoursDigestService.composeChatText("DDWMISSI", LocalDate.of(2026, 12, 9), people, "https://app.x.com.br/");
-        assertEquals("*Horas no Jira — DDWMISSI* · qua. 09/12\n• Ana Lima — 6h\n• Bruno Dias — ausente\n• Carla Reis — 0h\nAbrir o painel: https://app.x.com.br/acompanhamento", text);
-        assertFalse(JiraHoursDigestService.composeChatText("DDWMISSI", LocalDate.of(2026, 12, 9), people, "").contains("Abrir o painel"));
-        assertFalse(JiraHoursDigestService.composeChatText("DDWMISSI", LocalDate.of(2026, 12, 9), people, null).contains("Abrir o painel"));
+        String text = JiraHoursDigestService.composeChatText("SQ1", "DDWMISSI", LocalDate.of(2026, 12, 9), people, "https://app.x.com.br/");
+        assertEquals("*Horas no Jira — DDWMISSI* · qua. 09/12\n• Ana Lima — 6h\n• Bruno Dias — ausente\n• Carla Reis — 0h\nAbrir o painel: https://app.x.com.br/acompanhamento?squadId=SQ1", text);
+        assertFalse(JiraHoursDigestService.composeChatText("SQ1", "DDWMISSI", LocalDate.of(2026, 12, 9), people, "").contains("Abrir o painel"));
+        assertFalse(JiraHoursDigestService.composeChatText("SQ1", "DDWMISSI", LocalDate.of(2026, 12, 9), people, null).contains("Abrir o painel"));
     }
 
     @Test
@@ -142,16 +142,27 @@ class JiraHoursDigestServiceTest {
     void composeChatTextTruncates() {
         List<JiraHoursDigestService.PersonHours> many = new java.util.ArrayList<>();
         for (int i = 0; i < 400; i++) many.add(new JiraHoursDigestService.PersonHours("Fulano" + i + " Sobrenome", 1));
-        String text = JiraHoursDigestService.composeChatText("K", LocalDate.of(2026, 12, 9), many, "https://app.x.com.br");
+        String text = JiraHoursDigestService.composeChatText("SQ1", "K", LocalDate.of(2026, 12, 9), many, "https://app.x.com.br");
         assertTrue(text.length() <= JiraHoursDigestService.CHAT_TEXT_BUDGET, "tamanho " + text.length());
         assertTrue(text.contains("… e mais"));
-        assertTrue(text.endsWith("/acompanhamento"));
+        assertTrue(text.endsWith("/acompanhamento?squadId=SQ1"));
     }
 
     @Test
     @DisplayName("Aviso de entregas no Google Chat leva o título em negrito e o texto do sino")
     void composeChatRiskText() {
-        assertEquals("*Entregas que dependem de uma pessoa só — K*\nSprint 5: K-1 (Ana).", JiraHoursDigestService.composeChatRiskText("K", "Sprint 5: K-1 (Ana).", null));
+        assertEquals("*Entregas que dependem de uma pessoa só — K*\nSprint 5: K-1 (Ana).", JiraHoursDigestService.composeChatRiskText("SQ1", "K", "Sprint 5: K-1 (Ana).", null));
+        assertEquals("*Entregas que dependem de uma pessoa só — K*\nSprint 5: K-1 (Ana).\nAbrir o painel: https://app.x.com.br/acompanhamento?squadId=SQ1",
+                JiraHoursDigestService.composeChatRiskText("SQ1", "K", "Sprint 5: K-1 (Ana).", "https://app.x.com.br"));
+    }
+
+    @Test
+    @DisplayName("Links dos avisos levam a squad (codificada); sem squad, o painel geral")
+    void linkCarriesSquad() {
+        assertEquals("/acompanhamento?squadId=SQ1", JiraHoursDigestService.link("SQ1"));
+        assertEquals("/acompanhamento?squadId=A%26B+C", JiraHoursDigestService.link("A&B C"));
+        assertEquals("/acompanhamento", JiraHoursDigestService.link(null));
+        assertEquals("/acompanhamento", JiraHoursDigestService.link(" "));
     }
 
     private static String issues(String... worklogs) {
@@ -206,7 +217,7 @@ class JiraHoursDigestServiceTest {
         ArgumentCaptor<NotificationService.Draft> draft = ArgumentCaptor.forClass(NotificationService.Draft.class);
         verify(notificationService).notifyUsers(eq(Set.of("lider1")), draft.capture(), any());
         assertTrue(draft.getValue().text().contains("Helen Souza 6h · Wanderson Alves 3h · Zé Silva 0h"), draft.getValue().text());
-        assertEquals("/acompanhamento", draft.getValue().link());
+        assertEquals("/acompanhamento?squadId=SQ1", draft.getValue().link());
         assertEquals("JIRA_HOURS:SQ1:2026-12-09", draft.getValue().dedupeKey());
     }
 
@@ -347,7 +358,7 @@ class JiraHoursDigestServiceTest {
         verify(notificationService).notifyUsers(eq(Set.of("lider1")), draft.capture(), any());
         assertTrue(draft.getValue().text().contains("Sprint 5: P-1 (Ana Lima)"), draft.getValue().text());
         assertTrue(draft.getValue().dedupeKey().startsWith("SPRINT_RISK:SQ1:77:"));
-        assertEquals("/acompanhamento", draft.getValue().link());
+        assertEquals("/acompanhamento?squadId=SQ1", draft.getValue().link());
         assertTrue(draft.getValue().text().length() <= 500);
         // e o Google Chat da squad recebe o mesmo aviso, com a mesma chave de repetição
         ArgumentCaptor<String> chat = ArgumentCaptor.forClass(String.class);
@@ -458,6 +469,7 @@ class JiraHoursDigestServiceTest {
         assertEquals("Horas no Jira — 2 squads", draft.getValue().title());
         assertEquals("qua. 09/12 — DDWMISSI: todos lançaram · DDWPRIME: 1 com 0h (Beto Souza)", draft.getValue().text());
         assertEquals("JIRA_HOURS_ALL:lider1:2026-12-09", draft.getValue().dedupeKey());
+        assertEquals("/acompanhamento", draft.getValue().link()); // o consolidado cobre várias squads: painel geral
         assertNull(draft.getValue().squadId());
     }
 
@@ -497,6 +509,7 @@ class JiraHoursDigestServiceTest {
         verify(notificationService).notifyUsers(eq(Set.of("lider1")), draft.capture(), any());
         assertTrue(draft.getValue().title().startsWith("Horas no Jira — DDWMISSI · atualizado às "), draft.getValue().title());
         assertTrue(draft.getValue().dedupeKey().startsWith("JIRA_HOURS_NOW:SQ1:2026-12-09:"));
+        assertEquals("/acompanhamento?squadId=SQ1", draft.getValue().link());
         assertTrue(draft.getValue().text().contains("Ana Lima 6h"), draft.getValue().text());
         ArgumentCaptor<String> chat = ArgumentCaptor.forClass(String.class);
         verify(chatService).postNow(eq("SQ1"), chat.capture());

@@ -193,4 +193,14 @@ class SquadChatServiceTest {
         assertEquals("O Google Chat recusou.", w.getLastError());
         assertFalse(w.getLastError().contains("SECRETTOKEN"));
     }
+
+    @Test
+    @DisplayName("Texto do teste diz quais avisos da squad chegam ao espaço, sem repetir 'squad Squad'")
+    void testText() {
+        assertEquals("Teste do Portal Tech V&D: os avisos da squad Missão (horas, entregas de dono único e discrepâncias da sprint) "
+                + "passarão a chegar neste espaço.", SquadChatService.testText("SQ1", "Missão"));
+        assertTrue(SquadChatService.testText("SQ1", "Squad Missão").contains("os avisos da Squad Missão ("));
+        assertFalse(SquadChatService.testText("SQ1", "Squad Missão").contains("squad Squad"));
+        assertTrue(SquadChatService.testText("SQ1", null).contains("da squad SQ1"));
+    }
 }
