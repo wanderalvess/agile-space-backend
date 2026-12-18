@@ -309,6 +309,8 @@ public class JiraHoursDigestService {
             // Sem conta do Jira (chave gerada) não há como ter horas: fora do aviso para não acusar 0h todo dia.
             if (acc.isBlank() || excluded.contains(acc) || PersonIdentity.isSyntheticId(acc)) continue;
             if (!entraNoAviso(m.getRole())) continue;
+            // Capacidade 0 h/dia = fora desta sprint (está em outra squad): não é cobrado aqui.
+            if (m.getCapacityHoursPerDay() != null && m.getCapacityHoursPerDay() <= 0) continue;
             String name = m.getDisplayName() != null && !m.getDisplayName().isBlank() ? m.getDisplayName() : m.getJiraAccountId();
             double h = hoursByAuthorLower.getOrDefault(acc, 0.0);
             out.add(new PersonHours(name, h, h == 0 && cal.isAbsent(acc, day)));

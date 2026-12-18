@@ -112,7 +112,7 @@ public class SquadProximaSprintService {
         }
         Sprint sprint = new Sprint(next.jiraSprintId(), next.name(), next.startDate(), next.endDate(), next.goal());
         List<SquadMember> membros = memberRepository.findBySquadIdOrderByDisplayNameAsc(squadId);
-        Capacidade cap = capacidade(squad, squadId, sprint, cockpit.hoursRoster(squadId));
+        Capacidade cap = capacidade(squad, squadId, sprint, cockpit.hoursRoster(squadId, true));
         return calcular(sprint, entradas, membros, cap, truncado);
     }
 

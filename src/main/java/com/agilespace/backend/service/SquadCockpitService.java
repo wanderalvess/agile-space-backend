@@ -210,13 +210,28 @@ public class SquadCockpitService {
         return in;
     }
 
+    /**
+     * Capacidade 0 h/dia = fora desta sprint (a pessoa foi para outra squad por um tempo): não entra nas horas esperadas,
+     * na carga, no "sem apontamento" nem no aviso de horas. Quem volta ganha a capacidade de novo.
+     */
+    static boolean foraDaSprint(SquadMember m) {
+        return m.getCapacityHoursPerDay() != null && m.getCapacityHoursPerDay() <= 0;
+    }
+
+    /** Quem lança horas nesta squad na sprint ativa (sem quem está com capacidade 0). */
     List<SquadMember> hoursRoster(String squadId) {
+        return hoursRoster(squadId, false);
+    }
+
+    /** {@code incluirForaDaSprint}: a próxima sprint conta todo mundo, porque quem está fora agora pode voltar. */
+    List<SquadMember> hoursRoster(String squadId, boolean incluirForaDaSprint) {
         List<SquadMember> out = new ArrayList<>();
         for (SquadMember m : nullSafe(memberRepository.findBySquadIdOrderByDisplayNameAsc(squadId))) {
             String acc = m.getJiraAccountId() == null ? "" : m.getJiraAccountId();
             if (acc.isBlank() || PersonIdentity.isSyntheticId(acc.toLowerCase(Locale.ROOT))) continue;
             // Quem não aponta horas em tarefa (PL, PO, SME, AM) não entra: a carga e as horas deles não dizem nada.
             if (SquadHoursService.NAO_LANCAM_HORAS.contains(RoleNames.canonical(m.getRole()))) continue;
+            if (!incluirForaDaSprint && foraDaSprint(m)) continue;
             out.add(m);
         }
         return out;
