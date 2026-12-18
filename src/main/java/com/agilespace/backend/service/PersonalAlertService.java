@@ -7,7 +7,6 @@ import com.agilespace.backend.domain.SquadIssueSnapshot;
 import com.agilespace.backend.domain.SquadMember;
 import com.agilespace.backend.domain.SquadWorklogDay;
 import com.agilespace.backend.domain.SquadWorklogSync;
-import com.agilespace.backend.domain.User;
 import com.agilespace.backend.repository.PersonalAlertRepository;
 import com.agilespace.backend.repository.SquadMemberRepository;
 import com.agilespace.backend.repository.SquadWorklogDayRepository;
@@ -197,19 +196,9 @@ public class PersonalAlertService {
 
     // ---------------------------------------------------------------- dados da pessoa
 
-    /** As linhas do time que são desta pessoa (a conta do Jira em cada squad). */
+    /** As linhas do time que são desta pessoa (a conta do Jira em cada squad). Regra única: {@link JiraIdentityService}. */
     private List<SquadMember> membros(String userId) {
-        Map<String, SquadMember> porSquad = new LinkedHashMap<>();
-        for (SquadMember m : memberRepository.findByClaimedByUid(userId)) {
-            if (m.getJiraAccountId() != null && !m.getJiraAccountId().isBlank()) porSquad.putIfAbsent(m.getSquadId(), m);
-        }
-        String jira = userRepository.findById(userId).map(User::getJiraAccountId).filter(j -> !j.isBlank()).map(String::trim).orElse(null);
-        if (jira != null) {
-            for (SquadMember m : memberRepository.findByUserIdentifier(jira)) {
-                if (m.getJiraAccountId() != null && m.getJiraAccountId().trim().equalsIgnoreCase(jira)) porSquad.putIfAbsent(m.getSquadId(), m);
-            }
-        }
-        return new ArrayList<>(porSquad.values());
+        return JiraIdentityService.linhasDaPessoa(memberRepository, userRepository, userId);
     }
 
     private Optional<Texto> compor(PersonalAlert p, ZonedDateTime now) {

@@ -44,10 +44,13 @@ public class AcompanhamentoDesigneeService {
     private final SquadRepository squadRepository;
     private final SquadHoursService squadHoursService;
     private final NotificationService notificationService;
+    private final MembershipService membershipService;
 
     public record Person(String userId, String name, String email) { }
 
-    public record Designee(String userId, String name, String email, String grantedByName, LocalDateTime grantedAt) { }
+    /** {@code outsideSquad}: a pessoa não tem vínculo nesta squad (foi liberada pelo e-mail, de fora do time). */
+    public record Designee(String userId, String name, String email, String grantedByName, LocalDateTime grantedAt,
+                           boolean outsideSquad) { }
 
     /** Uma squad: quem já foi designado e quem da squad (com conta no portal) ainda pode ser. */
     public record SquadDesignees(String squadId, String key, String name, List<Designee> designees, List<Person> candidates) { }
@@ -85,7 +88,7 @@ public class AcompanhamentoDesigneeService {
             already.add(d.getUserId());
             User u = userRepository.findById(d.getUserId()).orElse(null);
             designees.add(new Designee(d.getUserId(), u == null ? d.getUserId() : display(u), u == null ? null : u.getEmail(),
-                    nameOf(d.getGrantedBy()), d.getGrantedAt()));
+                    nameOf(d.getGrantedBy()), d.getGrantedAt(), u == null || membershipService.membershipIn(u, squad.getId()) == null));
         }
         designees.sort(Comparator.comparing(Designee::name, SquadHoursService.collator()));
 
@@ -121,7 +124,7 @@ public class AcompanhamentoDesigneeService {
                             display(grantor) + " liberou para você ver as horas lançadas no Jira da squad "
                                     + (squad.getName() != null && !squad.getName().isBlank() ? squad.getName() : squad.getJiraProjectKey())
                                     + ". É só para ver: abra o Acompanhamento na Home.",
-                            "/acompanhamento", grantor.getId(), squad.getId(),
+                            JiraHoursDigestService.link(squad.getId()), grantor.getId(), squad.getId(),
                             "ACOMP_DESIGNEE:" + squad.getId() + ":" + target.getId() + ":" + System.currentTimeMillis()),
                     UserSignalService.NOTIFICATION);
         }

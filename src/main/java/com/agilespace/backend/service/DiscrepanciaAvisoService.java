@@ -37,6 +37,12 @@ public class DiscrepanciaAvisoService {
 
     public static final ZoneId ZONE = ZoneId.of("America/Sao_Paulo");
     static final String LINK = "/squad/metricas?pergunta=discrepancias";
+
+    /** Link da tela de discrepâncias já na squad certa (o sino e o Chat nunca dependem da squad ativa da sessão). */
+    static String link(String squadId) {
+        if (squadId == null || squadId.isBlank()) return LINK;
+        return LINK + "&squadId=" + java.net.URLEncoder.encode(squadId, java.nio.charset.StandardCharsets.UTF_8);
+    }
     static final int MAX_ITENS_POR_TIPO = 5;
     static final int MAX_TITULO = 100;
     static final LocalTime HORA_MIN = LocalTime.of(6, 0);
@@ -204,7 +210,7 @@ public class DiscrepanciaAvisoService {
                 }
                 Set<String> notified = leaders.isEmpty() ? Set.of() : notificationService.notifyUsers(leaders,
                         new NotificationService.Draft(Notification.REMINDER, "Discrepâncias da sprint", composeSinoText(r, tipos),
-                                LINK, null, squadId, "DISCREPANCIA_AVISO:" + squadId + ":" + today),
+                                link(squadId), null, squadId, "DISCREPANCIA_AVISO:" + squadId + ":" + today),
                         UserSignalService.NOTIFICATION);
                 if (res.length() > 0) res.append("; ");
                 res.append("Sino: ").append(notified.size()).append(" pessoa(s)");
@@ -259,7 +265,7 @@ public class DiscrepanciaAvisoService {
         if (publicUrl != null && !publicUrl.isBlank()) {
             String base = publicUrl.trim();
             while (base.endsWith("/")) base = base.substring(0, base.length() - 1);
-            sb.append("\n\nAbrir no portal: ").append(base).append(LINK);
+            sb.append("\n\nAbrir no portal: ").append(base).append(link(squad.getId()));
         }
         return sb.toString();
     }
@@ -373,9 +379,13 @@ public class DiscrepanciaAvisoService {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, msg);
     }
 
+    /**
+     * Regra única dos avisos da squad: só quem tem vínculo de liderança NESTA squad (o mesmo de
+     * {@link AcompanhamentoAccess#leadSquadIds}). Administrador sem esse vínculo não configura: os avisos são de quem lidera.
+     */
     private void requireLeadership(String squadId, String userId, String role) {
-        if (!accessService.isSquadLeadership(squadId, userId, role)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Apenas a liderança da squad configura o aviso de discrepâncias.");
+        if (!accessService.hasLeadershipLink(userId, squadId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Só a liderança desta squad configura os avisos da squad.");
         }
     }
 }

@@ -59,7 +59,7 @@ Rotas (só quem tem liderança da squad; a lista vem dos vínculos de quem chama
 - `GET /api/me/acompanhamento/chat`: uma entrada por squad liderada: `{squadId, configured, spaceHint, lastDigestDay, lastError, lastErrorAt}`.
 - `PUT /api/me/acompanhamento/chat/{squadId}` com `{"url": "https://chat.googleapis.com/v1/spaces/ESPACO/messages?key=...&token=..."}`: valida e grava (troca o webhook se já houver; recomeça o controle do que já foi enviado). `400` com o motivo se a URL não serve; `403` se a pessoa não lidera a squad.
 - `DELETE /api/me/acompanhamento/chat/{squadId}`: remove (`204`).
-- `POST /api/me/acompanhamento/chat/{squadId}/teste`: posta uma frase fixa no espaço. `404` sem webhook, `429` se houve outro teste há menos de 10 s, `424` com o motivo se o Chat recusou (4xx de propósito: só o texto das 4xx chega ao navegador).
+- `POST /api/me/acompanhamento/chat/{squadId}/teste`: posta uma frase fixa no espaço ("os avisos da squad X (horas, entregas de dono único e discrepâncias da sprint) passarão a chegar neste espaço"; nome que já começa com "Squad" não repete a palavra). `404` sem webhook, `429` se houve outro teste há menos de 10 s, `424` com o motivo se o Chat recusou (4xx de propósito: só o texto das 4xx chega ao navegador).
 
 Segurança da URL (`key` e `token` são segredo): guardada **criptografada** em `squad_chat_webhook.webhook_url` (V108, mesmo `CryptoConverter` dos tokens do Jira, chave `APP_ENCRYPTION_SECRET`); a API nunca a devolve, só `spaceHint` (final do id do espaço); nenhum log nem mensagem de erro a repete. Como quem cola a URL é liderança de squad e não admin, o servidor só aceita `https://chat.googleapis.com/v1/spaces/{id}/messages?key=..&token=..` (host em `app.google-chat.allowed-hosts` / `GOOGLE_CHAT_ALLOWED_HOSTS`; `http` e porta só para `localhost`/`127.0.0.1` quando listado, para teste local) e nunca segue redirecionamento.
 
@@ -94,7 +94,7 @@ Cada pessoa da liderança escolhe o que recebe **no sino**; o Google Chat segue 
 
 Os gestores podem querer que outra pessoa faça o serviço de acompanhar as horas. A liderança de uma squad **designa** alguém, e essa pessoa passa a ver o `/acompanhamento` daquela squad, **só para ver**: não vira liderança, não recebe os avisos do sino, não configura o Google Chat, não usa o "Enviar status agora" e não designa outras pessoas. Quem lidera a squad não precisa ser designado (409). Cada squad aceita até 10 designados.
 
-- `GET /api/me/acompanhamento/designados`: uma entrada por squad que a pessoa lidera e que tem projeto do Jira: `{squadId, key, name, designees: [{userId, name, email, grantedByName, grantedAt}], candidates: [{userId, name, email}]}`. `candidates` são pessoas do cadastro da squad que já entraram no portal (`claimedByUid`), sem a liderança e sem quem já foi designado.
+- `GET /api/me/acompanhamento/designados`: uma entrada por squad que a pessoa lidera e que tem projeto do Jira: `{squadId, key, name, designees: [{userId, name, email, grantedByName, grantedAt, outsideSquad}], candidates: [{userId, name, email}]}`. `outsideSquad`: o designado não tem vínculo nesta squad (foi liberado pelo e-mail). `candidates` são pessoas do cadastro da squad que já entraram no portal (`claimedByUid`), sem a liderança e sem quem já foi designado.
 - `POST /api/me/acompanhamento/designados/{squadId}` com `{userId}` (pessoa da squad) **ou** `{email}` (conta do portal de fora da squad, pelo e-mail exato; a pessoa precisa já ter entrado uma vez): grava e avisa a pessoa no sino ("X liberou para você ver as horas... É só para ver"). Repetir não faz nada. Erros 4xx com o motivo: 400 sem pessoa, 403 não lidera a squad, 404 pessoa não encontrada ou inativa, 409 já lidera / limite de 10 / squad sem Jira.
 - `DELETE /api/me/acompanhamento/designados/{squadId}/{userId}`: tira o acesso (sem erro se a pessoa não estava na lista). Os dois devolvem a squad atualizada.
 - `GET /api/me/acompanhamento/acesso`: `{designated: [{squadId, key, name, grantedByName}]}`, para qualquer pessoa logada: em que squads ela vê o painel por designação. A Home, a busca e a paleta usam isto para mostrar o cartão do Acompanhamento.
@@ -102,3 +102,6 @@ Os gestores podem querer que outra pessoa faça o serviço de acompanhar as hora
 
 Quem vê por designação enxerga as horas de **todas** as pessoas da squad. A tela avisa isso a quem libera e diz ao designado quem liberou. Se o designado não tiver token do Jira, a leitura usa o da liderança, como sempre.
 
+## Links e onde cada aviso se configura (2026-12-17)
+
+Os avisos de horas, de entregas de dono único, o "Enviar agora" e o aviso de designação levam `/acompanhamento?squadId=<id>` (o consolidado de várias squads segue `/acompanhamento`), e o "Abrir o painel" do Google Chat também. A configuração por pessoa (Minhas squads) e a visão do administrador estão em `docs/avisos-api.md`.

@@ -3,9 +3,7 @@ package com.agilespace.backend.service;
 import com.agilespace.backend.domain.DiscrepanciaAvisoPessoal;
 import com.agilespace.backend.domain.Notification;
 import com.agilespace.backend.domain.Squad;
-import com.agilespace.backend.domain.User;
 import com.agilespace.backend.repository.DiscrepanciaAvisoPessoalRepository;
-import com.agilespace.backend.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -36,14 +34,16 @@ public class DiscrepanciaAvisoPessoalService {
     public static final String SQUAD = "SQUAD";
     static final int MAX_CHAVES = 3;
     static final String MSG_SEM_JIRA = "Cadastre a sua conta do Jira em Configurações para receber o aviso dos seus itens.";
+    static final String MSG_SEM_VINCULO = "Você não tem vínculo com esta squad, por isso não há aviso dela para você.";
+    static final String MSG_PANORAMA = "O panorama da squad é só para a liderança desta squad.";
 
     private final DiscrepanciaAvisoPessoalRepository repository;
     private final SquadAccessService accessService;
     private final SquadService squadService;
     private final SquadDiscrepanciasService discrepanciasService;
     private final NotificationService notificationService;
-    private final UserRepository userRepository;
     private final UserChatService userChatService;
+    private final JiraIdentityService jiraIdentityService;
 
     // ---------------------------------------------------------------- contrato
 
@@ -68,13 +68,13 @@ public class DiscrepanciaAvisoPessoalService {
         requireMembro(squadId, userId, role);
         if (req == null) throw bad("Informe as suas preferências de aviso.");
         DiscrepanciaAvisoPessoal p = repository.findBySquadIdAndUserId(squadId, userId).orElseGet(() -> padrao(squadId, userId));
-        boolean lideranca = accessService.isSquadLeadership(squadId, userId, role);
+        boolean lideranca = accessService.hasLeadershipLink(userId, squadId);
 
         boolean ativo = req.ativo() != null ? req.ativo() : p.isAtivo();
 
         String escopo = req.escopo() == null ? p.getEscopo() : req.escopo().trim().toUpperCase();
         if (!escopo.equals(MEUS) && !escopo.equals(SQUAD)) throw bad("Escopo inválido: use MEUS ou SQUAD.");
-        if (escopo.equals(SQUAD) && !lideranca) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "O panorama da squad é só para a liderança.");
+        if (escopo.equals(SQUAD) && !lideranca) throw new ResponseStatusException(HttpStatus.FORBIDDEN, MSG_PANORAMA);
 
         String freq = req.frequencia() == null ? p.getFrequencia() : req.frequencia().trim().toUpperCase();
         if (!freq.equals("DIARIA") && !freq.equals("SEMANAL")) throw bad("Frequência inválida: use DIARIA ou SEMANAL.");
@@ -96,7 +96,7 @@ public class DiscrepanciaAvisoPessoalService {
             if (tipos.isEmpty()) throw bad("Escolha ao menos um tipo que se aplique aos seus itens.");
         }
 
-        if (ativo && escopo.equals(MEUS) && jiraDe(userId) == null) {
+        if (ativo && escopo.equals(MEUS) && jiraDe(userId, squadId) == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_SEM_JIRA);
         }
 
@@ -156,7 +156,7 @@ public class DiscrepanciaAvisoPessoalService {
             return;
         }
         // A pessoa saiu da squad (ou perdeu a lideranca do panorama): nao avisa mais, sem erro.
-        if (!accessService.matchesSquad(p.getSquadId(), p.getUserId(), roleDe(p.getUserId()))) {
+        if (!accessService.hasMembershipLink(p.getUserId(), p.getSquadId())) {
             fechar(p, today, false, "Pessoa sem vínculo com a squad: nada enviado.", now);
             return;
         }
@@ -164,13 +164,13 @@ public class DiscrepanciaAvisoPessoalService {
         SquadDiscrepanciasService.Resultado r = discrepanciasService.resumoParaAviso(squad, today);
         boolean meus = MEUS.equals(p.getEscopo());
         if (meus) {
-            String jira = jiraDe(p.getUserId());
+            String jira = jiraDe(p.getUserId(), p.getSquadId());
             if (jira == null) {
                 fechar(p, today, false, "Conta do Jira não cadastrada: nada enviado.", now);
                 return;
             }
             r = soDe(r, jira);
-        } else if (!accessService.isSquadLeadership(p.getSquadId(), p.getUserId(), roleDe(p.getUserId()))) {
+        } else if (!accessService.hasLeadershipLink(p.getUserId(), p.getSquadId())) {
             fechar(p, today, false, "Panorama da squad é só da liderança: nada enviado.", now);
             return;
         }
@@ -180,7 +180,7 @@ public class DiscrepanciaAvisoPessoalService {
         }
         Set<String> enviados = notificationService.notifyUsers(List.of(p.getUserId()),
                 new NotificationService.Draft(Notification.REMINDER, meus ? "Seus itens com discrepância" : "Discrepâncias da sprint",
-                        composeTexto(r, tipos, meus), DiscrepanciaAvisoService.LINK, null, p.getSquadId(),
+                        composeTexto(r, tipos, meus), DiscrepanciaAvisoService.link(p.getSquadId()), null, p.getSquadId(),
                         "DISCREPANCIA_PESSOAL:" + p.getSquadId() + ":" + p.getUserId() + ":" + today),
                 UserSignalService.NOTIFICATION);
         String canais = "Sino: " + enviados.size() + " pessoa(s)";
@@ -242,8 +242,8 @@ public class DiscrepanciaAvisoPessoalService {
     private Aviso toAviso(DiscrepanciaAvisoPessoal p, String squadId, String userId, String role, ZonedDateTime now) {
         String ultimo = p.getUltimoEnvioEm() == null ? null : p.getUltimoEnvioEm().atZone(DiscrepanciaAvisoService.ZONE).toInstant().toString();
         return new Aviso(p.isAtivo(), p.getEscopo(), p.getFrequencia(), DiscrepanciaAvisoService.parseDias(p.getDiasSemana()), p.getHora(),
-                DiscrepanciaAvisoService.parseTipos(p.getTipos()), accessService.isSquadLeadership(squadId, userId, role),
-                jiraDe(userId) != null, ultimo, p.isAtivo() ? proximoEnvio(p, now) : null);
+                DiscrepanciaAvisoService.parseTipos(p.getTipos()), accessService.hasLeadershipLink(userId, squadId),
+                jiraDe(userId, squadId) != null, ultimo, p.isAtivo() ? proximoEnvio(p, now) : null);
     }
 
     static String proximoEnvio(DiscrepanciaAvisoPessoal p, ZonedDateTime now) {
@@ -264,21 +264,19 @@ public class DiscrepanciaAvisoPessoalService {
                 .build();
     }
 
-    private String jiraDe(String userId) {
-        return userRepository.findById(userId).map(User::getJiraAccountId).filter(j -> !j.isBlank()).map(String::trim).orElse(null);
-    }
-
-    private String roleDe(String userId) {
-        return userRepository.findById(userId).map(User::getRole).orElse(null);
+    /** A conta do Jira da pessoa NESTA squad (linha do time reivindicada, ou users.jira_account_id que bate com o time). */
+    private String jiraDe(String userId, String squadId) {
+        return jiraIdentityService.contaNaSquad(userId, squadId);
     }
 
     private static ResponseStatusException bad(String msg) {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, msg);
     }
 
+    /** Precisa de vínculo NESTA squad (administrador sem vínculo não tem aviso pessoal dela). */
     private void requireMembro(String squadId, String userId, String role) {
-        if (!accessService.matchesSquad(squadId, userId, role)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Acesso restrito a membros desta squad.");
+        if (!accessService.hasMembershipLink(userId, squadId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, MSG_SEM_VINCULO);
         }
     }
 }

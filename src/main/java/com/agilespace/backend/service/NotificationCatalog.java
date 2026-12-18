@@ -10,7 +10,8 @@ import java.util.Optional;
  *   <li><b>opcional</b>: a pessoa pode desligar no sino; o envio respeita (NotificationService.notifyUsers);</li>
  *   <li><b>essencial</b>: sempre ligado (convite, pedido de vinculo, resposta do suporte, acesso liberado): sem isso a
  *       pessoa perde um passo de que depende;</li>
- *   <li><b>gerenciado em outro lugar</b>: ja tem tela propria (horas e entregas, discrepancias); a central so aponta.</li>
+ *   <li><b>escolhido por squad</b>: horas e entregas, discrepancias; a pessoa escolhe squad a squad no bloco
+ *       "Minhas squads" da mesma tela ({@code gerenciadoEm = "minhas-squads"}).</li>
  * </ul>
  */
 public final class NotificationCatalog {
@@ -22,7 +23,13 @@ public final class NotificationCatalog {
     public static final String GRUPO_CONTA = "CONTA";
     public static final String GRUPO_SQUAD = "SQUAD";
 
-    /** @param gerenciadoEm caminho da tela que ja controla o tipo (null = a central controla, ou e essencial). */
+    /** Âncora do bloco "Minhas squads" na própria tela de Notificações: os avisos por squad são escolhidos lá. */
+    public static final String MINHAS_SQUADS = "minhas-squads";
+
+    /**
+     * @param gerenciadoEm onde o tipo e escolhido quando nao e uma chave simples: hoje so {@link #MINHAS_SQUADS} (o bloco
+     *                     por squad da propria tela). null = a central controla, ou e essencial.
+     */
     public record Tipo(String chave, String grupo, String titulo, String descricao, List<String> prefixos, boolean essencial,
                        String gerenciadoEm) {
         public boolean opcional() {
@@ -50,11 +57,11 @@ public final class NotificationCatalog {
                     "Sempre ligado: é a resposta ao chamado que você abriu.", List.of("SUPPORT_REPLY:"), true, null),
 
             new Tipo("HORAS", GRUPO_SQUAD, "Horas no Jira e entregas de dono único",
-                    "Só para a liderança. Você escolhe por squad em Pessoas › Avisos.", List.of("JIRA_HOURS", "SPRINT_RISK:"), false,
-                    "/squad/pessoas/avisos"),
+                    "Só para a liderança. Você escolhe por squad em Minhas squads, logo abaixo.", List.of("JIRA_HOURS", "SPRINT_RISK:"), false,
+                    MINHAS_SQUADS),
             new Tipo("DISCREPANCIAS", GRUPO_SQUAD, "Discrepâncias da sprint",
-                    "Itens sem estimativa, parados ou sem responsável. Você escolhe em Métricas › Como quero ser avisado…",
-                    List.of("DISCREPANCIA_PESSOAL:", "DISCREPANCIA_AVISO:"), false, "/squad/metricas?pergunta=avisos"));
+                    "Itens sem estimativa, parados ou sem responsável. Você escolhe por squad em Minhas squads, logo abaixo.",
+                    List.of("DISCREPANCIA_PESSOAL:", "DISCREPANCIA_AVISO:"), false, MINHAS_SQUADS));
 
     public static Optional<Tipo> porChave(String chave) {
         if (chave == null) return Optional.empty();
