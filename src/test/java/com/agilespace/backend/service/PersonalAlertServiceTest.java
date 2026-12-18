@@ -74,7 +74,9 @@ class PersonalAlertServiceTest {
         var itens = List.of(item("K-1", "indeterminate", 5), item("K-2", "new", 3), item("K-3", "done", 9), item("K-4", "new", 2),
                 item("K-5", "indeterminate", 4), item("K-6", "new", 7));
         var t = PersonalAlertService.textoParados(itens, 3).orElseThrow();
-        assertTrue(t.corpo().startsWith("4 itens seus estão parados há 3 dias ou mais (o mais antigo, há 7)"), t.corpo());
+        assertTrue(t.corpo().startsWith("4 itens seus estão parados há 3 dias ou mais (o mais antigo, há 7 dias)"), t.corpo());
+        var umDia = PersonalAlertService.textoParados(List.of(item("K-9", "new", 1)), 1).orElseThrow();
+        assertTrue(umDia.corpo().startsWith("1 item seu está parado há 1 dia ou mais (o mais antigo, há 1 dia)"), umDia.corpo());
         assertTrue(t.corpo().contains("K-1, K-2, K-5 e mais 1"), t.corpo());
         assertTrue(PersonalAlertService.textoParados(itens, 10).isEmpty());
         assertTrue(PersonalAlertService.textoParados(List.of(item("K-1", "indeterminate", null)), 1).isEmpty());
@@ -86,7 +88,7 @@ class PersonalAlertServiceTest {
         var t = PersonalAlertService.textoResumo("Sprint 14", 5, 3, 2, 22.5, 18.0, 4).orElseThrow();
         assertEquals("Sprint 14: 5 itens seus concluídos, 3 em andamento e 2 a fazer. Horas lançadas nesta semana: 22,5 h. Restam 18 h estimadas nos itens abertos. Faltam 4 dias úteis para o fim da sprint.", t.corpo());
         var um = PersonalAlertService.textoResumo(null, 1, 0, 0, null, 0, 1).orElseThrow();
-        assertEquals("Sprint atual: 1 item seu concluído, 0 em andamento e 0 a fazer. Faltam 1 dia útil para o fim da sprint.", um.corpo());
+        assertEquals("Sprint atual: 1 item seu concluído, 0 em andamento e 0 a fazer. Falta 1 dia útil para o fim da sprint.", um.corpo());
         assertTrue(PersonalAlertService.textoResumo("S", 0, 0, 0, 3.0, 0, 3).isEmpty());
     }
 

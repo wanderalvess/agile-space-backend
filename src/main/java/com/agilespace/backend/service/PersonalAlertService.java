@@ -305,7 +305,8 @@ public class PersonalAlertService {
         }
         if (chaves.isEmpty()) return Optional.empty();
         StringBuilder sb = new StringBuilder(chaves.size() == 1 ? "1 item seu está parado" : chaves.size() + " itens seus estão parados")
-                .append(" há ").append(limite).append(" dias ou mais (o mais antigo, há ").append(maisAntigo).append("). Ex.: ")
+                .append(" há ").append(limite).append(limite == 1 ? " dia" : " dias").append(" ou mais (o mais antigo, há ")
+                .append(maisAntigo).append(maisAntigo == 1 ? " dia" : " dias").append("). Ex.: ")
                 .append(String.join(", ", chaves.subList(0, Math.min(MAX_CHAVES, chaves.size()))));
         if (chaves.size() > MAX_CHAVES) sb.append(" e mais ").append(chaves.size() - MAX_CHAVES);
         return Optional.of(new Texto("Seus itens parados", sb.append('.').toString()));
@@ -355,7 +356,7 @@ public class PersonalAlertService {
                 .append(andam).append(" em andamento e ").append(afazer).append(" a fazer.");
         if (horasSemana != null) sb.append(" Horas lançadas nesta semana: ").append(hora(horasSemana)).append('.');
         if (restantesH > 0) sb.append(" Restam ").append(hora(restantesH)).append(" estimadas nos itens abertos.");
-        if (diasUteisRestantes != null) sb.append(" Faltam ").append(diasUteisRestantes).append(diasUteisRestantes == 1 ? " dia útil" : " dias úteis").append(" para o fim da sprint.");
+        if (diasUteisRestantes != null) sb.append(diasUteisRestantes == 1 ? " Falta " : " Faltam ").append(diasUteisRestantes).append(diasUteisRestantes == 1 ? " dia útil" : " dias úteis").append(" para o fim da sprint.");
         return Optional.of(new Texto("Resumo da semana", sb.toString()));
     }
 
