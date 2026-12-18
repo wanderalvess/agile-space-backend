@@ -159,6 +159,13 @@ class SquadCockpitServiceTest {
         assertEquals(70.0, crit(lead, "horas").valor());
         assertEquals(SquadCockpitService.ATENCAO, crit(lead, "horas").estado());
         assertEquals(2, lead.pessoas().size());
+        var ana = lead.pessoas().stream().filter(p -> "ana".equals(p.contaId())).findFirst().orElseThrow();
+        assertEquals(1, ana.itensConcluidos());
+        assertEquals(10.0, ana.horasEstimadas());
+        var rafa = lead.pessoas().stream().filter(p -> "rafa".equals(p.contaId())).findFirst().orElseThrow();
+        assertEquals(1, rafa.emAndamento());
+        assertEquals(40.0, rafa.horasRestantes());
+        assertEquals(0, rafa.itensAFazer());
 
         Cockpit member = run(issues, List.of(), true, List.of(), roster, logs, List.of(), false);
         assertTrue(member.criterios().stream().noneMatch(x -> "horas".equals(x.id())));

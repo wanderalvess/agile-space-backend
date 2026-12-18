@@ -634,7 +634,10 @@ public class SquadSyncService {
                 : (realTargetStart.isBlank() || realTargetEnd.isBlank());
 
         JsonNode assignee = fields.path("assignee");
-        String assigneeId = firstNonBlank(assignee.path("accountId").asText(""), assignee.path("key").asText(""));
+        // Jira Cloud: accountId. Jira Server: o nome de usuário ("wanderson.alves"), que é a chave do roster, das horas e do
+        // cadastro; a chave interna (JIRAUSER123) só se não houver nome. Gravar a JIRAUSER deixava as issues sem dono para
+        // "O que está comigo?", horas por papel, carga por pessoa e os lembretes pessoais.
+        String assigneeId = firstNonBlank(assignee.path("accountId").asText(""), assignee.path("name").asText(""), assignee.path("key").asText(""));
         String assigneeName = assignee.path("displayName").asText("");
 
         JsonNode parent = fields.path("parent");

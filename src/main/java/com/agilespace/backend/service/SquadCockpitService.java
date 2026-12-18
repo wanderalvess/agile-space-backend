@@ -83,8 +83,17 @@ public class SquadCockpitService {
 
     public record Impedimento(String chave, String titulo, String responsavel, String motivo, Integer diasUteis, Double horas) {}
 
+    /**
+     * Uma pessoa na sprint (só liderança). {@code contaId} é a chave do roster (para listar os itens dela); os itens e as
+     * horas estimadas e restantes são os da sprint ativa atribuídos a ela.
+     */
     public record Pessoa(String nome, String papel, Double horasLancadas, Double horasEsperadas, Double cargaPercentual,
-                         int emAndamento, String sinal) {}
+                         int emAndamento, String sinal, String contaId, int itensConcluidos, int itensAFazer,
+                         Double horasEstimadas, Double horasRestantes) {
+        public Pessoa(String nome, String papel, Double horasLancadas, Double horasEsperadas, Double cargaPercentual, int emAndamento, String sinal) {
+            this(nome, papel, horasLancadas, horasEsperadas, cargaPercentual, emAndamento, sinal, null, 0, 0, null, null);
+        }
+    }
 
     /** Um papel inteiro (Developer, QA...) na sprint: horas, itens e carga somados das pessoas do papel. Só liderança. */
     public record PapelResumo(String papel, int pessoas, Double horasLancadas, Double horasEsperadas, Double aderenciaPct,
@@ -541,14 +550,19 @@ public class SquadCockpitService {
                 logged += w.getSeconds() / 3600.0;
             }
             double expected = expectedHours(in, m, days, in.today());
-            double remainingH = 0;
-            int wip = 0;
+            double remainingH = 0, estimatedH = 0;
+            int wip = 0, done = 0, todo = 0;
             for (SquadIssueSnapshot s : in.issues()) {
                 if (s.getAssigneeId() == null || !acc.equals(s.getAssigneeId().toLowerCase(Locale.ROOT))) continue;
-                if ("done".equals(s.getStatusCategory())) continue;
+                Long est = s.getOwnOriginalEstimateSec() != null ? s.getOwnOriginalEstimateSec() : s.getEstimateSec();
+                if (est != null) estimatedH += hours(est);
+                if ("done".equals(s.getStatusCategory())) {
+                    done++;
+                    continue;
+                }
                 Long rem = s.getOwnRemainingSec() != null ? s.getOwnRemainingSec() : s.getRemainingSec();
                 if (rem != null) remainingH += hours(rem);
-                if ("indeterminate".equals(s.getStatusCategory())) wip++;
+                if ("indeterminate".equals(s.getStatusCategory())) wip++; else todo++;
             }
             double cap = m.getCapacityHoursPerDay() != null ? m.getCapacityHoursPerDay() : in.defaultCapacity();
             int freeDays = 0;
@@ -556,7 +570,7 @@ public class SquadCockpitService {
             Double load = freeDays == 0 ? null : remainingH * 100 / (cap * freeDays);
             String sinal = load == null ? null : load > LOAD_OVER ? "sobrecarga" : load > LOAD_HIGH ? "carga alta" : load < LOAD_FREE ? "folga" : null;
             out.add(new Pessoa(m.getDisplayName(), m.getRole(), round1(logged), round1(expected),
-                    load == null ? null : round1(load), wip, sinal));
+                    load == null ? null : round1(load), wip, sinal, m.getJiraAccountId(), done, todo, round1(estimatedH), round1(remainingH)));
         }
         return out;
     }
