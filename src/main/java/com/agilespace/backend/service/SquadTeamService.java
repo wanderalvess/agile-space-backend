@@ -221,9 +221,14 @@ public class SquadTeamService {
 
         if (rows.isEmpty()) {
             User linked = linkedUser(member);
+            // A linha do cadastro leva a chave da própria linha de horas quando não há conta vinculada com Jira: sem ela,
+            // quem não tem e-mail não casava com a linha existente e o alinhamento do roster criava uma segunda linha
+            // da mesma pessoa (a duplicata que aparecia ao editar alguém que estava só no roster).
+            String key = linked != null && linked.getJiraAccountId() != null && !linked.getJiraAccountId().isBlank()
+                    ? linked.getJiraAccountId() : member.getJiraAccountId();
             projectMemberRoleRepository.save(ProjectMemberRole.builder()
                     .projectId(squadId).roleName(role.name()).roleKey(role.key())
-                    .jiraAccountId(linked != null ? linked.getJiraAccountId() : null)
+                    .jiraAccountId(key)
                     .displayName(member.getDisplayName()).email(member.getEmail()).userId(linked != null ? linked.getId() : null)
                     .isLeadership(role.leadership()).source(com.agilespace.backend.domain.MembershipSource.MANUAL).build());
         } else {
