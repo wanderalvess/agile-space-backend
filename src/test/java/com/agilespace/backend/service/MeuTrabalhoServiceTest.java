@@ -89,7 +89,7 @@ class MeuTrabalhoServiceTest {
     }
 
     MeuTrabalhoService servico(MeuTrabalhoNotaRepository repo) {
-        return new MeuTrabalhoService(null, null, null, null, repo, M);
+        return new MeuTrabalhoService(null, null, null, null, repo, null, M);
     }
 
     @Test
