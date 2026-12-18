@@ -36,6 +36,7 @@ class AcompanhamentoDesigneeServiceTest {
     @Mock SquadRepository squadRepository;
     @Mock SquadHoursService squadHoursService;
     @Mock NotificationService notificationService;
+    @Mock MembershipService membershipService;
     AcompanhamentoDesigneeService service;
     Squad squad;
     User lia;
@@ -43,7 +44,8 @@ class AcompanhamentoDesigneeServiceTest {
     @BeforeEach
     void setup() {
         MockitoAnnotations.openMocks(this);
-        service = new AcompanhamentoDesigneeService(repository, userRepository, squadMemberRepository, squadRepository, squadHoursService, notificationService);
+        service = new AcompanhamentoDesigneeService(repository, userRepository, squadMemberRepository, squadRepository, squadHoursService, notificationService,
+                membershipService);
         squad = Squad.builder().id("SQ1").name("Missão").jiraProjectKey("DDWMISSI").build();
         lia = user("lia", "Lia Líder", "lia@x.com");
         when(userRepository.findById("lia")).thenReturn(Optional.of(lia));
@@ -79,7 +81,7 @@ class AcompanhamentoDesigneeServiceTest {
         verify(notificationService).notifyUsers(eq(Set.of("caio")), draft.capture(), any());
         assertTrue(draft.getValue().text().contains("Lia Líder liberou"), draft.getValue().text());
         assertTrue(draft.getValue().text().contains("É só para ver"), draft.getValue().text());
-        assertEquals("/acompanhamento", draft.getValue().link());
+        assertEquals("/acompanhamento?squadId=SQ1", draft.getValue().link());
     }
 
     @Test
@@ -158,6 +160,31 @@ class AcompanhamentoDesigneeServiceTest {
         assertEquals("Bia Alves", view.designees().get(0).name());
         assertEquals("Lia Líder", view.designees().get(0).grantedByName());
         assertEquals(List.of("caio"), view.candidates().stream().map(AcompanhamentoDesigneeService.Person::userId).toList());
+        assertTrue(view.designees().get(0).outsideSquad()); // sem vínculo na squad (o mock não devolve vínculo)
+    }
+
+    @Test
+    @DisplayName("outsideSquad: falso para quem tem vínculo na squad, verdadeiro para quem foi liberado de fora")
+    void outsideSquadFlag() {
+        User bia = user("bia", "Bia Alves", "bia@x.com");
+        User dir = user("dir", "Diretora", "dir@x.com");
+        when(repository.findBySquadId("SQ1")).thenReturn(List.of(
+                AcompanhamentoDesignee.builder().squadId("SQ1").userId("bia").grantedBy("lia").grantedAt(LocalDateTime.of(2026, 12, 14, 9, 0)).build(),
+                AcompanhamentoDesignee.builder().squadId("SQ1").userId("dir").grantedBy("lia").grantedAt(LocalDateTime.of(2026, 12, 14, 9, 0)).build(),
+                AcompanhamentoDesignee.builder().squadId("SQ1").userId("sumiu").grantedBy("lia").grantedAt(LocalDateTime.of(2026, 12, 14, 9, 0)).build()));
+        when(userRepository.findById("bia")).thenReturn(Optional.of(bia));
+        when(userRepository.findById("dir")).thenReturn(Optional.of(dir));
+        when(userRepository.findById("sumiu")).thenReturn(Optional.empty());
+        when(membershipService.membershipIn(bia, "SQ1")).thenReturn(new com.agilespace.backend.dto.MembershipDto(
+                "SQ1", "Missão", null, null, "Dev", "DEV", false, true, "SQUAD", "MANUAL", List.of()));
+
+        var view = service.view(squad);
+
+        java.util.Map<String, Boolean> fora = new java.util.HashMap<>();
+        view.designees().forEach(d -> fora.put(d.userId(), d.outsideSquad()));
+        assertFalse(fora.get("bia"));
+        assertTrue(fora.get("dir"));
+        assertTrue(fora.get("sumiu"));
     }
 
     @Test

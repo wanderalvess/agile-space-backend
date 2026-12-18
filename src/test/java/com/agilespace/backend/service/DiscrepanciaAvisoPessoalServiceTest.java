@@ -2,9 +2,7 @@ package com.agilespace.backend.service;
 
 import com.agilespace.backend.domain.DiscrepanciaAvisoPessoal;
 import com.agilespace.backend.domain.Squad;
-import com.agilespace.backend.domain.User;
 import com.agilespace.backend.repository.DiscrepanciaAvisoPessoalRepository;
-import com.agilespace.backend.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -36,7 +34,7 @@ class DiscrepanciaAvisoPessoalServiceTest {
     @Mock SquadService squadService;
     @Mock SquadDiscrepanciasService discrepanciasService;
     @Mock NotificationService notificationService;
-    @Mock UserRepository userRepository;
+    @Mock JiraIdentityService jiraIdentityService;
     @Mock UserChatService userChatService;
 
     Squad squad = Squad.builder().id(SQ).name("Squad Um").jiraProjectKey("ABC").build();
@@ -46,22 +44,15 @@ class DiscrepanciaAvisoPessoalServiceTest {
     void setup() {
         MockitoAnnotations.openMocks(this);
         service = new DiscrepanciaAvisoPessoalService(repository, accessService, squadService, discrepanciasService,
-                notificationService, userRepository, userChatService);
-        when(accessService.matchesSquad(eq(SQ), anyString(), any())).thenReturn(true);
-        when(accessService.isSquadLeadership(eq(SQ), eq("lider"), any())).thenReturn(true);
+                notificationService, userChatService, jiraIdentityService);
+        when(accessService.hasMembershipLink(anyString(), eq(SQ))).thenReturn(true);
+        when(accessService.hasLeadershipLink(eq("lider"), eq(SQ))).thenReturn(true);
         when(repository.findBySquadIdAndUserId(anyString(), anyString())).thenReturn(Optional.empty());
         when(squadService.getSquad(SQ)).thenReturn(Optional.of(squad));
-        when(userRepository.findById("dev")).thenReturn(Optional.of(user("dev", "acc-dev")));
-        when(userRepository.findById("semjira")).thenReturn(Optional.of(user("semjira", null)));
-        when(userRepository.findById("lider")).thenReturn(Optional.of(user("lider", "acc-lider")));
+        // conta do Jira de cada pessoa NESTA squad (regra única do JiraIdentityService)
+        when(jiraIdentityService.contaNaSquad("dev", SQ)).thenReturn("acc-dev");
+        when(jiraIdentityService.contaNaSquad("lider", SQ)).thenReturn("acc-lider");
         when(notificationService.notifyUsers(any(), any(), any())).thenAnswer(i -> Set.copyOf((Collection<String>) i.getArgument(0)));
-    }
-
-    private static User user(String id, String jira) {
-        User u = new User();
-        u.setId(id);
-        u.setJiraAccountId(jira);
-        return u;
     }
 
     // dezembro/2026: dia 9 = quarta, 12 = sabado
@@ -113,11 +104,50 @@ class DiscrepanciaAvisoPessoalServiceTest {
     @Test
     @DisplayName("Quem não é da squad não vê nem salva")
     void foraDaSquad() {
-        when(accessService.matchesSquad(eq(SQ), eq("intruso"), any())).thenReturn(false);
+        when(accessService.hasMembershipLink("intruso", SQ)).thenReturn(false);
         assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () -> service.get(SQ, "intruso", "USER")).getStatusCode());
         assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
                 () -> service.salvar(SQ, "intruso", "USER", req(true, null, null, null, null, null), at(9, 7, 0))).getStatusCode());
         verify(repository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Administrador sem vínculo na squad não vê nem salva o aviso pessoal dela (sem passe de ADMIN)")
+    void adminSemVinculo() {
+        when(accessService.hasMembershipLink("adm", SQ)).thenReturn(false);
+        when(accessService.matchesSquad(eq(SQ), eq("adm"), any())).thenReturn(true); // a regra antiga deixaria passar
+        when(accessService.isSquadLeadership(eq(SQ), eq("adm"), any())).thenReturn(true);
+        var e = assertThrows(ResponseStatusException.class, () -> service.get(SQ, "adm", "ADMIN"));
+        assertEquals(HttpStatus.FORBIDDEN, e.getStatusCode());
+        assertEquals(DiscrepanciaAvisoPessoalService.MSG_SEM_VINCULO, e.getReason());
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> service.salvar(SQ, "adm", "ADMIN", req(true, "SQUAD", null, null, null, null), at(9, 7, 0))).getStatusCode());
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Panorama: membro, administrador com vínculo comum e liderança de OUTRA squad recebem 403")
+    void panoramaSoLiderancaDestaSquad() {
+        when(accessService.isSquadLeadership(eq(SQ), anyString(), any())).thenReturn(true); // a regra antiga deixaria passar
+        for (String quem : List.of("dev", "adm", "liderOutra")) {
+            var e = assertThrows(ResponseStatusException.class,
+                    () -> service.salvar(SQ, quem, "ADMIN", req(true, "SQUAD", null, null, null, null), at(9, 7, 0)));
+            assertEquals(HttpStatus.FORBIDDEN, e.getStatusCode(), quem);
+            assertEquals(DiscrepanciaAvisoPessoalService.MSG_PANORAMA, e.getReason());
+        }
+        assertDoesNotThrow(() -> service.salvar(SQ, "lider", "USER", req(true, "SQUAD", null, null, null, null), at(9, 7, 0)));
+    }
+
+    @Test
+    @DisplayName("A conta do Jira é a da pessoa NESTA squad: sem ela, 409 ao ligar os meus itens e contaJiraCadastrada falso")
+    void contaPorSquad() {
+        when(jiraIdentityService.contaNaSquad("ana", SQ)).thenReturn(null);
+        when(jiraIdentityService.contaNaSquad("ana", "OUTRA")).thenReturn("acc-ana");
+        assertFalse(service.get(SQ, "ana", "USER").contaJiraCadastrada());
+        var e = assertThrows(ResponseStatusException.class,
+                () -> service.salvar(SQ, "ana", "USER", req(true, "MEUS", null, null, null, null), at(9, 7, 0)));
+        assertEquals(HttpStatus.CONFLICT, e.getStatusCode());
+        assertEquals(DiscrepanciaAvisoPessoalService.MSG_SEM_JIRA, e.getReason());
     }
 
     @Test
@@ -250,6 +280,7 @@ class DiscrepanciaAvisoPessoalServiceTest {
         assertFalse(texto.contains("Outro"));
         assertFalse(texto.contains("9"), "sem horas lançadas: " + texto);
         assertTrue(draft.getValue().dedupeKey().startsWith("DISCREPANCIA_PESSOAL:SQ1:dev:"));
+        assertEquals("/squad/metricas?pergunta=discrepancias&squadId=SQ1", draft.getValue().link());
         assertNotNull(p.getUltimoEnvioEm());
         assertEquals(at(9, 0, 0).toLocalDate(), p.getUltimoDiaProcessado());
     }
@@ -312,7 +343,7 @@ class DiscrepanciaAvisoPessoalServiceTest {
     @Test
     @DisplayName("Saiu da squad: não avisa mais, sem erro")
     void saiuDaSquad() {
-        when(accessService.matchesSquad(eq(SQ), eq("dev"), any())).thenReturn(false);
+        when(accessService.hasMembershipLink("dev", SQ)).thenReturn(false);
         DiscrepanciaAvisoPessoal p = pref("dev", "MEUS", "DIARIA", "1,2,3,4,5", "08:00", "SEM_ESTIMATIVA");
         when(repository.findByAtivoTrue()).thenReturn(List.of(p));
         service.rodar(at(9, 8, 0));

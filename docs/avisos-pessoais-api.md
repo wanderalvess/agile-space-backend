@@ -22,9 +22,13 @@ Quando não há nada a avisar, nada é enviado (nunca um "tudo certo"); o result
 
 - **Lembrete de horas não afirma "0 h" sem leitura boa.** A leitura de horas (`squad_worklog_sync`) precisa ser `OK`, ter sido feita **depois do fim do dia conferido** e a janela cobrir o dia. Senão não envia.
 - Folga, ausência cadastrada e feriado da squad no dia conferido não geram aviso (`SquadCalendarService`; o dia é o último dia útil sem feriado, o mesmo do cartão "Horas sem apontamento").
-- A pessoa é ligada às suas squads pelo vínculo (`squad_members.claimed_by_uid`) ou pela conta do Jira do cadastro; sem nenhum, o aviso fecha o dia dizendo "Conta do Jira não cadastrada".
+- A pessoa é ligada às suas squads pelo vínculo (`squad_members.claimed_by_uid`) ou pela conta do Jira do cadastro; sem nenhum, o aviso fecha o dia dizendo "Conta do Jira não cadastrada". A regra é a mesma do aviso pessoal de discrepâncias e de Minhas squads (`JiraIdentityService`, ver `docs/avisos-api.md`).
 - Itens de colegas nunca entram: só `assignee_id` igual à conta da pessoa.
 
 ## Agendador
 
 `PersonalAlertScheduler` confere a cada minuto (`America/Sao_Paulo`). Fica **ligado por padrão** porque cada aviso é opt-in por pessoa; `app.aviso-pessoal.enabled=false` desliga tudo. Um dia só é processado uma vez por aviso (`ultimo_dia_processado`), e o sino é deduplicado por `AVISO_PESSOAL:<tipo>:<data>:<usuário>`.
+
+## Meu Google Chat e Minhas squads
+
+O Meu Google Chat (`/api/me/notificacoes/chat`) recebe os lembretes pessoais e o aviso pessoal de discrepâncias da sprint, e a frase do teste diz isso. Os avisos por squad da pessoa (horas da liderança e discrepâncias) ficam no bloco Minhas squads da mesma tela: `GET /api/me/avisos/squads`, em `docs/avisos-api.md`.

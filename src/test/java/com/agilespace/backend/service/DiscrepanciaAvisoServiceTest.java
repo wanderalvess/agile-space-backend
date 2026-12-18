@@ -47,7 +47,7 @@ class DiscrepanciaAvisoServiceTest {
         service = new DiscrepanciaAvisoService(repository, pessoalRepository, accessService, squadService, discrepanciasService, chatService,
                 notificationService, squadHoursService);
         ReflectionTestUtils.setField(service, "publicUrl", "https://portal.exemplo.com.br/");
-        when(accessService.isSquadLeadership(eq(SQ), eq("lider"), any())).thenReturn(true);
+        when(accessService.hasLeadershipLink(eq("lider"), eq(SQ))).thenReturn(true);
         when(repository.findById(SQ)).thenReturn(Optional.empty());
         when(chatService.status(SQ)).thenReturn(new SquadChatService.Status(SQ, true, "1234", null, null, null));
         when(squadService.getSquad(SQ)).thenReturn(Optional.of(squad));
@@ -123,6 +123,40 @@ class DiscrepanciaAvisoServiceTest {
         }
         verify(repository, never()).save(any());
         verifyNoInteractions(chatService);
+    }
+
+    @Test
+    @DisplayName("Administrador sem vínculo de liderança e liderança de OUTRA squad também recebem 403 (sem passe de ADMIN)")
+    void adminSemVinculoELiderDeOutra() {
+        when(accessService.isSquadLeadership(eq(SQ), anyString(), any())).thenReturn(true); // a regra antiga deixaria passar
+        when(accessService.hasLeadershipLink("liderOutra", "OUTRA")).thenReturn(true);
+        for (String[] quem : new String[][]{{"adm", "ADMIN"}, {"liderOutra", "USER"}}) {
+            for (Runnable r : List.<Runnable>of(
+                    () -> service.get(SQ, quem[0], quem[1]),
+                    () -> service.salvar(SQ, quem[0], quem[1], req(true, null, null, null, null, null, null)),
+                    () -> service.testar(SQ, quem[0], quem[1]))) {
+                ResponseStatusException e = assertThrows(ResponseStatusException.class, r::run);
+                assertEquals(HttpStatus.FORBIDDEN, e.getStatusCode());
+                assertEquals("Só a liderança desta squad configura os avisos da squad.", e.getReason());
+            }
+        }
+        verify(repository, never()).save(any());
+        verifyNoInteractions(chatService);
+    }
+
+    @Test
+    @DisplayName("Liderança da squad lê a configuração (200)")
+    void liderLe() {
+        when(chatService.status(SQ)).thenReturn(new SquadChatService.Status(SQ, false, null, null, null, null));
+        assertNotNull(service.get(SQ, "lider", "USER"));
+    }
+
+    @Test
+    @DisplayName("Link do aviso leva a squad (codificada)")
+    void linkComSquad() {
+        assertEquals("/squad/metricas?pergunta=discrepancias&squadId=SQ1", DiscrepanciaAvisoService.link("SQ1"));
+        assertEquals("/squad/metricas?pergunta=discrepancias&squadId=A%2FB", DiscrepanciaAvisoService.link("A/B"));
+        assertEquals("/squad/metricas?pergunta=discrepancias", DiscrepanciaAvisoService.link(null));
     }
 
     // ------------------------------------------------------------ validações do PUT
@@ -254,6 +288,7 @@ class DiscrepanciaAvisoServiceTest {
         ArgumentCaptor<NotificationService.Draft> d = ArgumentCaptor.forClass(NotificationService.Draft.class);
         verify(notificationService, times(1)).notifyUsers(eq(Set.of("lider")), d.capture(), any());
         assertEquals("DISCREPANCIA_AVISO:SQ1:2026-12-09", d.getValue().dedupeKey());
+        assertEquals("/squad/metricas?pergunta=discrepancias&squadId=SQ1", d.getValue().link());
         assertNotNull(c.getUltimoEnvioEm());
     }
 
@@ -339,7 +374,7 @@ class DiscrepanciaAvisoServiceTest {
         assertTrue(t.contains("… e mais 3"));
         assertTrue(t.contains("XYZ-1"));
         assertFalse(t.contains("ABC-99"), "tipo não escolhido fica de fora");
-        assertTrue(t.contains("Abrir no portal: https://portal.exemplo.com.br/squad"));
+        assertTrue(t.contains("Abrir no portal: https://portal.exemplo.com.br/squad/metricas?pergunta=discrepancias&squadId=SQ1"), t);
         assertFalse(t.contains("Maria"));
         assertFalse(t.contains("João"));
         assertFalse(t.contains("12,5"));

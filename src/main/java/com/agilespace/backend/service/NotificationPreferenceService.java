@@ -17,6 +17,8 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class NotificationPreferenceService {
 
+    static final String MSG_POR_SQUAD = "Este aviso é escolhido por squad, em Minhas squads.";
+
     private final NotificationPreferenceRepository repository;
 
     public record Item(String tipo, String grupo, String titulo, String descricao, boolean essencial, boolean ativo, String gerenciadoEm) {}
@@ -38,7 +40,7 @@ public class NotificationPreferenceService {
         if (ativo == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Informe se o aviso fica ligado ou desligado.");
         if (t.essencial()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Este aviso é essencial e fica sempre ligado.");
         if (t.gerenciadoEm() != null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Este aviso é escolhido em outra tela: " + t.gerenciadoEm());
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, MSG_POR_SQUAD);
         }
         if (ativo) {
             repository.deleteById(new NotificationPreference.Pk(userId, t.chave()));

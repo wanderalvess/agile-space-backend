@@ -110,4 +110,11 @@ class UserChatServiceTest {
         when(client.send(any(), any())).thenThrow(new RuntimeException("boom"));
         assertTrue(service.send("ana", "oi").isEmpty());
     }
+
+    @Test
+    @DisplayName("Texto do teste cita os lembretes pessoais e as discrepâncias da sprint")
+    void testText() {
+        assertTrue(UserChatService.TEST_TEXT.contains("lembretes pessoais"));
+        assertTrue(UserChatService.TEST_TEXT.contains("discrepâncias da sprint"));
+    }
 }
