@@ -66,6 +66,17 @@ public class SquadMetricsRollup {
     @Column(name = "workdays_remaining")
     private Integer workdaysRemaining;
 
+    /**
+     * Dias úteis da sprint, sem os feriados da squad. Não vai para o banco: o GET do rollup calcula na hora,
+     * para todas as telas usarem a mesma conta ({@code SquadCalendarService.diasDaSprint}).
+     */
+    @Transient
+    private Integer diasUteisTotal;
+
+    /** Dias úteis que faltam, contando hoje e sem os feriados da squad. Calculado no GET, não gravado. */
+    @Transient
+    private Integer diasUteisRestantes;
+
     @Column(name = "computed_at")
     private String computedAt;
 

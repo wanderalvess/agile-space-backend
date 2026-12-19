@@ -127,6 +127,27 @@ public class SquadCalendarService {
         }
     }
 
+    /** Dias úteis da sprint e quantos faltam, contando hoje. Feriados da squad não contam. */
+    public record DiasDaSprint(int total, int restantes) { }
+
+    /**
+     * A conta única de "faltam N dias úteis" (Resumo, cabeçalho da squad, página inicial): segunda a sexta, sem os
+     * feriados da squad, e o dia de hoje ainda conta como dia que falta. Antes de começar, faltam todos; depois do
+     * fim, nenhum. Mesma regra do Acompanhamento ({@code SquadWorkInsightsService.progress}).
+     */
+    public static DiasDaSprint diasDaSprint(LocalDate start, LocalDate end, LocalDate today, Calendar cal) {
+        if (start == null || end == null || end.isBefore(start)) return null;
+        List<LocalDate> all = workingDays(start, end, cal == null ? Calendar.empty() : cal);
+        int restantes = (int) all.stream().filter(d -> !d.isBefore(today)).count();
+        return new DiasDaSprint(all.size(), restantes);
+    }
+
+    /** {@link #diasDaSprint(LocalDate, LocalDate, LocalDate, Calendar)} com os feriados gravados da squad. */
+    public DiasDaSprint diasDaSprint(String squadId, LocalDate start, LocalDate end, LocalDate today) {
+        if (start == null || end == null || end.isBefore(start)) return null;
+        return diasDaSprint(start, end, today, forSquad(squadId, start, end));
+    }
+
     /** Lista dos dias úteis (segunda a sexta, sem feriado da squad) entre as datas, inclusive. */
     public static List<LocalDate> workingDays(LocalDate from, LocalDate to, Calendar cal) {
         List<LocalDate> out = new java.util.ArrayList<>();

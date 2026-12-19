@@ -209,7 +209,48 @@ public class SquadController {
         java.util.Optional<SquadMetricsRollup> rollup = (sprintId != null && !sprintId.isBlank())
                 ? squadService.getRollup(squadId, sprintId)
                 : squadService.getRollup(squadId);
+        rollup.ifPresent(r -> fillWorkingDays(squadId, r));
         return rollup.map(ResponseEntity::ok).orElse(ResponseEntity.noContent().build());
+    }
+
+    private static final java.time.ZoneId ZONE = java.time.ZoneId.of("America/Sao_Paulo");
+
+    /** Opcional: sem ele (testes que montam o controller à mão), o rollup sai sem os dias úteis e a tela conta sozinha. */
+    private com.agilespace.backend.service.SquadCalendarService calendarService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCalendarService(com.agilespace.backend.service.SquadCalendarService calendarService) {
+        this.calendarService = calendarService;
+    }
+
+    /** Dias úteis da sprint e quantos faltam, com os feriados da squad: a conta única que todas as telas mostram. */
+    void fillWorkingDays(String squadId, SquadMetricsRollup rollup) {
+        if (calendarService == null || rollup.getExtraMetrics() == null) return;
+        java.time.LocalDate start = isoDay(rollup.getExtraMetrics().path("activeSprintStart").asText(null));
+        java.time.LocalDate end = isoDay(rollup.getExtraMetrics().path("activeSprintEnd").asText(null));
+        var dias = calendarService.diasDaSprint(squadId, start, end, java.time.LocalDate.now(ZONE));
+        if (dias == null) return;
+        rollup.setDiasUteisTotal(dias.total());
+        rollup.setDiasUteisRestantes(dias.restantes());
+    }
+
+    /** "2026-12-01" ou "2026-12-01T03:00:00.000Z" viram o dia; o resto, nulo. */
+    static java.time.LocalDate isoDay(String value) {
+        if (value == null || value.length() < 10) return null;
+        if (value.length() > 10) {
+            // Jira manda "2026-12-01T13:00:00.000-0300" ou "...Z": o dia é o de São Paulo, como na tela.
+            String iso = value.replaceFirst("([+-]\\d{2})(\\d{2})$", "$1:$2");
+            try {
+                return java.time.OffsetDateTime.parse(iso).atZoneSameInstant(ZONE).toLocalDate();
+            } catch (java.time.format.DateTimeParseException ignored) {
+                // sem fuso: vale o dia escrito
+            }
+        }
+        try {
+            return java.time.LocalDate.parse(value.substring(0, 10));
+        } catch (java.time.format.DateTimeParseException e) {
+            return null;
+        }
     }
 
     @PostMapping("/{squadId}/rollup")

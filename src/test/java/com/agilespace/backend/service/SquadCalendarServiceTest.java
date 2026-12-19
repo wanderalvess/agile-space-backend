@@ -143,4 +143,25 @@ class SquadCalendarServiceTest {
 
         assertTrue(service.forSquad("SQ1", LocalDate.of(2026, 12, 21), LocalDate.of(2026, 12, 28)).isHoliday(LocalDate.of(2026, 12, 25)));
     }
+
+    @Test
+    @DisplayName("Dias da sprint: hoje conta como dia que falta, fim de semana e feriado não contam")
+    void diasDaSprintCountsTodayAndSkipsHolidays() {
+        // 30/11 (seg) a 11/12 (sex) = 10 dias úteis; feriado em 08/12 (ter) tira um.
+        var cal = new SquadCalendarService.Calendar(java.util.Map.of(LocalDate.of(2026, 12, 8), "Feriado"), java.util.Map.of());
+        LocalDate start = LocalDate.of(2026, 11, 30);
+        LocalDate end = LocalDate.of(2026, 12, 11);
+
+        var quarta = SquadCalendarService.diasDaSprint(start, end, LocalDate.of(2026, 12, 2), cal);
+        assertEquals(9, quarta.total());
+        assertEquals(7, quarta.restantes(), "02/12 a 11/12 sem o feriado: 2,3,4,7,9,10,11");
+
+        var sabado = SquadCalendarService.diasDaSprint(start, end, LocalDate.of(2026, 12, 5), cal);
+        assertEquals(4, sabado.restantes(), "no sábado faltam 7, 9, 10 e 11");
+
+        assertEquals(1, SquadCalendarService.diasDaSprint(start, end, end, cal).restantes(), "último dia: falta só hoje");
+        assertEquals(0, SquadCalendarService.diasDaSprint(start, end, end.plusDays(1), cal).restantes());
+        assertEquals(9, SquadCalendarService.diasDaSprint(start, end, start.minusDays(3), cal).restantes(), "antes de começar, faltam todos");
+        assertNull(SquadCalendarService.diasDaSprint(end, start, start, cal), "datas invertidas: sem conta");
+    }
 }

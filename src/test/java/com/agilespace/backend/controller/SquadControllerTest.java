@@ -427,4 +427,31 @@ public class SquadControllerTest {
                     () -> SquadController.requireValidCeremonyConfig(squadWith("manual", json)), json).getStatusCode());
         }
     }
+
+    @Test
+    void isoDayReadsJiraDatesInSaoPauloTime() {
+        assertEquals(java.time.LocalDate.of(2026, 12, 1), SquadController.isoDay("2026-12-01"));
+        assertEquals(java.time.LocalDate.of(2026, 12, 1), SquadController.isoDay("2026-12-01T13:00:00.000-0300"));
+        // 02h UTC do dia 2 ainda é dia 1 em São Paulo.
+        assertEquals(java.time.LocalDate.of(2026, 12, 1), SquadController.isoDay("2026-12-02T02:00:00.000Z"));
+        assertEquals(java.time.LocalDate.of(2026, 12, 1), SquadController.isoDay("2026-12-01T10:00:00"));
+        assertEquals(null, SquadController.isoDay("ontem"));
+        assertEquals(null, SquadController.isoDay(null));
+    }
+
+    @Test
+    void rollupGetsWorkingDaysFromTheSquadCalendar() {
+        var cal = mock(com.agilespace.backend.service.SquadCalendarService.class);
+        controller.setCalendarService(cal);
+        var extra = new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
+                .put("activeSprintStart", "2026-11-30").put("activeSprintEnd", "2026-12-11");
+        var rollup = com.agilespace.backend.domain.SquadMetricsRollup.builder().squadId("SQ1").extraMetrics(extra).build();
+        when(cal.diasDaSprint(eq("SQ1"), eq(java.time.LocalDate.of(2026, 11, 30)), eq(java.time.LocalDate.of(2026, 12, 11)), any()))
+                .thenReturn(new com.agilespace.backend.service.SquadCalendarService.DiasDaSprint(9, 4));
+
+        controller.fillWorkingDays("SQ1", rollup);
+
+        assertEquals(9, rollup.getDiasUteisTotal());
+        assertEquals(4, rollup.getDiasUteisRestantes());
+    }
 }
