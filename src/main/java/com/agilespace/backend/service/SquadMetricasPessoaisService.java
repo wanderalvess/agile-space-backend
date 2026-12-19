@@ -71,7 +71,7 @@ public class SquadMetricasPessoaisService {
         SquadCockpitService.Inputs in = cockpitService.loadInputs(squad, squadId, true, today);
         if (jira == null) {
             return new MeuTrabalho(in.sprintId(), in.sprintNome(), false, false, 0, 0, 0, null, null, null, null, null, 0, List.of(),
-                    "Cadastre a sua conta do Jira em Configurações para ver os seus itens.");
+                    "Conecte o seu Jira em Meu perfil › Jira para ver os seus itens.");
         }
         return computeMeuTrabalho(in, jira);
     }

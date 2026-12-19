@@ -423,14 +423,14 @@ public class SquadHoursService {
                     Credentials creds = credentialsFor(squad, leadershipUserIds(squad), callerUserId);
                     if (creds == null) {
                         status = "NO_TOKEN";
-                        message = "Ninguém da liderança desta squad tem o token do Jira cadastrado em Configurações.";
+                        message = "Ninguém da liderança desta squad conectou o Jira no perfil (Meu perfil › Jira).";
                     } else {
                         try {
                             refreshSquad(squad, creds, winFrom, winTo);
                         } catch (RuntimeException e) {
                             log.warn("[acompanhamento] {} não atualizou: {}", squad.getId(), e.getMessage());
                             status = "ERROR";
-                            message = "Não consegui ler o Jira agora. Verifique o token em Configurações e tente de novo.";
+                            message = "Não consegui ler o Jira agora. Confira o token em Meu perfil › Jira e tente de novo.";
                         }
                     }
                 } finally {

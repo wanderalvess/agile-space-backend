@@ -49,7 +49,7 @@ public class PersonalAlertService {
     public static final List<String> TIPOS = List.of(LEMBRETE_HORAS, MEUS_PARADOS, RESUMO_SEMANAL);
     public static final ZoneId ZONE = ZoneId.of("America/Sao_Paulo");
     static final String LINK = "/squad/metricas?pergunta=meutrabalho";
-    static final String MSG_SEM_JIRA = "Cadastre a sua conta do Jira em Configurações para receber estes avisos.";
+    static final String MSG_SEM_JIRA = "Conecte o seu Jira em Meu perfil › Jira para receber estes avisos.";
     static final int MAX_CHAVES = 3;
     private static final DateTimeFormatter BR = DateTimeFormatter.ofPattern("dd/MM");
 

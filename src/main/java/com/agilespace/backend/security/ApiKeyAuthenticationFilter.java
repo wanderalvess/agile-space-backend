@@ -88,7 +88,7 @@ public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
         if (key.isExpired(LocalDateTime.now())) {
             reject(response, "Chave de API expirada em "
                     + key.getExpiresAt().format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))
-                    + ". Renove a chave no Portal (Configurações > Chaves de API) ou gere uma nova.");
+                    + ". Renove a chave no Portal (Meu espaço › Conta › Conexões) ou gere uma nova.");
             return;
         }
         // Chave de quem foi desativado deixa de valer sem precisar revogar uma a uma.

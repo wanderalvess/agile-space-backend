@@ -33,7 +33,7 @@ public class DiscrepanciaAvisoPessoalService {
     public static final String MEUS = "MEUS";
     public static final String SQUAD = "SQUAD";
     static final int MAX_CHAVES = 3;
-    static final String MSG_SEM_JIRA = "Cadastre a sua conta do Jira em Configurações para receber o aviso dos seus itens.";
+    static final String MSG_SEM_JIRA = "Conecte o seu Jira em Meu perfil › Jira para receber o aviso dos seus itens.";
     static final String MSG_SEM_VINCULO = "Você não tem vínculo com esta squad, por isso não há aviso dela para você.";
     static final String MSG_PANORAMA = "O panorama da squad é só para a liderança desta squad.";
 

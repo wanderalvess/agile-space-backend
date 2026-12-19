@@ -192,7 +192,7 @@ class SquadMetricasPessoaisServiceTest {
         MeuTrabalho m = service.meuTrabalho("SQ1", "semjira", "USER", TODAY);
         assertFalse(m.contaJiraCadastrada());
         assertTrue(m.itens().isEmpty());
-        assertTrue(m.leitura().contains("conta do Jira"));
+        assertTrue(m.leitura().contains("Meu perfil › Jira"));
 
         when(access.matchesSquad(eq("SQ1"), eq("intruso"), any())).thenReturn(false);
         assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () -> service.meuTrabalho("SQ1", "intruso", "USER", TODAY)).getStatusCode());

@@ -56,7 +56,7 @@ public class MeuTrabalhoService {
     static final int MAX_OBS = 500;
     static final Pattern KEY = Pattern.compile("[A-Za-z][A-Za-z0-9_]{0,19}-\\d{1,9}");
     static final ZoneId ZONE = ZoneId.of("America/Sao_Paulo");
-    static final String MSG_SEM_CONTA = "Cadastre a sua conta do Jira em Configurações para ver o seu trabalho.";
+    static final String MSG_SEM_CONTA = "Conecte o seu Jira em Meu perfil › Jira para ver o seu trabalho.";
 
     private final JiraService jiraService;
     private final UserRepository userRepository;
