@@ -83,7 +83,7 @@ public class SquadChatService {
         String name = squadName == null || squadName.isBlank() ? squadId : squadName.trim();
         String quem = name != null && name.toLowerCase(java.util.Locale.ROOT).startsWith("squad ") ? "da " + name : "da squad " + name;
         return "Teste do Portal Tech V&D: os avisos " + quem
-                + " (horas, entregas de dono único e discrepâncias da sprint) passarão a chegar neste espaço.";
+                + " (horas, entregas de dono único, discrepâncias e ações da sprint) passarão a chegar neste espaço.";
     }
 
     /** Envia o aviso de horas de {@code day} uma vez só. Devolve true se postou agora. */

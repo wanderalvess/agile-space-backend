@@ -197,7 +197,7 @@ class SquadChatServiceTest {
     @Test
     @DisplayName("Texto do teste diz quais avisos da squad chegam ao espaço, sem repetir 'squad Squad'")
     void testText() {
-        assertEquals("Teste do Portal Tech V&D: os avisos da squad Missão (horas, entregas de dono único e discrepâncias da sprint) "
+        assertEquals("Teste do Portal Tech V&D: os avisos da squad Missão (horas, entregas de dono único, discrepâncias e ações da sprint) "
                 + "passarão a chegar neste espaço.", SquadChatService.testText("SQ1", "Missão"));
         assertTrue(SquadChatService.testText("SQ1", "Squad Missão").contains("os avisos da Squad Missão ("));
         assertFalse(SquadChatService.testText("SQ1", "Squad Missão").contains("squad Squad"));

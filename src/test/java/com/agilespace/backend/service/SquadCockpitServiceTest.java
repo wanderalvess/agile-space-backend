@@ -250,7 +250,54 @@ class SquadCockpitServiceTest {
         assertEquals(SquadCockpitService.CRITICO, c.saude().estado());
         assertEquals("Agile Master", c.saude().acoes().get(0).quem());       // impedimento primeiro
         assertEquals("Product Owner", c.saude().acoes().get(1).quem());      // depois negociar escopo
-        assertTrue(c.saude().acoes().size() <= 3);
+        assertTrue(c.saude().acoes().size() <= SquadCockpitService.MAX_ACOES);
+        assertEquals("impedimento:A", c.saude().acoes().get(0).id());
+        assertEquals("previsao", c.saude().acoes().get(1).id());
+    }
+
+    @Test
+    void cadaImpedimentoViraAcaoEOExcessoViraContagem() {
+        java.util.ArrayList<SquadIssueSnapshot> issues = new java.util.ArrayList<>();
+        for (int i = 1; i <= 7; i++) {
+            SquadIssueSnapshot s = issue("I" + i, "indeterminate", 10, "ana");
+            s.setFlagged(true);
+            issues.add(s);
+        }
+        Cockpit c = run(issues, List.of(), true, List.of(), List.of(), List.of(), List.of(), false);
+        assertEquals(SquadCockpitService.MAX_ACOES, c.saude().acoes().size());
+        assertTrue(c.saude().acoesOcultas() >= 2, "7 impedimentos + previsão: sobram pelo menos 2");
+        assertTrue(c.saude().acoes().stream().allMatch(a -> a.id().startsWith("impedimento:")));
+    }
+
+    @Test
+    void liderancaGanhaAcoesDeSemDonoSemEstimativaEEscopo() {
+        SquadIssueSnapshot semDono = issue("SD", "indeterminate", 10, null);
+        SquadIssueSnapshot semEst = issue("SE", "new", 0, "ana");
+        SquadIssueSnapshot added = issue("N", "indeterminate", 18, "ana");
+        SquadIssueSnapshot base = issue("B", "done", 82, "ana");
+        List<Transition> tr = List.of(new Transition("N", "SPRINT", "", "42", "", "Sprint 42", at("2026-12-09T13:00:00Z")));
+        List<SquadIssueSnapshot> issues = List.of(semDono, semEst, added, base);
+
+        Cockpit lead = run(issues, tr, true, List.of(), List.of(), List.of(), List.of(), true);
+        List<String> ids = lead.saude().acoes().stream().map(SquadCockpitService.Acao::id).toList();
+        assertTrue(ids.contains("escopo"), ids.toString());
+        assertTrue(ids.contains("sem-responsavel"), ids.toString());
+        assertTrue(ids.contains("sem-estimativa"), ids.toString());
+        var dono = lead.saude().acoes().stream().filter(a -> "sem-responsavel".equals(a.id())).findFirst().orElseThrow();
+        assertEquals("Definir quem cuida do SD", dono.texto());
+        assertTrue(dono.link().contains("tipo=SEM_RESPONSAVEL"));
+
+        Cockpit membro = run(issues, tr, true, List.of(), List.of(), List.of(), List.of(), false);
+        List<String> idsMembro = membro.saude().acoes().stream().map(SquadCockpitService.Acao::id).toList();
+        assertTrue(idsMembro.contains("escopo"));
+        assertFalse(idsMembro.contains("sem-responsavel"), "a lista de discrepâncias é da liderança");
+    }
+
+    @Test
+    void diasUteisNoSingularENoPlural() {
+        assertEquals("1 dia útil", SquadCockpitService.diasUteis(1));
+        assertEquals("7 dias úteis", SquadCockpitService.diasUteis(7));
+        assertEquals("A, B, C e mais 2", SquadCockpitService.chaves(List.of("A", "B", "C", "D", "E")));
     }
 
     @Test

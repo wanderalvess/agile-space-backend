@@ -183,6 +183,10 @@ app:
     enabled: ${JIRA_HOURS_DIGEST_ENABLED:false}
     time: ${JIRA_HOURS_DIGEST_TIME:07:30}
     zone: ${JIRA_HOURS_DIGEST_ZONE:America/Sao_Paulo}
+  acoes-aviso:
+    # Aviso diário das ações da sprint ("O que fazer agora"). Cada squad nasce desligada e a liderança liga em
+    # Configurações › Avisos; esta chave só existe para pausar o envio do portal inteiro. Só lê o banco (não chama o Jira).
+    enabled: ${ACOES_AVISO_ENABLED:true}
   discrepancias-aviso:
     # Aviso automático das discrepâncias da sprint no Google Chat/sino, na frequência que a liderança de cada squad definiu.
     # Desligado por padrão. Só lê dados já sincronizados do banco (não chama o Jira).

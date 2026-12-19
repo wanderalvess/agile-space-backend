@@ -77,9 +77,25 @@ public class SquadCockpitService {
     public record Criterio(String id, String titulo, String estado, Double valor, String unidade, String detalhe,
                            Double variacaoOntem, String limites) {}
 
-    public record Acao(String texto, String porque, String quem) {}
+    /**
+     * Uma ação de "O que fazer agora". {@code id} é estável enquanto a causa existir (ex.: "impedimento:VD-1"): o aviso
+     * diário compara com o que já mandou para só avisar do que é novo. {@code link}: para onde ir resolver, quando há.
+     */
+    public record Acao(String id, String texto, String porque, String quem, String link) {
+        public Acao(String texto, String porque, String quem) {
+            this(null, texto, porque, quem, null);
+        }
+    }
 
-    public record Saude(String estado, String titulo, List<String> diagnostico, List<Acao> acoes) {}
+    /** {@code acoesOcultas}: quantas ações ficaram fora das {@link #MAX_ACOES} mostradas. */
+    public record Saude(String estado, String titulo, List<String> diagnostico, List<Acao> acoes, int acoesOcultas) {
+        public Saude(String estado, String titulo, List<String> diagnostico, List<Acao> acoes) {
+            this(estado, titulo, diagnostico, acoes, 0);
+        }
+    }
+
+    static final int MAX_ACOES = 5;
+    static final String LINK_DISCREPANCIAS = "/squad/metricas?pergunta=discrepancias";
 
     public record Impedimento(String chave, String titulo, String responsavel, String motivo, Integer diasUteis, Double horas) {}
 
@@ -280,6 +296,24 @@ public class SquadCockpitService {
                 in.leadership() ? papeis(in, days) : List.of(),
                 burnup(in, days, scopeH, doneH, elapsed, remaining), change.itens(), fechamento(in), planejamento(in, scopeH),
                 Instant.now().toString());
+    }
+
+    /** Todas as ações (sem o corte de {@link #MAX_ACOES}), com as mesmas regras do Resumo. Usado pelo aviso diário. */
+    static List<Acao> acoesDe(Inputs in) {
+        List<LocalDate> days = sprintDays(in);
+        int total = days.size();
+        int elapsed = (int) days.stream().filter(d -> !d.isAfter(in.today())).count();
+        double scopeH = hours(sum(in.issues(), SquadIssueSnapshot::getEstimateSec, false));
+        double doneH = hours(sum(in.issues(), SquadIssueSnapshot::getEstimateSec, true));
+        Criterio previsao = previsao(in, scopeH, doneH, elapsed, total);
+        List<Impedimento> imp = impedimentos(in);
+        Aging aging = aging(in);
+        List<Criterio> criterios = new ArrayList<>(List.of(previsao, criterioImpedimentos(in, imp),
+                criterioEscopo(in, scopeChange(in, scopeH), scopeH)));
+        if (in.leadership()) criterios.add(criterioHoras(in, horas(in, days)));
+        criterios.add(criterioAging(aging));
+        List<Pessoa> pessoas = in.leadership() ? pessoas(in, days, elapsed) : List.of();
+        return acoes(criterios, previsao, imp, pessoas, aging, in);
     }
 
     // ---- dias da sprint
@@ -682,42 +716,102 @@ public class SquadCockpitService {
         if (semDado > 0) diag.add(semDado == 1 ? "1 critério ainda não tem dado e não entra no veredito."
                 : semDado + " critérios ainda não têm dado e não entram no veredito.");
 
-        List<Acao> acoes = new ArrayList<>();
-        if (!imp.isEmpty()) {
-            Impedimento i = imp.get(0);
-            acoes.add(new Acao("Escalar o " + i.chave() + " e destravar o item",
-                    i.motivo() + (i.diasUteis() != null ? "; parado há " + i.diasUteis() + " dia(s) útil(eis)" : "")
-                            + (i.horas() != null ? "; segura " + fmt(i.horas()) + " h do escopo" : "") + ".", "Agile Master"));
-        }
-        if (previsao.valor() != null && previsao.valor() > 0 && !OK.equals(previsao.estado())) {
-            acoes.add(new Acao("Negociar a saída de cerca de " + Math.round(previsao.valor()) + " h antes de aceitar novas entradas",
-                    previsao.detalhe(), "Product Owner"));
-        }
-        if (!aging.over().isEmpty()) {
-            SquadIssueSnapshot s = aging.over().get(0);
-            acoes.add(new Acao("Terminar o " + s.getJiraKey() + " antes de puxar item novo",
-                    "Em andamento há " + aging.ageByKey().getOrDefault(s.getJiraKey(), 0) + " dia(s) útil(eis), acima do normal da squad.",
-                    s.getAssigneeName() == null ? "Time" : s.getAssigneeName()));
-        }
-        for (Pessoa p : pessoas) {
-            if ("sobrecarga".equals(p.sinal()) || "carga alta".equals(p.sinal())) {
-                acoes.add(new Acao("Redistribuir trabalho de " + p.nome(),
-                        "Carga de " + Math.round(p.cargaPercentual()) + "% da capacidade nos dias que restam e " + p.emAndamento()
-                                + (p.emAndamento() == 1 ? " item em andamento." : " itens em andamento."), "Tech Lead"));
-                break;
-            }
-        }
-        Criterio horas = criterios.stream().filter(c -> "horas".equals(c.id())).findFirst().orElse(null);
-        if (horas != null && !OK.equals(horas.estado()) && !SEM_DADO.equals(horas.estado())) {
-            acoes.add(new Acao("Conferir os lançamentos de horas", horas.detalhe(), "Agile Master"));
-        }
+        List<Acao> acoes = acoes(criterios, previsao, imp, pessoas, aging, in);
         String titulo = switch (estado) {
             case CRITICO -> "A sprint precisa de decisão hoje";
             case ATENCAO -> "A sprint pede atenção";
             case OK -> "A sprint está no rumo";
             default -> "Ainda não há dado para um veredito";
         };
-        return new Saude(estado, titulo, diag, acoes.size() > 3 ? acoes.subList(0, 3) : acoes);
+        int ocultas = Math.max(0, acoes.size() - MAX_ACOES);
+        return new Saude(estado, titulo, diag, ocultas > 0 ? List.copyOf(acoes.subList(0, MAX_ACOES)) : acoes, ocultas);
+    }
+
+    /**
+     * Todas as ações, na ordem de urgência: impedimentos, sobra de horas, escopo que entrou, itens parados, carga,
+     * itens sem dono ou sem estimativa, outras discrepâncias e horas lançadas. Cada impedimento e cada item parado é uma
+     * ação. Sem dono, sem estimativa e discrepâncias só para a liderança (a lista de discrepâncias é dela).
+     */
+    static List<Acao> acoes(List<Criterio> criterios, Criterio previsao, List<Impedimento> imp, List<Pessoa> pessoas, Aging aging, Inputs in) {
+        List<Acao> acoes = new ArrayList<>();
+        for (Impedimento i : imp) {
+            acoes.add(new Acao("impedimento:" + i.chave(), "Escalar o " + i.chave() + " e destravar o item",
+                    i.motivo() + (i.diasUteis() != null ? "; parado há " + diasUteis(i.diasUteis()) : "")
+                            + (i.horas() != null ? "; segura " + fmt(i.horas()) + " h do escopo" : "") + ".", "Agile Master", null));
+        }
+        if (previsao.valor() != null && previsao.valor() > 0 && !OK.equals(previsao.estado())) {
+            acoes.add(new Acao("previsao", "Negociar a saída de cerca de " + Math.round(previsao.valor()) + " h antes de aceitar novas entradas",
+                    previsao.detalhe(), "Product Owner", null));
+        }
+        Criterio escopo = criterio(criterios, "escopo");
+        if (escopo != null && (ATENCAO.equals(escopo.estado()) || CRITICO.equals(escopo.estado()))) {
+            acoes.add(new Acao("escopo", "Rever o que entrou depois do planejamento", escopo.detalhe(), "Product Owner", null));
+        }
+        for (SquadIssueSnapshot s : aging.over()) {
+            acoes.add(new Acao("parado:" + s.getJiraKey(), "Terminar o " + s.getJiraKey() + " antes de puxar item novo",
+                    "Em andamento há " + diasUteis(aging.ageByKey().getOrDefault(s.getJiraKey(), 0)) + ", acima do normal da squad.",
+                    s.getAssigneeName() == null ? "Time" : s.getAssigneeName(), null));
+        }
+        for (Pessoa p : pessoas) {
+            if ("sobrecarga".equals(p.sinal()) || "carga alta".equals(p.sinal())) {
+                acoes.add(new Acao("carga:" + (p.contaId() != null ? p.contaId() : p.nome()), "Redistribuir trabalho de " + p.nome(),
+                        "Carga de " + Math.round(p.cargaPercentual()) + "% da capacidade nos dias que restam e " + p.emAndamento()
+                                + (p.emAndamento() == 1 ? " item em andamento." : " itens em andamento."), "Tech Lead", null));
+            }
+        }
+        if (in.leadership()) {
+            Map<String, List<String>> porTipo = new java.util.LinkedHashMap<>();
+            for (SquadDiscrepanciasService.Item d : SquadDiscrepanciasService.detectar(in)) {
+                List<String> chaves = porTipo.computeIfAbsent(d.tipo(), k -> new ArrayList<>());
+                if (!chaves.contains(d.chave())) chaves.add(d.chave());
+            }
+            List<String> semDono = porTipo.getOrDefault(SquadDiscrepanciasService.SEM_RESPONSAVEL, List.of());
+            if (!semDono.isEmpty()) {
+                acoes.add(new Acao("sem-responsavel", semDono.size() == 1 ? "Definir quem cuida do " + semDono.get(0)
+                        : "Definir quem cuida de " + semDono.size() + " itens em andamento",
+                        "Em andamento e sem responsável no Jira: " + chaves(semDono) + ".", "Agile Master",
+                        LINK_DISCREPANCIAS + "&tipo=" + SquadDiscrepanciasService.SEM_RESPONSAVEL));
+            }
+            List<String> semEst = porTipo.getOrDefault(SquadDiscrepanciasService.SEM_ESTIMATIVA, List.of());
+            if (!semEst.isEmpty()) {
+                acoes.add(new Acao("sem-estimativa", semEst.size() == 1 ? "Estimar o " + semEst.get(0)
+                        : "Estimar " + semEst.size() + " itens da sprint",
+                        "Sem estimativa de horas a previsão e a capacidade ficam erradas: " + chaves(semEst) + ".", "Tech Lead",
+                        LINK_DISCREPANCIAS + "&tipo=" + SquadDiscrepanciasService.SEM_ESTIMATIVA));
+            }
+            // Parado, sem dono e sem estimativa já viraram ações acima; aqui só o que sobra.
+            Set<String> outras = new java.util.LinkedHashSet<>();
+            outras.addAll(porTipo.getOrDefault(SquadDiscrepanciasService.ATRASADO_PARA_INICIAR, List.of()));
+            outras.addAll(porTipo.getOrDefault(SquadDiscrepanciasService.HORAS_ACIMA_DO_ESTIMADO, List.of()));
+            if (!outras.isEmpty()) {
+                int atrasados = porTipo.getOrDefault(SquadDiscrepanciasService.ATRASADO_PARA_INICIAR, List.of()).size();
+                int acima = porTipo.getOrDefault(SquadDiscrepanciasService.HORAS_ACIMA_DO_ESTIMADO, List.of()).size();
+                List<String> partes = new ArrayList<>();
+                if (atrasados > 0) partes.add(atrasados + (atrasados == 1 ? " atrasado para iniciar" : " atrasados para iniciar"));
+                if (acima > 0) partes.add(acima + " com horas acima do estimado");
+                acoes.add(new Acao("discrepancias", "Conferir " + (outras.size() == 1 ? "1 item com discrepância" : outras.size() + " itens com discrepância"),
+                        String.join(" e ", partes) + ": " + chaves(new ArrayList<>(outras)) + ".", "Agile Master", LINK_DISCREPANCIAS));
+            }
+        }
+        Criterio horas = criterio(criterios, "horas");
+        if (horas != null && !OK.equals(horas.estado()) && !SEM_DADO.equals(horas.estado())) {
+            acoes.add(new Acao("horas", "Conferir os lançamentos de horas", horas.detalhe(), "Agile Master", null));
+        }
+        return acoes;
+    }
+
+    private static Criterio criterio(List<Criterio> criterios, String id) {
+        return criterios.stream().filter(c -> id.equals(c.id())).findFirst().orElse(null);
+    }
+
+    static String diasUteis(int n) {
+        return n + (n == 1 ? " dia útil" : " dias úteis");
+    }
+
+    /** Até 3 chaves e "e mais N". */
+    static String chaves(List<String> ks) {
+        String base = String.join(", ", ks.subList(0, Math.min(3, ks.size())));
+        return ks.size() > 3 ? base + " e mais " + (ks.size() - 3) : base;
     }
 
     // ----------------------------------------------------------------- utilidades
