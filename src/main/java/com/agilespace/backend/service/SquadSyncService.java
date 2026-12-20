@@ -94,6 +94,14 @@ public class SquadSyncService {
         this.cockpitStore = cockpitStore;
     }
 
+    /** Fotos da sprint (V125). Por setter, como o cockpit; null = não tira fotos. */
+    private SquadSprintPhotoService sprintPhotos;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSprintPhotos(SquadSprintPhotoService sprintPhotos) {
+        this.sprintPhotos = sprintPhotos;
+    }
+
     /** Id do campo "Flagged" por domínio do Jira, descoberto uma vez a cada 6 h ("" = a instância não tem). */
     private final Map<String, String> flaggedFieldByDomain = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String, Instant> flaggedFieldCheckedAt = new java.util.concurrent.ConcurrentHashMap<>();
@@ -232,6 +240,9 @@ public class SquadSyncService {
         if (isFull && !isBlank(config.getActiveSprintId()) && !UNMAPPED_SPRINT_ID.equals(config.getActiveSprintId())
                 && !config.getActiveSprintId().equals(effectiveSprintId)) {
             saveCloseItems(squadId, config.getActiveSprintId());
+            if (sprintPhotos != null) {
+                sprintPhotos.onRollover(squadId, config.getActiveSprintId(), squadService.getIssues(squadId, config.getActiveSprintId()), Instant.now());
+            }
         }
 
         Map<String, ParsedJiraIssue> issuesByKey = issues.stream().collect(Collectors.toMap(ParsedJiraIssue::key, i -> i, (a, b) -> a));
@@ -282,6 +293,13 @@ public class SquadSyncService {
             }
 
             upsertSprintHistoryEntry(sprintHistory, sprintId, meta, sprintWorkdays, syncedAt);
+        }
+
+        SprintMeta photoMeta = sprintMeta.get(effectiveSprintId);
+        if (sprintPhotos != null && photoMeta != null && "active".equalsIgnoreCase(photoMeta.state)
+                && !UNMAPPED_SPRINT_ID.equals(effectiveSprintId)) {
+            sprintPhotos.onSync(squadId, effectiveSprintId, photoMeta.name, photoMeta.startDate, photoMeta.endDate,
+                    mergedForActiveSprint, Instant.now());
         }
 
         closePreviousSprintIfRolledOver(sprintHistory, config.getActiveSprintId(), effectiveSprintId, isFull, syncedAt);
