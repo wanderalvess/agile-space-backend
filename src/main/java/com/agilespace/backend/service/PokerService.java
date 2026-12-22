@@ -68,6 +68,14 @@ public class PokerService {
         this.notificationTriggers = notificationTriggers;
     }
 
+    /** Quem está conectado à sala (opcional: sem ele vale o heartbeat). */
+    private com.agilespace.backend.websocket.PresenceRegistry presenceRegistry;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPresenceRegistry(com.agilespace.backend.websocket.PresenceRegistry presenceRegistry) {
+        this.presenceRegistry = presenceRegistry;
+    }
+
     static final int CHAT_MAX_TEXT = 8000;
     static final int CHAT_MAX_SENDER_NAME = 120;
     static final int CHAT_MAX_SENDER_CATEGORY = 255;
@@ -76,6 +84,7 @@ public class PokerService {
     private static final ObjectMapper JSON = new ObjectMapper();
     /** Janela em que o organizador atual ainda conta como presente (o cliente bate heartbeat a cada 25s). */
     private static final long HOST_PRESENCE_WINDOW_SECONDS = 90;
+    private static final int DEFAULT_TIMER_SECONDS = 120;
     private static final int MAX_VOTE_VALUE_LENGTH = 50;
     private static final int MAX_REACTION_EMOJI_LENGTH = 16;
     /** Valor que substitui o voto real para quem não pode vê-lo (salas com votos às cegas). */
@@ -118,6 +127,7 @@ public class PokerService {
     public PokerRoom saveOrUpdateRoom(PokerRoom room, String callerId, String callerRole) {
         Optional<PokerRoom> existing = room.getId() != null ? roomRepository.findById(room.getId()) : Optional.empty();
         boolean wasAsync = existing.map(PokerService::isAsync).orElse(false);
+        boolean clearVotes = false;
         if (existing.isPresent()) {
             PokerRoom current = existing.get();
             requireRoomParticipant(current, callerId, callerRole);
@@ -128,6 +138,8 @@ public class PokerService {
             if (room.getVersion() == null) {
                 room.setVersion(current.getVersion());
             }
+            // Antes do saveAndFlush: o merge altera o próprio "current".
+            clearVotes = startNewRoundIfNeeded(current, room);
         } else {
             room.setCreatorId(callerId);
             // O navegador manda createdAt; outros caminhos (API, MCP) não. A home filtra salas por essa data.
@@ -140,12 +152,81 @@ public class PokerService {
         // da transação. Com save() os clientes receberiam a versão antiga e o próprio autor tomaria
         // 409 na ação seguinte.
         PokerRoom saved = roomRepository.saveAndFlush(room);
+        if (clearVotes) {
+            voteRepository.deleteByRoomId(saved.getId());
+            // Antes do ROOM_UPDATED: a tela nunca vê a rodada nova ainda com os votos da anterior.
+            publish(saved.getId(), "VOTES_CLEARED", Map.of());
+        }
         publish(saved.getId(), "ROOM_UPDATED", saved);
         // Sala assíncrona aberta (criada assim ou trocada para assíncrona): lembrete de voto à squad, 1 por sala.
         if (notificationTriggers != null && isAsync(saved) && !wasAsync && saved.getSessionEndedAt() == null) {
             notificationTriggers.asyncPokerOpened(saved.getId(), saved.getTitle(), saved.getTeam(), callerId);
         }
         return saved;
+    }
+
+    /**
+     * Sala síncrona: trocar a tarefa da mesa, reabrir a votação ou trocar o baralho começa uma rodada nova, tudo na
+     * mesma gravação (votos ocultos e apagados, início da tarefa e cronômetro automático). Quando isso era feito em
+     * requisições separadas pelo navegador, os votos antigos revelavam a rodada nova e as gravações colidiam (409).
+     * Na revotação de um só papel os votos dos outros ficam: o cliente remove antes só os do papel.
+     *
+     * @return true se os votos da sala devem ser apagados
+     */
+    private static boolean startNewRoundIfNeeded(PokerRoom current, PokerRoom incoming) {
+        if (isAsync(incoming)) {
+            return false;
+        }
+        String active = blankToNull(incoming.getActiveIssueId());
+        boolean issueChanged = !java.util.Objects.equals(blankToNull(current.getActiveIssueId()), active);
+        if (issueChanged) {
+            incoming.setVotesRevealed(false);
+            incoming.setSelectiveRevotingRole(null);
+        }
+        boolean ended = blankToNull(incoming.getSessionEndedAt()) != null;
+        if (active != null && !ended) {
+            if (blankToNull(incoming.getSessionStartedAt()) != null) {
+                stampIssueStart(incoming, active);
+            }
+            if (issueChanged && incoming.getSettings() != null && incoming.getSettings().path("autoTimer").asBoolean(false)) {
+                restartTimer(incoming);
+            }
+        }
+        boolean reopened = Boolean.TRUE.equals(current.getVotesRevealed())
+                && !Boolean.TRUE.equals(incoming.getVotesRevealed())
+                && blankToNull(incoming.getSelectiveRevotingRole()) == null;
+        boolean deckChanged = current.getDeckType() != null && incoming.getDeckType() != null
+                && !current.getDeckType().equalsIgnoreCase(incoming.getDeckType());
+        return issueChanged || reopened || deckChanged;
+    }
+
+    private static void stampIssueStart(PokerRoom room, String issueId) {
+        if (room.getIssuesQueue() == null || !room.getIssuesQueue().isArray()) return;
+        ArrayNode queue = ((ArrayNode) room.getIssuesQueue()).deepCopy();
+        for (JsonNode item : queue) {
+            if (item.isObject() && issueId.equals(item.path("id").asText(null))) {
+                if (item.path("startedAt").asText("").isBlank() || item.path("startedAt").isNull()) {
+                    ((ObjectNode) item).put("startedAt", nowUtcIso());
+                    room.setIssuesQueue(queue);
+                }
+                return;
+            }
+        }
+    }
+
+    private static void restartTimer(PokerRoom room) {
+        int duration = room.getTimer() == null ? 0 : room.getTimer().path("initialDuration").asInt(0);
+        if (duration <= 0) duration = DEFAULT_TIMER_SECONDS;
+        ObjectNode timer = JSON.createObjectNode();
+        timer.put("status", "running");
+        timer.put("endTime", System.currentTimeMillis() + duration * 1000L);
+        timer.put("initialDuration", duration);
+        timer.put("remainingOnPause", duration);
+        room.setTimer(timer);
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
     }
 
     /**
@@ -156,7 +237,7 @@ public class PokerService {
      */
     private void enforceRevealControl(PokerRoom current, PokerRoom incoming, String callerId, String callerRole) {
         boolean facilitator = callerId != null
-                && (isRoomFacilitator(current, callerId, callerRole) || callerId.equals(incoming.getCreatorId()));
+                && (canRunRound(current, callerId, callerRole) || callerId.equals(incoming.getCreatorId()));
         if (facilitator) {
             return;
         }
@@ -412,6 +493,29 @@ public class PokerService {
                 .orElse(false);
     }
 
+    /**
+     * Quem pode conduzir a rodada (revelar, reabrir, limpar votos): o facilitador ou, enquanto nenhum organizador está
+     * na sala, qualquer participante que não seja espectador. A tela já dá esses botões a alguém nessa situação
+     * (facilitação temporária) e {@link #guardCreatorChange} já o deixaria assumir a sala. Não vale para apagar
+     * histórico, remover pessoas nem distribuir papéis.
+     */
+    private boolean canRunRound(PokerRoom room, String callerId, String callerRole) {
+        if (isRoomFacilitator(room, callerId, callerRole)) {
+            return true;
+        }
+        List<PokerParticipant> all = participantRepository.findByRoomIdOrderByNicknameAsc(room.getId());
+        boolean eligible = all.stream()
+                .anyMatch(p -> callerId.equals(p.getId()) && !"spectator".equalsIgnoreCase(p.getRole()));
+        if (!eligible) {
+            return false;
+        }
+        List<String> online = presenceRegistry == null ? List.of() : presenceRegistry
+                .snapshot(com.agilespace.backend.websocket.PresenceModule.POKER, room.getId()).online();
+        return all.stream()
+                .filter(p -> p.getId().equals(room.getCreatorId()) || "organizador".equalsIgnoreCase(p.getRole()))
+                .noneMatch(p -> online.isEmpty() ? isRecent(p.getLastSeen()) : online.contains(p.getId()));
+    }
+
     /** Instante atual em UTC no formato ISO-8601 com milissegundos e sufixo Z (o 'Z' precisa ser verdadeiro). */
     private static String nowUtcIso() {
         return java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
@@ -589,7 +693,7 @@ public class PokerService {
         PokerRoom room = roomRepository.findById(roomId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Sala não encontrada"));
         boolean self = callerId != null && callerId.equals(userId);
-        boolean facilitator = callerId != null && isRoomFacilitator(room, callerId, callerRole);
+        boolean facilitator = callerId != null && canRunRound(room, callerId, callerRole);
         if (!self && !facilitator) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Apenas o próprio usuário ou um facilitador pode remover este voto.");
         }
@@ -611,7 +715,9 @@ public class PokerService {
     public void clearVotes(String roomId, String callerId, String callerRole) {
         PokerRoom room = roomRepository.findById(roomId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Sala não encontrada"));
-        requireRoomFacilitator(room, callerId, callerRole, "limpar os votos");
+        if (callerId == null || !canRunRound(room, callerId, callerRole)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Só o facilitador pode limpar os votos.");
+        }
         voteRepository.deleteByRoomId(roomId);
         publish(roomId, "VOTES_CLEARED", Map.of());
     }

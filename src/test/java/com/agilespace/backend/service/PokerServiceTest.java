@@ -638,6 +638,95 @@ class PokerServiceTest {
                     PokerParticipant.builder().id(userId).roomId("room-123").role("dev").isFacilitator(false).build()));
         }
 
+        private PokerRoom onIssue(String issueId, boolean revealed) {
+            PokerRoom r = revealedState(revealed);
+            r.setActiveIssueId(issueId);
+            r.setSessionStartedAt("2026-12-22T10:00:00.000Z");
+            var json = new com.fasterxml.jackson.databind.ObjectMapper();
+            r.setIssuesQueue(json.createArrayNode()
+                    .add(json.createObjectNode().put("id", "a").put("startedAt", "2026-12-22T10:00:00.000Z"))
+                    .add(json.createObjectNode().put("id", "b").putNull("startedAt")));
+            r.setSettings(json.createObjectNode().put("autoTimer", true));
+            r.setTimer(json.createObjectNode().put("initialDuration", 90));
+            return r;
+        }
+
+        private void seen(PokerParticipant... people) {
+            lenient().when(participantRepository.findByRoomIdOrderByNicknameAsc("room-123")).thenReturn(List.of(people));
+        }
+
+        private PokerParticipant person(String id, String role, java.time.Instant lastSeen) {
+            return PokerParticipant.builder().id(id).roomId("room-123").role(role).isFacilitator(false)
+                    .lastSeen(lastSeen.toString()).build();
+        }
+
+        @Test
+        @DisplayName("Trocar a tarefa oculta e apaga os votos, marca o início e liga o cronômetro numa gravação só")
+        void switchingIssueStartsNewRound() {
+            when(roomRepository.findById("room-123")).thenReturn(Optional.of(onIssue("a", true)));
+            when(roomRepository.saveAndFlush(any())).thenAnswer(i -> i.getArgument(0));
+
+            PokerRoom saved = service.saveOrUpdateRoom(onIssue("b", true), "user-creator", "MEMBER");
+
+            assertFalse(saved.getVotesRevealed());
+            assertTrue(saved.getIssuesQueue().get(1).path("startedAt").asText().startsWith("20"));
+            assertEquals("2026-12-22T10:00:00.000Z", saved.getIssuesQueue().get(0).path("startedAt").asText());
+            assertEquals("running", saved.getTimer().path("status").asText());
+            assertEquals(90, saved.getTimer().path("initialDuration").asInt());
+            org.mockito.InOrder order = inOrder(roomRepository, voteRepository, webSocketHandler);
+            order.verify(roomRepository).saveAndFlush(any());
+            order.verify(voteRepository).deleteByRoomId("room-123");
+            order.verify(webSocketHandler).broadcastEvent(eq("room-123"), eq("VOTES_CLEARED"), any());
+            order.verify(webSocketHandler).broadcastEvent(eq("room-123"), eq("ROOM_UPDATED"), any());
+        }
+
+        @Test
+        @DisplayName("Revotar apaga os votos junto; revotar só um papel preserva os dos outros")
+        void reopeningClearsVotesExceptSelective() {
+            when(roomRepository.findById("room-123")).thenAnswer(i -> Optional.of(onIssue("a", true)));
+            when(roomRepository.saveAndFlush(any())).thenAnswer(i -> i.getArgument(0));
+
+            PokerRoom selective = onIssue("a", false);
+            selective.setSelectiveRevotingRole("QA");
+            assertEquals("QA", service.saveOrUpdateRoom(selective, "user-creator", "MEMBER").getSelectiveRevotingRole());
+            verify(voteRepository, never()).deleteByRoomId(anyString());
+
+            service.saveOrUpdateRoom(onIssue("a", false), "user-creator", "MEMBER");
+            verify(voteRepository).deleteByRoomId("room-123");
+        }
+
+        @Test
+        @DisplayName("Gravar a sala sem trocar de tarefa não mexe nos votos nem no cronômetro")
+        void unrelatedSaveKeepsVotes() {
+            when(roomRepository.findById("room-123")).thenReturn(Optional.of(onIssue("a", false)));
+            when(roomRepository.saveAndFlush(any())).thenAnswer(i -> i.getArgument(0));
+
+            PokerRoom saved = service.saveOrUpdateRoom(onIssue("a", false), "user-creator", "MEMBER");
+
+            assertTrue(saved.getTimer().path("status").isMissingNode());
+            verify(voteRepository, never()).deleteByRoomId(anyString());
+        }
+
+        @Test
+        @DisplayName("Sem organizador na sala, um participante conduz a rodada; com ele presente, ou como espectador, não")
+        void actingFacilitatorOnlyWhileHostIsAway() {
+            java.time.Instant now = java.time.Instant.now();
+            when(roomRepository.findById("room-123")).thenAnswer(i -> Optional.of(revealedState(false)));
+            when(roomRepository.saveAndFlush(any())).thenAnswer(i -> i.getArgument(0));
+            participantIn("user-dev");
+
+            seen(person("user-creator", "organizador", now), person("user-dev", "dev", now));
+            assertThrows(ResponseStatusException.class, () -> service.saveOrUpdateRoom(incoming(true), "user-dev", "MEMBER"));
+
+            seen(person("user-creator", "organizador", now.minusSeconds(600)), person("user-dev", "spectator", now));
+            assertThrows(ResponseStatusException.class, () -> service.saveOrUpdateRoom(incoming(true), "user-dev", "MEMBER"));
+
+            seen(person("user-creator", "organizador", now.minusSeconds(600)), person("user-dev", "dev", now));
+            assertTrue(service.saveOrUpdateRoom(incoming(true), "user-dev", "MEMBER").getVotesRevealed());
+            service.clearVotes("room-123", "user-dev", "MEMBER");
+            assertThrows(ResponseStatusException.class, () -> service.clearRounds("room-123", "user-dev", "MEMBER"));
+        }
+
         @Test
         @DisplayName("Participante comum NÃO revela os votos pela sala (403)")
         void participantCannotReveal() {
