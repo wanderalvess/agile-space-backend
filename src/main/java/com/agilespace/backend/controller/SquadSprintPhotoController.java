@@ -34,6 +34,14 @@ public class SquadSprintPhotoController {
         return photos.sprints(squadId, activeSprintId(squadId));
     }
 
+    /** Várias sprints lado a lado: quanto o escopo mexeu depois do início, sprint a sprint. */
+    @GetMapping("/historico")
+    public List<SquadSprintPhotoService.SprintChange> history(@PathVariable String squadId, HttpServletRequest request) {
+        access.requireSquadReadAccess(squadId, request);
+        String active = activeSprintId(squadId);
+        return photos.history(squadId, active, active == null ? null : squadService.getIssues(squadId, active));
+    }
+
     @GetMapping("/{sprintId}")
     public SquadSprintPhotoService.Comparison compare(@PathVariable String squadId, @PathVariable String sprintId,
                                                       HttpServletRequest request) {

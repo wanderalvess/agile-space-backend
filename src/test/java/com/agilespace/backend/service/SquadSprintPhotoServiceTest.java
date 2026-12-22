@@ -170,4 +170,65 @@ class SquadSprintPhotoServiceTest {
         when(store.load("sq", "99", "START")).thenReturn(Optional.empty());
         assertTrue(service.compare("sq", "99", true, List.of()).isEmpty());
     }
+
+    @Test
+    void resumeASprintComCrescimentoERotatividade() {
+        List<Item> start = List.of(item("A-1", 6, "new"), item("A-2", 4, "new"), item("A-3", 8, "new")); // 18 h
+        List<Item> end = List.of(item("A-1", 9, "done"), item("A-3", 8, "done"), item("A-4", 5, "done")); // 22 h
+        SquadSprintPhotoService.Comparison c = new SquadSprintPhotoService.Comparison("10", "S10", null, null, false,
+                Instant.now(), Instant.now(), "FIM", new SquadSprintPhotoService.Totals(3, 18 * H),
+                new SquadSprintPhotoService.Totals(3, 22 * H), SquadSprintPhotoService.diff(start, end));
+
+        SquadSprintPhotoService.SprintChange r = SquadSprintPhotoService.summarize(c);
+
+        assertEquals(1, r.addedCount());
+        assertEquals(5 * H, r.addedSec());
+        assertEquals(1, r.removedCount());
+        assertEquals(4 * H, r.removedSec());
+        assertEquals(3 * H, r.changedAbsSec());
+        assertEquals(22.2, r.growthPct()); // (22-18)/18
+        assertEquals(66.7, r.churnPct()); // (5+4+3)/18
+    }
+
+    @Test
+    void mudancaDeEstimativaParaBaixoContaEmModuloNaRotatividade() {
+        List<Item> start = List.of(item("A-1", 10, "new"));
+        List<Item> end = List.of(item("A-1", 4, "new"));
+        SquadSprintPhotoService.Comparison c = new SquadSprintPhotoService.Comparison("10", "S10", null, null, false,
+                Instant.now(), Instant.now(), "FIM", new SquadSprintPhotoService.Totals(1, 10 * H),
+                new SquadSprintPhotoService.Totals(1, 4 * H), SquadSprintPhotoService.diff(start, end));
+
+        SquadSprintPhotoService.SprintChange r = SquadSprintPhotoService.summarize(c);
+
+        assertEquals(6 * H, r.changedAbsSec());
+        assertEquals(-60.0, r.growthPct());
+        assertEquals(60.0, r.churnPct());
+    }
+
+    @Test
+    void semHorasNoInicioNaoInventaPercentual() {
+        List<Item> start = List.of(item("A-1", -1, "new"));
+        List<Item> end = List.of(item("A-1", 3, "new"));
+        SquadSprintPhotoService.Comparison c = new SquadSprintPhotoService.Comparison("10", "S10", null, null, false,
+                Instant.now(), Instant.now(), "FIM", new SquadSprintPhotoService.Totals(1, 0),
+                new SquadSprintPhotoService.Totals(1, 3 * H), SquadSprintPhotoService.diff(start, end));
+
+        SquadSprintPhotoService.SprintChange r = SquadSprintPhotoService.summarize(c);
+
+        assertNull(r.growthPct());
+        assertNull(r.churnPct());
+    }
+
+    @Test
+    void sprintEncerradaSemFotoDoFimDevolveSoOInicio() {
+        SquadSprintPhotoService.Comparison c = new SquadSprintPhotoService.Comparison("10", "S10", null, null, false,
+                Instant.now(), null, null, new SquadSprintPhotoService.Totals(3, 18 * H), null, null);
+
+        SquadSprintPhotoService.SprintChange r = SquadSprintPhotoService.summarize(c);
+
+        assertEquals(3, r.startCount());
+        assertEquals(0, r.endCount());
+        assertNull(r.endKind());
+        assertNull(r.growthPct());
+    }
 }

@@ -203,4 +203,50 @@ public class SquadSprintPhotoService {
         return Optional.of(new Comparison(sprintId, start.sprintName(), start.sprintStart(), start.sprintEnd(), active,
                 start.capturedAt(), endAt, endKind, totals(start.items()), endItems == null ? null : totals(endItems), diff));
     }
+
+    // ===================== histórico (várias sprints lado a lado) =====================
+
+    /**
+     * Uma sprint resumida em números, para comparar com as outras. {@code growthPct}: quanto as horas da sprint
+     * cresceram (ou caíram) do início ao fim. {@code churnPct}: quanto o escopo mexeu no total, para cima ou para
+     * baixo (entrou + saiu + mudança de estimativa em módulo), sobre as horas do início. Sem horas no início, ambos
+     * ficam nulos: dividir por zero seria inventar número.
+     */
+    public record SprintChange(String sprintId, String sprintName, String sprintStart, String sprintEnd, boolean active,
+                               String endKind, int startCount, long startSec, int endCount, long endSec,
+                               int addedCount, long addedSec, int removedCount, long removedSec,
+                               int changedCount, long changedAbsSec, Double growthPct, Double churnPct) {}
+
+    /** Resume uma comparação. Pura. Sem estado final (sprint encerrada sem foto do fim), devolve só o início. */
+    static SprintChange summarize(Comparison c) {
+        long startSec = c.start().estimateSec();
+        if (c.diff() == null || c.end() == null) {
+            return new SprintChange(c.sprintId(), c.sprintName(), c.sprintStart(), c.sprintEnd(), c.active(), c.endKind(),
+                    c.start().count(), startSec, 0, 0, 0, 0, 0, 0, 0, 0, null, null);
+        }
+        Diff d = c.diff();
+        long changedAbs = d.changed().stream()
+                .mapToLong(ch -> Math.abs((ch.toSec() == null ? 0L : ch.toSec()) - (ch.fromSec() == null ? 0L : ch.fromSec())))
+                .sum();
+        long endSec = c.end().estimateSec();
+        Double growth = startSec > 0 ? round1((endSec - startSec) * 100.0 / startSec) : null;
+        Double churn = startSec > 0 ? round1((d.addedSec() + d.removedSec() + changedAbs) * 100.0 / startSec) : null;
+        return new SprintChange(c.sprintId(), c.sprintName(), c.sprintStart(), c.sprintEnd(), c.active(), c.endKind(),
+                c.start().count(), startSec, c.end().count(), endSec, d.added().size(), d.addedSec(),
+                d.removed().size(), d.removedSec(), d.changed().size(), changedAbs, growth, churn);
+    }
+
+    private static Double round1(double v) {
+        return Math.round(v * 10.0) / 10.0;
+    }
+
+    /** O histórico: uma linha por sprint com foto do início, da mais recente para a mais antiga. */
+    public List<SprintChange> history(String squadId, String activeSprintId, List<SquadIssueSnapshot> activeLiveRows) {
+        List<SprintChange> out = new ArrayList<>();
+        for (SprintEntry e : sprints(squadId, activeSprintId)) {
+            boolean active = e.active();
+            compare(squadId, e.sprintId(), active, active ? activeLiveRows : null).ifPresent(c -> out.add(summarize(c)));
+        }
+        return out;
+    }
 }
