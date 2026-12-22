@@ -46,6 +46,9 @@ public final class NotificationCatalog {
                     "Quando uma tarefa de um plano de ação é atribuída a você.", List.of("PLAN_TASK:"), false, null),
             new Tipo("ANUNCIO", GRUPO_PORTAL, "Avisos do portal",
                     "Comunicados e novidades publicados pela administração.", List.of("ANNOUNCEMENT:"), false, null),
+            new Tipo("RETROSPECTIVA_ANO", GRUPO_PORTAL, "Meu ano no portal",
+                    "Uma vez por ano, em dezembro: o convite para ver os seus números do ano. Vai também para o seu Google Chat, se houver.",
+                    List.of(RetrospectivaDoAnoAvisoService.DEDUPE), false, null),
 
             new Tipo("CONVITE", GRUPO_CONTA, "Convites para squads e salas",
                     "Sempre ligado: é o que leva você até a squad ou sala.", List.of("INVITE:"), true, null),

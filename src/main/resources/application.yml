@@ -196,6 +196,10 @@ app:
     # Avisos pessoais (lembrete de horas, itens parados, resumo semanal): cada pessoa liga os seus, que nascem desligados.
     # Ligado por padrão porque sem ninguém ter ligado nada o agendador não faz nada. false = desliga tudo.
     enabled: ${AVISO_PESSOAL_ENABLED:true}
+  retrospectiva-ano-aviso:
+    # Convite anual para a janela "Obrigado por <ano>": uma vez por pessoa, de 15/12 a 5/1, em dia útil das 9h às 17h,
+    # no sino e no Google Chat pessoal de quem o ligou. Só lê o banco. false = não avisa (a janela da Home continua).
+    enabled: ${RETROSPECTIVA_ANO_AVISO_ENABLED:true}
   # Endereço do portal para o link "Abrir o painel" nas mensagens do Google Chat. Vazio = a mensagem sai sem link.
   public-url: ${APP_PUBLIC_URL:}
   google-chat:
