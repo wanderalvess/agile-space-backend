@@ -99,6 +99,46 @@ class BrainstormingCeremonyServiceTest {
         return BrainstormingParticipant.builder().dbId("b1_" + id).id(id).boardId("b1").nickname(nickname).build();
     }
 
+    @Test
+    @DisplayName("Ideia oculta de outra pessoa: não dá para juntar (revelava o texto) nem trocar o texto; o facilitador pode")
+    void hiddenIdeaCannotBeMergedOrRewritten() {
+        givenBoard(board("{\"isAnonymous\":false,\"isRevealed\":false}"));
+        BrainstormingIdea mine = idea("m", "minha", "bia", "[]");
+        BrainstormingIdea secret = idea("s", "segredo", "caio", "[]");
+        givenIdeas(mine, secret);
+        assertStatus(HttpStatus.FORBIDDEN, () -> service.mergeIdeas("b1", "m", "s", BIA));
+        assertStatus(HttpStatus.FORBIDDEN, () -> service.patchIdea("b1", "s", json("{\"content\":\"x\"}"), BIA));
+        assertEquals("minha", mine.getContent());
+        assertEquals("segredo", secret.getContent());
+        assertTrue(service.mergeIdeas("b1", "m", "s", CREATOR).getContent().contains("segredo"));
+    }
+
+    @Test
+    @DisplayName("Removido pelo facilitador perde a conexão e não volta nem escreve; quem sai sozinho volta quando quiser")
+    void removedPersonStaysOut() {
+        givenBoard(board());
+        lenient().when(participantRepository.save(any(BrainstormingParticipant.class))).thenAnswer(i -> i.getArgument(0));
+        service.leaveBoard("b1", "caio", CAIO);
+        service.joinBoard("b1", person("caio", "Caio"), CAIO);
+
+        service.leaveBoard("b1", "bia", CREATOR);
+        verify(webSocketHandler).disconnectUser("b1", "bia");
+        assertStatus(HttpStatus.FORBIDDEN, () -> service.joinBoard("b1", person("bia", "Bia"), BIA));
+        assertStatus(HttpStatus.FORBIDDEN, () -> service.saveOrUpdateIdea("b1", BrainstormingIdea.builder().content("x").build(), BIA));
+        verify(webSocketHandler, never()).disconnectUser("b1", "caio");
+    }
+
+    @Test
+    @DisplayName("Encerrar para o cronômetro que estava correndo")
+    void finishPausesTimer() {
+        BrainstormingBoard b = givenBoard(board());
+        b.setTimer(json("{\"status\":\"running\",\"endTime\":" + (System.currentTimeMillis() + 60_000) + ",\"initialDuration\":600,\"remainingOnPause\":600}"));
+        JsonNode timer = service.finishBoard("b1", CREATOR).getTimer();
+        assertEquals("paused", timer.path("status").asText());
+        assertTrue(timer.path("endTime").isNull());
+        assertTrue(timer.path("remainingOnPause").asInt() >= 58 && timer.path("remainingOnPause").asInt() <= 60);
+    }
+
     private static void assertStatus(HttpStatus expected, Runnable action) {
         ResponseStatusException ex = assertThrows(ResponseStatusException.class, action::run);
         assertEquals(expected, ex.getStatusCode(), ex.getReason());

@@ -112,6 +112,13 @@ public class ShowcaseSessionService {
         }
     }
 
+    /** A Review mudou desde a leitura em que este salvamento se baseou (409, code SESSION_CHANGED). */
+    public static class SessionChangedException extends ResponseStatusException {
+        public SessionChangedException() {
+            super(HttpStatus.CONFLICT, "A Review foi alterada por outra pessoa. Releia e reaplique a sua mudança.");
+        }
+    }
+
     /** O card mudou desde o que o cliente leu (409, code CARD_VERSION_CONFLICT); carrega o card atual. */
     public static class CardVersionConflictException extends ResponseStatusException {
         private final transient ShowcaseTask currentCard;
@@ -173,6 +180,10 @@ public class ShowcaseSessionService {
             // paralelo estourava chave duplicada e um dos dois saves se perdia).
             var existing = repository.findByIdForUpdate(session.getId());
             if (existing.isPresent()) {
+                LocalDateTime storedAt = existing.get().getUpdatedAt();
+                if (session.getBaseUpdatedAt() != null && storedAt != null && !session.getBaseUpdatedAt().isEqual(storedAt)) {
+                    throw new SessionChangedException();
+                }
                 existed = true;
                 previousStatus = existing.get().getStatus();
                 lockSquad = existing.get().getSquadName();
@@ -198,6 +209,9 @@ public class ShowcaseSessionService {
         session.setTasks(null); // campos @Transient, não fazem parte do INSERT/UPDATE da própria sessão
         session.setMembers(null);
 
+        // Mudar só os cards não altera nenhuma coluna da sessão: sem isto a data ficava parada (a Review reapresentada
+        // era dada como abandonada e a trava acima não via a mudança).
+        session.setUpdatedAt(LocalDateTime.now());
         ShowcaseSession saved = repository.save(session);
         // Se a trava de decisão rejeitar aqui dentro, a exceção desfaz a transação inteira (nada é gravado, nem a sessão).
         List<String> staleCardIds = replaceChildren(saved.getId(), tasks, members, callerId, lockSquad, lockCreator);

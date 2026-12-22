@@ -70,6 +70,18 @@ class HealthCheckServiceTest {
         assertEquals(expected, ex.getStatusCode());
     }
 
+    @Test
+    @DisplayName("Resultado não deixa ligar os votos de uma pessoa: sem horário e sem a ordem em que foram gravados")
+    void finishedVotesCannotBeLinked() {
+        when(boardRepository.findById("hc1")).thenReturn(Optional.of(board("finished", "traffic_light")));
+        when(voteRepository.findByBoardId("hc1")).thenReturn(List.of(
+                vote("ana", "speed", "red", "z"), vote("ana", "fun", "green", ""), vote("bia", "speed", "green", ""), vote("bia", "fun", "red", "a")));
+        List<HealthCheckVote> seen = service.getVotes("hc1", new CeremonyCaller("ana", "MEMBER"));
+        assertEquals(List.of("fun:green", "fun:red", "speed:green", "speed:red"),
+                seen.stream().map(v -> v.getDimensionKey() + ":" + v.getValue()).toList());
+        assertTrue(seen.stream().allMatch(v -> v.getTimestamp() == null && v.getParticipantId() == null));
+    }
+
     @Nested
     @DisplayName("Criação")
     class CreateTests {
@@ -236,7 +248,7 @@ class HealthCheckServiceTest {
                 assertNull(v.getParticipantRole());
                 assertFalse(v.getId().contains("u1") || v.getId().contains("u2"));
             }
-            assertEquals("lento", votes.get(0).getComment());
+            assertTrue(votes.stream().anyMatch(v -> "red".equals(v.getValue()) && "lento".equals(v.getComment())));
         }
     }
 

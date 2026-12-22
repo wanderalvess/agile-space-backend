@@ -154,9 +154,34 @@ public class BrainstormingService {
         return isFacilitator(board, caller) || (caller != null && caller.is(board.getCreatorId()));
     }
 
-    private static void requireOpen(BrainstormingBoard board) {
+    private void requireOpen(BrainstormingBoard board, CeremonyCaller caller) {
         if (board.isFinished()) {
             throw conflict("Este brainstorming foi encerrado. Peça ao facilitador para reabri-lo.");
+        }
+        requireNotRemoved(board, caller);
+    }
+
+    /**
+     * Removido por outra pessoa não volta nem escreve por alguns minutos: a tela dele entrava de novo no instante
+     * seguinte. Bloqueio curto e em memória de propósito, igual ao do Poker e da Retro: é para a remoção valer, não para banir.
+     */
+    static final int REMOVED_BLOCK_MINUTES = 10;
+    private final Map<String, Instant> removed = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private void requireNotRemoved(BrainstormingBoard board, CeremonyCaller caller) {
+        if (isOwnerOrFacilitator(board, caller)) return;
+        Instant limit = Instant.now().minusSeconds(REMOVED_BLOCK_MINUTES * 60L);
+        removed.values().removeIf(at -> at.isBefore(limit));
+        if (removed.containsKey(board.getId() + "_" + caller.id())) {
+            throw forbidden("O facilitador tirou você desta sala. Fale com ele ou tente de novo em até "
+                    + REMOVED_BLOCK_MINUTES + " minutos.");
+        }
+    }
+
+    /** Ideia oculta de outra pessoa: quem não pode ler o texto não pode trocá-lo nem juntá-lo ao seu (juntar revelava o texto). */
+    private static void requireReadable(BrainstormingBoard board, BrainstormingIdea idea, CeremonyCaller caller) {
+        if (BrainstormingRedaction.ideasHidden(board) && !caller.is(idea.getAuthorId()) && !isFacilitator(board, caller)) {
+            throw forbidden("Esta ideia está oculta até o facilitador revelar.");
         }
     }
 
@@ -337,6 +362,7 @@ public class BrainstormingService {
         }
         board.setStatus(BrainstormingBoard.FINISHED);
         board.setFinishedAt(now());
+        board.setTimer(pausedIfRunning(board.getTimer()));
         BrainstormingBoard saved = boardRepository.save(board);
         named(saved);
         log.info("Brainstorming encerrado board={} by={}", boardId, caller.id());
@@ -476,6 +502,19 @@ public class BrainstormingService {
         return base;
     }
 
+    /** Encerrar para o relógio: senão ele seguia correndo e tocava "tempo esgotado" numa sala já encerrada. */
+    private static JsonNode pausedIfRunning(JsonNode timer) {
+        if (timer == null || !timer.isObject() || !"running".equals(timer.path("status").asText())) {
+            return timer;
+        }
+        ObjectNode paused = ((ObjectNode) timer).deepCopy();
+        long left = Math.max(0, Math.round((timer.path("endTime").asLong(0) - System.currentTimeMillis()) / 1000.0));
+        paused.put("status", "paused");
+        paused.putNull("endTime");
+        paused.put("remainingOnPause", left);
+        return paused;
+    }
+
     private static ObjectNode validTimer(JsonNode timer) {
         if (!timer.isObject()) {
             throw badRequest("Timer inválido.");
@@ -535,6 +574,7 @@ public class BrainstormingService {
     public BrainstormingParticipant joinBoard(String boardId, BrainstormingParticipant body, CeremonyCaller caller) {
         requireAuthenticated(caller);
         BrainstormingBoard board = requireBoard(boardId);
+        requireNotRemoved(board, caller);
         String nickname = body == null ? null : cleanText(body.getNickname(), MAX_NICKNAME, "O apelido", false);
         String role = body == null ? null : cleanText(body.getRole(), MAX_SHORT, "O papel", false);
         BrainstormingParticipant participant = participantRepository.findByBoardIdAndId(boardId, caller.id())
@@ -564,6 +604,12 @@ public class BrainstormingService {
         }
         participantRepository.deleteByBoardIdAndId(boardId, userId);
         publish(boardId, "PARTICIPANT_LEFT", Map.of("userId", userId));
+        if (!caller.is(userId)) {
+            removed.put(boardId + "_" + userId, Instant.now());
+            if (!userId.equals(board.getCreatorId())) {
+                AfterCommit.run(() -> webSocketHandler.disconnectUser(boardId, userId));
+            }
+        }
     }
 
     // --- Ideias ---
@@ -596,7 +642,7 @@ public class BrainstormingService {
     public Saved<BrainstormingIdea> saveOrUpdateIdea(String boardId, BrainstormingIdea body, CeremonyCaller caller) {
         requireAuthenticated(caller);
         BrainstormingBoard board = requireBoard(boardId);
-        requireOpen(board);
+        requireOpen(board, caller);
         if (body == null) {
             throw badRequest("Corpo da requisição vazio.");
         }
@@ -649,7 +695,7 @@ public class BrainstormingService {
     public BrainstormingIdea patchIdea(String boardId, String ideaId, JsonNode patch, CeremonyCaller caller) {
         requireAuthenticated(caller);
         BrainstormingBoard board = requireBoard(boardId);
-        requireOpen(board);
+        requireOpen(board, caller);
         if (patch == null || !patch.isObject()) {
             throw badRequest("Corpo da requisição inválido.");
         }
@@ -686,6 +732,7 @@ public class BrainstormingService {
         if (content.equals(idea.getContent())) {
             return;
         }
+        requireReadable(board, idea, caller);
         boolean restricted = board.getSettings() != null && board.getSettings().path("restrictEdits").asBoolean(false);
         if (restricted && !caller.is(idea.getAuthorId()) && !isFacilitator(board, caller)) {
             throw forbidden("Só o autor da ideia ou o facilitador podem editar o texto.");
@@ -783,12 +830,12 @@ public class BrainstormingService {
     public BrainstormingIdea toggleVote(String boardId, String ideaId, CeremonyCaller caller) {
         requireAuthenticated(caller);
         BrainstormingBoard board = requireBoard(boardId);
-        requireOpen(board);
+        requireOpen(board, caller);
         if (board.getVotesPerParticipant() != null) {
             // Com limite, a conta da pessoa atravessa ideias: serializa no mural (sempre mural antes de ideia, nunca ao contrário)
             // para dois votos simultâneos dela em ideias diferentes não passarem do limite.
             board = requireBoardForUpdate(boardId);
-            requireOpen(board);
+            requireOpen(board, caller);
         }
         BrainstormingIdea idea = requireIdeaForUpdate(boardId, ideaId);
         ArrayNode votes = JsonNodeFactory.instance.arrayNode();
@@ -840,7 +887,8 @@ public class BrainstormingService {
     @Transactional
     public BrainstormingIdea mergeIdeas(String boardId, String targetId, String sourceId, CeremonyCaller caller) {
         requireAuthenticated(caller);
-        requireOpen(requireBoard(boardId));
+        BrainstormingBoard board = requireBoard(boardId);
+        requireOpen(board, caller);
         if (targetId.equals(sourceId)) {
             throw badRequest("Escolha duas ideias diferentes para fundir.");
         }
@@ -851,6 +899,9 @@ public class BrainstormingService {
         BrainstormingIdea hiIdea = requireIdeaForUpdate(boardId, hi);
         BrainstormingIdea target = lo.equals(targetId) ? loIdea : hiIdea;
         BrainstormingIdea source = lo.equals(targetId) ? hiIdea : loIdea;
+
+        requireReadable(board, target, caller);
+        requireReadable(board, source, caller);
 
         String merged = target.getContent() + "\n- " + source.getContent();
         if (merged.length() > MAX_CONTENT) {
@@ -901,7 +952,7 @@ public class BrainstormingService {
     public void deleteIdea(String boardId, String ideaId, CeremonyCaller caller) {
         requireAuthenticated(caller);
         BrainstormingBoard board = requireBoard(boardId);
-        requireOpen(board);
+        requireOpen(board, caller);
         BrainstormingIdea idea = requireIdeaForUpdate(boardId, ideaId);
         if (!caller.is(idea.getAuthorId()) && !isFacilitator(board, caller)) {
             throw forbidden("Só o autor da ideia ou o facilitador podem apagá-la.");
@@ -928,7 +979,7 @@ public class BrainstormingService {
     @Transactional
     public Saved<BrainstormingGroup> saveOrUpdateGroup(String boardId, BrainstormingGroup body, CeremonyCaller caller) {
         requireAuthenticated(caller);
-        requireOpen(requireBoard(boardId));
+        requireOpen(requireBoard(boardId), caller);
         if (body == null) {
             throw badRequest("Corpo da requisição vazio.");
         }
@@ -961,7 +1012,7 @@ public class BrainstormingService {
     @Transactional
     public void deleteGroup(String boardId, String groupId, CeremonyCaller caller) {
         requireAuthenticated(caller);
-        requireOpen(requireBoard(boardId));
+        requireOpen(requireBoard(boardId), caller);
         BrainstormingGroup group = groupRepository.findById(groupId).orElseThrow(() -> notFound("Grupo não encontrado."));
         if (!boardId.equals(group.getBoardId())) {
             throw notFound("Grupo não encontrado.");

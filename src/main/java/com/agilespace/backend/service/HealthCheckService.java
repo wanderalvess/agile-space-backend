@@ -378,7 +378,11 @@ public class HealthCheckService {
         requireAuthenticated(caller);
         HealthCheckBoard board = requireBoard(boardId);
         if (STATUS_FINISHED.equals(board.getStatus())) {
-            List<HealthCheckVote> all = voteRepository.findByBoardId(boardId);
+            // Na ordem de gravação, os votos da mesma pessoa saíam na mesma posição em cada dimensão: dava para juntá-los.
+            List<HealthCheckVote> all = new ArrayList<>(voteRepository.findByBoardId(boardId));
+            all.sort(Comparator.comparing((HealthCheckVote v) -> String.valueOf(v.getDimensionKey()))
+                    .thenComparing(v -> String.valueOf(v.getValue()))
+                    .thenComparing(v -> v.getComment() == null ? "" : v.getComment()));
             List<HealthCheckVote> anonymous = new ArrayList<>(all.size());
             int index = 0;
             for (HealthCheckVote vote : all) {
@@ -398,7 +402,8 @@ public class HealthCheckService {
                 .dimensionKey(vote.getDimensionKey())
                 .value(vote.getValue())
                 .comment(vote.getComment())
-                .timestamp(vote.getTimestamp())
+                // sem horário: votos dados em sequência revelariam que são da mesma pessoa
+                .timestamp(null)
                 .build();
     }
 
@@ -502,7 +507,7 @@ public class HealthCheckService {
             throw forbidden("Apenas o organizador pode encerrar a votação.");
         }
         if (STATUS_FINISHED.equals(board.getStatus())) {
-            return board;
+            return withProgress(board);
         }
         return finish(board);
     }

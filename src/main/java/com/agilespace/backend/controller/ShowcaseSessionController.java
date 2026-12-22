@@ -98,6 +98,15 @@ public class ShowcaseSessionController {
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(body);
     }
 
+    @ExceptionHandler(ShowcaseSessionService.SessionChangedException.class)
+    public ResponseEntity<Map<String, Object>> onSessionChanged(ShowcaseSessionService.SessionChangedException ex) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("error", HttpStatus.CONFLICT.toString());
+        body.put("message", ex.getReason());
+        body.put("code", "SESSION_CHANGED");
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
+    }
+
     @ExceptionHandler(ShowcaseSessionService.CardVersionConflictException.class)
     public ResponseEntity<Map<String, Object>> onCardConflict(ShowcaseSessionService.CardVersionConflictException ex) {
         Map<String, Object> body = new LinkedHashMap<>();

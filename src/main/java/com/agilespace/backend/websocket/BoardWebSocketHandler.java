@@ -92,6 +92,19 @@ public abstract class BoardWebSocketHandler extends TextWebSocketHandler impleme
         broadcastEventToUsers(boardId, eventType, payload, null);
     }
 
+    /** Encerra as conexões da pessoa nesta sala (foi removida): sem isso ela seguia recebendo tudo. */
+    public void disconnectUser(String boardId, String userId) {
+        if (userId == null) return;
+        for (WebSocketSession session : sessionsOf(boardId)) {
+            if (!userId.equals(String.valueOf(session.getAttributes().get("userId")))) continue;
+            try {
+                session.close(CloseStatus.POLICY_VIOLATION);
+            } catch (IOException e) {
+                log.debug("Failed to close session {}", session.getId());
+            }
+        }
+    }
+
     public void broadcastRefresh(String boardId) {
         broadcastEvent(boardId, "REFRESH_BOARD", null);
     }

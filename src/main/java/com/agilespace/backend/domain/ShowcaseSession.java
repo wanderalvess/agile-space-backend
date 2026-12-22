@@ -88,6 +88,14 @@ public class ShowcaseSession {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private ShowcasePresenterDto presenter;
 
+    /**
+     * Só no envio do POST: o {@code updatedAt} da leitura em que o cliente se baseou. Diferente do gravado, o servidor
+     * responde 409 (SESSION_CHANGED) em vez de apagar o que outra pessoa acrescentou nesse meio tempo. Ausente = sem trava.
+     */
+    @Transient
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    private LocalDateTime baseUpdatedAt;
+
     /** Só na resposta do POST: cards em que o cliente tinha versão velha e o servidor manteve o dele. */
     @Transient
     @JsonProperty(access = JsonProperty.Access.READ_ONLY)

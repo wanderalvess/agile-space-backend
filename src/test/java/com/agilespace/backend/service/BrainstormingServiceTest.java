@@ -75,6 +75,13 @@ class BrainstormingServiceTest {
                 .build();
     }
 
+    /** Com as ideias à vista: juntar e editar a ideia de outra pessoa só vale assim. */
+    private static BrainstormingBoard revealedBoard() {
+        BrainstormingBoard b = board();
+        b.setSettings(json("{\"isAnonymous\":true,\"isRevealed\":true}"));
+        return b;
+    }
+
     private static BrainstormingIdea idea(String id, String content, String author, String votesJson) {
         return BrainstormingIdea.builder().id(id).boardId("b1").content(content).authorId(author)
                 .votes(json(votesJson)).position(json("{\"x\":1,\"y\":2}")).build();
@@ -264,7 +271,7 @@ class BrainstormingServiceTest {
         @Test
         @DisplayName("Gravar ideia inteira (aba antiga) não altera votos nem autor; ideia de outro mural dá 409")
         void legacyWholeObjectWriteKeepsVotes() {
-            when(boardRepository.findById("b1")).thenReturn(Optional.of(board()));
+            when(boardRepository.findById("b1")).thenReturn(Optional.of(revealedBoard()));
             BrainstormingIdea stored = idea("i1", "Texto", "u9", "[\"x\",\"y\"]");
             when(ideaRepository.findByIdForUpdate("i1")).thenReturn(Optional.of(stored));
             when(ideaRepository.save(any(BrainstormingIdea.class))).thenAnswer(i -> i.getArgument(0));
@@ -393,7 +400,7 @@ class BrainstormingServiceTest {
         @Test
         @DisplayName("Funde texto, une votos sem repetir, move filhos para o destino e apaga a origem")
         void mergesInOneOperation() {
-            when(boardRepository.findById("b1")).thenReturn(Optional.of(board()));
+            when(boardRepository.findById("b1")).thenReturn(Optional.of(revealedBoard()));
             BrainstormingIdea target = idea("a", "Alvo", "u1", "[\"x\",\"y\"]");
             BrainstormingIdea source = idea("b", "Origem", "u2", "[\"y\",\"z\"]");
             BrainstormingIdea child = idea("c", "Filha", "u3", "[]");
@@ -415,7 +422,7 @@ class BrainstormingServiceTest {
         @Test
         @DisplayName("Fusão em ordem de lock fixa: destino 'b' e origem 'a' também funciona")
         void mergeWithReversedIds() {
-            when(boardRepository.findById("b1")).thenReturn(Optional.of(board()));
+            when(boardRepository.findById("b1")).thenReturn(Optional.of(revealedBoard()));
             BrainstormingIdea target = idea("b", "Alvo", "u1", "[]");
             BrainstormingIdea source = idea("a", "Origem", "u2", "[]");
             when(ideaRepository.findByIdForUpdate("a")).thenReturn(Optional.of(source));
@@ -433,7 +440,7 @@ class BrainstormingServiceTest {
         @Test
         @DisplayName("Fundir uma ideia nela mesma ou estourar o limite de texto é recusado")
         void mergeValidation() {
-            when(boardRepository.findById("b1")).thenReturn(Optional.of(board()));
+            when(boardRepository.findById("b1")).thenReturn(Optional.of(revealedBoard()));
             assertStatus(HttpStatus.BAD_REQUEST, () -> service.mergeIdeas("b1", "a", "a", OTHER));
 
             BrainstormingIdea target = idea("a", "x".repeat(3000), "u1", "[]");

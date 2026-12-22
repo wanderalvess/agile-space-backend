@@ -106,6 +106,23 @@ class ShowcaseReviewFeaturesServiceTest {
         when(accessPolicy.canDecide(any(), any(), anyString())).thenReturn(canDecide);
     }
 
+    @Test
+    @DisplayName("POST baseado numa leitura velha é recusado sem gravar nada; em dia passa e renova a data de atividade")
+    void staleSessionPostIsRejected() {
+        LocalDateTime read = LocalDateTime.of(2026, 10, 1, 11, 0);
+        stored.setUpdatedAt(read.plusSeconds(1));
+        existingSession();
+        ShowcaseSession old = incoming("active", card("t1", "T", "open", "", 1L));
+        old.setBaseUpdatedAt(read);
+        assertThrows(ShowcaseSessionService.SessionChangedException.class, () -> service.saveSession(old, "dev-1"));
+        verify(repository, never()).save(any());
+        verify(taskRepository, never()).deleteBySessionId(any());
+
+        ShowcaseSession fresh = incoming("active", card("t1", "T", "open", "", 1L));
+        fresh.setBaseUpdatedAt(read.plusSeconds(1));
+        assertTrue(service.saveSession(fresh, "dev-1").getUpdatedAt().isAfter(read.plusSeconds(1)));
+    }
+
     // ---------- 1. trava PO/SME ----------
 
     @Nested
