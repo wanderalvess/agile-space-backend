@@ -190,6 +190,13 @@ public class RetroService implements RetroTypingGate {
             return board;
         }
         board.setLifecycle(RetroBoard.LIFECYCLE_FINISHED);
+        // Encerrada não fica com relógio correndo nem com votação "aberta" em que ninguém consegue votar.
+        if ("active".equals(board.getVotingStatus())) board.setVotingStatus("finished");
+        if (!"stopped".equals(board.getTimerStatus())) {
+            board.setTimerStatus("stopped");
+            board.setTimerEndTime(null);
+            board.setTimerRemainingOnPause(board.getTimerInitialDuration());
+        }
         board.setFinishedAt(java.time.LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS));
         RetroBoard saved = boardRepository.save(board);
         publish(boardId, "BOARD_UPDATED", saved);
@@ -231,7 +238,7 @@ public class RetroService implements RetroTypingGate {
         if (caller == null || caller.id() == null || caller.id().isBlank()) return false;
         if (isMember(board, caller)) return true;
         String squadId = board.getSquadId();
-        if (squadId == null || squadId.isBlank()) return true;
+        if (squadId == null || squadId.isBlank()) return false; // sem squad: só quem participa (acima) a descobre
         return squadAccessService != null && squadAccessService.matchesSquad(squadId, caller.id(), caller.role());
     }
 
@@ -367,6 +374,7 @@ public class RetroService implements RetroTypingGate {
 
     /** Validações dos campos opcionais (também usadas pelo PATCH, onde o título pode estar ausente). */
     private void validateOptionalBoardFields(RetroBoard b) {
+        if (b.getTitle() != null && b.getTitle().isBlank()) throw badRequest("O título do board é obrigatório.");
         if (b.getTitle() != null && b.getTitle().length() > MAX_TITLE) throw badRequest("O título excede " + MAX_TITLE + " caracteres.");
         if (b.getVotingStatus() != null && !VOTING_STATUSES.contains(b.getVotingStatus())) {
             throw badRequest("votingStatus inválido.");
@@ -670,6 +678,10 @@ public class RetroService implements RetroTypingGate {
         // ID composto implícito para garantir unicidade na tabela e evitar conflitos de restrição
         String dbId = incoming.getBoardId() + "_" + incoming.getId();
         incoming.setDbId(dbId);
+        if (!isCreatorOrAdmin(board, caller) && removedRecently(dbId)) {
+            throw forbidden("O facilitador tirou você desta retro. Fale com ele e tente de novo em até "
+                    + REMOVED_BLOCK_MINUTES + " minutos.");
+        }
 
         Optional<RetroParticipant> existing = participantRepository.findById(dbId);
         if (existing != null && existing.isPresent()) {
@@ -718,6 +730,19 @@ public class RetroService implements RetroTypingGate {
         return existing;
     }
 
+    /**
+     * Removidos por outra pessoa não voltam sozinhos: a tela do removido (ou outra aba) entrava de novo no instante
+     * seguinte. Bloqueio curto e em memória de propósito, igual ao do Poker: é para a remoção valer, não para banir.
+     */
+    static final int REMOVED_BLOCK_MINUTES = 10;
+    private final Map<String, java.time.Instant> removed = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private boolean removedRecently(String dbId) {
+        java.time.Instant limit = java.time.Instant.now().minusSeconds(REMOVED_BLOCK_MINUTES * 60L);
+        removed.values().removeIf(at -> at.isBefore(limit));
+        return removed.containsKey(dbId);
+    }
+
     /** Sai do board (o próprio usuário), ou é removido pelo criador/ADMIN. */
     @Transactional
     public void removeParticipant(String boardId, String userId, RetroCaller caller) {
@@ -727,7 +752,23 @@ public class RetroService implements RetroTypingGate {
             throw forbidden("Acesso restrito ao próprio usuário ou ao facilitador.");
         }
         participantRepository.deleteByBoardIdAndId(boardId, userId);
+        if (!self) removed.put(boardId + "_" + userId, java.time.Instant.now());
         publish(boardId, "PARTICIPANT_LEFT", Map.of("userId", userId));
+        // Fora da lista, a conexão aberta seguiria recebendo cartões e chat. O criador continua com acesso ao quadro.
+        if (!userId.equals(board.getCreatorId())) disconnectAfterCommit(boardId, userId);
+    }
+
+    private void disconnectAfterCommit(String boardId, String userId) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    webSocketHandler.disconnectUser(boardId, userId);
+                }
+            });
+        } else {
+            webSocketHandler.disconnectUser(boardId, userId);
+        }
     }
 
     // --- Cards Logic ---
@@ -795,7 +836,8 @@ public class RetroService implements RetroTypingGate {
      */
     @Transactional
     public Saved<RetroCard> saveOrUpdateCard(RetroCard card, RetroCaller caller) {
-        RetroBoard board = requireBoard(card.getBoardId());
+        // Trava do board: duas pessoas mexendo no mesmo card ao mesmo tempo esperam a vez em vez de uma receber 409.
+        RetroBoard board = requireBoardForUpdate(card.getBoardId());
         requireMember(board, caller);
         requireWritable(board, caller);
 
@@ -824,6 +866,7 @@ public class RetroService implements RetroTypingGate {
         boolean fullEdit = caller.id().equals(existing.getAuthorId()) || isCreatorOrAdmin(board, caller);
         String previousAssignee = existing.getAssignee();
         validateCardFields(board, card, fullEdit);
+        requireColumnChangeAllowed(board, existing, card.getColumnKey(), caller);
         if (card.getColumnKey() != null) existing.setColumnKey(card.getColumnKey());
         if (card.getOrder() != null) existing.setOrder(card.getOrder());
         if (!Objects.equals(card.getParentId(), existing.getParentId())) {
@@ -851,6 +894,95 @@ public class RetroService implements RetroTypingGate {
     }
 
     /**
+     * Com os cards ainda ocultos, trocar o card de painel é do autor ou do facilitador; e o card de outra pessoa não vai
+     * para uma coluna de ação, que nunca é redigida (o texto oculto apareceria para todos antes da revelação).
+     */
+    private void requireColumnChangeAllowed(RetroBoard board, RetroCard existing, String newColumn, RetroCaller caller) {
+        if (newColumn == null || newColumn.equals(existing.getColumnKey())
+                || Boolean.TRUE.equals(board.getIsCardsRevealed())
+                || isActionColumn(board, existing.getColumnKey())
+                || caller.id().equals(existing.getAuthorId())) {
+            return;
+        }
+        if (!isCreatorOrAdmin(board, caller)) {
+            throw forbidden("Durante a fase anônima só o autor ou o facilitador move o cartão.");
+        }
+        if (isActionColumn(board, newColumn)) {
+            throw conflict("Revele os cartões antes de levar o de outra pessoa para as ações: ali o texto aparece para todos.");
+        }
+    }
+
+    /**
+     * PATCH /api/retros/{id}/cards/{cardId}: só os campos presentes no JSON mudam. O POST recebe o card inteiro da tela, e
+     * uma reação feita sobre uma cópia velha desfazia a edição ou o movimento de outra pessoa.
+     * content/assignee/dueDate: autor, facilitador ou ADMIN. columnKey/order/isDone: participante (com a regra da fase
+     * anônima). reaction: a do próprio chamador ("up", "love", "wow", "concern" ou null para tirar).
+     */
+    @Transactional
+    public RetroCard patchCard(String boardId, String cardId, JsonNode patch, RetroCaller caller) {
+        if (patch == null || !patch.isObject()) throw badRequest("Corpo inválido.");
+        RetroBoard board = requireBoardForUpdate(boardId);
+        requireMember(board, caller);
+        requireWritable(board, caller);
+        RetroCard card = cardRepository.findById(cardId)
+                .filter(c -> boardId.equals(c.getBoardId()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Este cartão não existe mais."));
+
+        boolean editsText = patch.has("content") || patch.has("assignee") || patch.has("dueDate");
+        if (editsText && !caller.id().equals(card.getAuthorId()) && !isCreatorOrAdmin(board, caller)) {
+            throw forbidden("Só o autor ou o facilitador edita este cartão.");
+        }
+        RetroCard delta = new RetroCard();
+        delta.setContent(textOrNull(patch.get("content")));
+        delta.setAssignee(textOrNull(patch.get("assignee")));
+        delta.setDueDate(textOrNull(patch.get("dueDate")));
+        delta.setColumnKey(textOrNull(patch.get("columnKey")));
+        validateCardFields(board, delta, patch.has("content"));
+        requireColumnChangeAllowed(board, card, delta.getColumnKey(), caller);
+
+        String previousAssignee = card.getAssignee();
+        if (patch.has("content")) card.setContent(delta.getContent());
+        if (patch.has("assignee")) card.setAssignee(delta.getAssignee());
+        if (patch.has("dueDate")) card.setDueDate(delta.getDueDate());
+        if (delta.getColumnKey() != null) card.setColumnKey(delta.getColumnKey());
+        if (patch.has("order")) {
+            if (!patch.get("order").isNumber()) throw badRequest("order inválido.");
+            card.setOrder(patch.get("order").longValue());
+        }
+        if (patch.has("isDone")) {
+            if (!patch.get("isDone").isBoolean()) throw badRequest("isDone inválido.");
+            card.setIsDone(patch.get("isDone").booleanValue());
+        }
+        if (patch.has("reaction")) {
+            String type = textOrNull(patch.get("reaction"));
+            if (type != null && !REACTION_TYPES.contains(type)) throw badRequest("Reação inválida.");
+            ObjectNode mine = JsonNodeFactory.instance.objectNode();
+            if (type != null) mine.putArray(type).add(caller.id());
+            card.setReactions(mergeReactions(card.getReactions(), mine, caller.id()));
+        }
+        RetroCard saved = cardRepository.save(card);
+        publishCards(board, "CARD_SAVED", saved);
+        notifyAssignee(board, saved, previousAssignee, caller);
+        return viewFor(board, saved, caller);
+    }
+
+    /** Fusão: soma as reações dos dois cards; quem reagiu nos dois fica com a do destino (uma por pessoa). */
+    static JsonNode unionReactions(JsonNode target, JsonNode source) {
+        ObjectNode result = JsonNodeFactory.instance.objectNode();
+        Set<String> seen = new LinkedHashSet<>();
+        for (String type : List.of("up", "love", "wow", "concern")) result.putArray(type);
+        for (JsonNode side : java.util.Arrays.asList(target, source)) {
+            if (side == null) continue;
+            for (String type : List.of("up", "love", "wow", "concern")) {
+                for (JsonNode n : side.path(type)) {
+                    if (seen.add(n.asText())) ((com.fasterxml.jackson.databind.node.ArrayNode) result.get(type)).add(n.asText());
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
      * Reações de cada pessoa só mudam pela própria pessoa: parte do persistido, tira o chamador de
      * todos os tipos e o reaplica onde o corpo o inclui. Tipos desconhecidos são descartados.
      */
@@ -875,7 +1007,7 @@ public class RetroService implements RetroTypingGate {
 
     @Transactional
     public void deleteCard(String boardId, String cardId, RetroCaller caller) {
-        RetroBoard board = requireBoard(boardId);
+        RetroBoard board = requireBoardForUpdate(boardId);
         requireMember(board, caller);
         requireWritable(board, caller);
         RetroCard card = cardRepository.findById(cardId)
@@ -1014,6 +1146,11 @@ public class RetroService implements RetroTypingGate {
             throw conflict("Cards de ação não podem ser fundidos.");
         }
 
+        // Acima do teto o card fundido não poderia mais ser salvo por ninguém.
+        if (target.getOriginalTexts().size() + source.getOriginalTexts().size() + 1 > MAX_ORIGINAL_TEXTS) {
+            throw conflict("Este cartão já juntou ideias demais (máximo de " + MAX_ORIGINAL_TEXTS + ").");
+        }
+        target.setReactions(unionReactions(target.getReactions(), source.getReactions()));
         target.getOriginalTexts().add(source.getContent());
         target.getOriginalTexts().addAll(source.getOriginalTexts());
         target.getVotes().addAll(source.getVotes());

@@ -156,6 +156,16 @@ public class RetroController {
         return upsert(retroService.saveOrUpdateCard(card, caller(request)));
     }
 
+    /** Atualização parcial do card: só os campos presentes no JSON mudam (edição, movimento, feito, a própria reação). */
+    @PatchMapping("/{id}/cards/{cardId}")
+    public ResponseEntity<RetroCard> patchCard(
+            @PathVariable("id") String boardId,
+            @PathVariable("cardId") String cardId,
+            @RequestBody JsonNode patch,
+            HttpServletRequest request) {
+        return ResponseEntity.ok(retroService.patchCard(boardId, cardId, patch, caller(request)));
+    }
+
     @DeleteMapping("/{id}/cards/{cardId}")
     public ResponseEntity<Void> deleteCard(
             @PathVariable("id") String boardId,

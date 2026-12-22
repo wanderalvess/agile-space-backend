@@ -19,7 +19,7 @@ import java.util.Set;
  *       facilitador e o ADMIN veem o conteúdo (para conduzir); os demais recebem o card redigido
  *       ({@code hidden=true}, sem texto, autor, votos, reações, histórico, responsável e prazo).</li>
  *   <li>Autoria: {@code authorId} só chega ao autor, ou a todos quando {@code isAuthorsRevealed=true}.</li>
- *   <li>Coluna de ação nunca é redigida.</li>
+ *   <li>Coluna de ação nunca tem o texto redigido; a autoria segue a regra acima.</li>
  * </ul>
  */
 public final class RetroCardRedactor {
@@ -44,10 +44,11 @@ public final class RetroCardRedactor {
     /** Visão do card para quem está vendo; {@code viewerId} pode ser nulo (sessão sem identidade = nada). */
     public static RetroCard view(RetroCard card, Context ctx, String viewerId, boolean viewerIsAdmin) {
         if (card == null) return null;
-        if (ctx.actionColumnIds().contains(card.getColumnKey())) {
-            return copy(card, true, true);
-        }
         boolean isAuthor = viewerId != null && viewerId.equals(card.getAuthorId());
+        if (ctx.actionColumnIds().contains(card.getColumnKey())) {
+            // O texto da ação é de todos; a autoria segue a regra geral (um feedback levado para Ações entregava o autor).
+            return copy(card, true, isAuthor || ctx.authorsRevealed());
+        }
         boolean isFacilitator = viewerIsAdmin || (viewerId != null && viewerId.equals(ctx.creatorId()));
         boolean seesContent = ctx.cardsRevealed() || isAuthor || isFacilitator;
         if (!seesContent) {

@@ -84,7 +84,7 @@ class NotificationWiringTest {
                 retroChatRepository, retroSocket, squadAccessService);
         retro.setNotificationTriggers(triggers);
         RetroBoard board = RetroBoard.builder().id("b1").title("Retro 41").squadId("SQ").creatorId("ana").build();
-        when(boardRepository.findById("b1")).thenReturn(Optional.of(board));
+        when(boardRepository.findByIdForUpdate("b1")).thenReturn(Optional.of(board));
         when(cardRepository.save(any(RetroCard.class))).thenAnswer(i -> i.getArgument(0));
 
         RetroCard card = RetroCard.builder().id("c1").boardId("b1").columnKey("actions").content("Revisar CI").assignee("Bob").build();

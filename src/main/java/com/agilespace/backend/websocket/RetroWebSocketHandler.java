@@ -238,6 +238,19 @@ public class RetroWebSocketHandler extends TextWebSocketHandler implements Prese
         }
     }
 
+    /** Encerra as conexões da pessoa neste board (saiu ou foi removida): sem isso ela seguia recebendo cartões e chat. */
+    public void disconnectUser(String boardId, String userId) {
+        if (userId == null) return;
+        for (WebSocketSession session : sessionsOf(boardId)) {
+            if (!userId.equals(String.valueOf(session.getAttributes().get("userId")))) continue;
+            try {
+                session.close(CloseStatus.POLICY_VIOLATION);
+            } catch (IOException e) {
+                log.debug("Failed to close session {}", session.getId());
+            }
+        }
+    }
+
     /**
      * O usuário está presente no board: tem sessão aberta ou desconectou há menos que a tolerância
      * de reconexão. Usado para decidir se o facilitador está ausente ("assumir controle").

@@ -628,6 +628,18 @@ class RetroServiceTest {
 
             assertStatus(HttpStatus.FORBIDDEN, () -> service.removeParticipant(BOARD, "ana", BIA));
         }
+
+        @Test
+        @DisplayName("removido pelo facilitador perde a conexão e não volta na hora; quem sai sozinho pode voltar")
+        void removedCannotRejoinRightAway() {
+            RetroParticipant again = RetroParticipant.builder().boardId(BOARD).nickname("Ana").build();
+            service.removeParticipant(BOARD, "ana", ANA);
+            assertDoesNotThrow(() -> service.addOrUpdateParticipant(again, ANA));
+
+            service.removeParticipant(BOARD, "ana", CREATOR);
+            verify(webSocketHandler, times(2)).disconnectUser(BOARD, "ana");
+            assertStatus(HttpStatus.FORBIDDEN, () -> service.addOrUpdateParticipant(again, ANA));
+        }
     }
 
     // ---------------------------------------------------------------- cards
@@ -716,6 +728,50 @@ class RetroServiceTest {
         }
 
         @Test
+        @DisplayName("PATCH: reagir, concluir ou mover não toca em mais nada do card")
+        void patchTouchesOnlySentFields() {
+            RetroCard stored = card("c1", "good", "ana", "bia");
+            stored.setAssignee("Carla");
+            stored.setDueDate("2026-12-30");
+            stored.setReactions(json("{\"up\":[\"boss\"],\"love\":[\"bia\"]}"));
+            when(cardRepository.findById("c1")).thenReturn(Optional.of(stored));
+
+            JsonNode r = service.patchCard(BOARD, "c1", json("{\"reaction\":\"wow\"}"), BIA).getReactions();
+            assertEquals(List.of("boss"), toList(r.get("up")));
+            assertEquals(List.of(), toList(r.get("love")));
+            assertEquals(List.of("bia"), toList(r.get("wow")));
+            service.patchCard(BOARD, "c1", json("{\"isDone\":true}"), BIA);
+            service.patchCard(BOARD, "c1", json("{\"columnKey\":\"bad\",\"order\":1500.5}"), BIA);
+
+            assertEquals("texto c1", stored.getContent());
+            assertEquals("Carla", stored.getAssignee());
+            assertEquals("2026-12-30", stored.getDueDate());
+            assertEquals(Set.of("bia"), stored.getVotes());
+            assertTrue(stored.getIsDone());
+            assertEquals("bad", stored.getColumnKey());
+            assertEquals(1500L, stored.getOrder());
+
+            service.patchCard(BOARD, "c1", json("{\"assignee\":null,\"reaction\":null}"), ANA);
+            assertNull(stored.getAssignee());
+            assertEquals("2026-12-30", stored.getDueDate());
+        }
+
+        @Test
+        @DisplayName("PATCH: texto só do autor/facilitador; valores inválidos → 400; card sumido → 404; retro encerrada → 409")
+        void patchRules() {
+            when(cardRepository.findById("c1")).thenReturn(Optional.of(card("c1", "good", "ana")));
+            when(cardRepository.findById("zz")).thenReturn(Optional.empty());
+            assertStatus(HttpStatus.FORBIDDEN, () -> service.patchCard(BOARD, "c1", json("{\"content\":\"x\"}"), BIA));
+            assertStatus(HttpStatus.FORBIDDEN, () -> service.patchCard(BOARD, "c1", json("{\"order\":1}"), INTRUSO));
+            for (String bad : List.of("{\"content\":\"  \"}", "{\"content\":null}", "{\"reaction\":\"hack\"}", "{\"columnKey\":\"nada\"}", "{\"isDone\":\"sim\"}", "[]")) {
+                assertStatus(HttpStatus.BAD_REQUEST, () -> service.patchCard(BOARD, "c1", json(bad), ANA));
+            }
+            assertStatus(HttpStatus.NOT_FOUND, () -> service.patchCard(BOARD, "zz", json("{\"order\":1}"), ANA));
+            board.setLifecycle(RetroBoard.LIFECYCLE_FINISHED);
+            assertStatus(HttpStatus.CONFLICT, () -> service.patchCard(BOARD, "c1", json("{\"order\":1}"), ANA));
+        }
+
+        @Test
         @DisplayName("rejeita 403 se o cartão existente pertence a outro quadro")
         void rejectsCardFromAnotherBoard() {
             RetroCard stored = RetroCard.builder().id("c1").boardId("outro-board").build();
@@ -734,7 +790,7 @@ class RetroServiceTest {
             assertStatus(HttpStatus.FORBIDDEN, () -> service.saveOrUpdateCard(c, INTRUSO));
 
             RetroCard n = RetroCard.builder().boardId("nada").columnKey("good").content("x").build();
-            when(boardRepository.findById("nada")).thenReturn(Optional.empty());
+            when(boardRepository.findByIdForUpdate("nada")).thenReturn(Optional.empty());
             assertStatus(HttpStatus.NOT_FOUND, () -> service.saveOrUpdateCard(n, ANA));
         }
 
@@ -898,6 +954,25 @@ class RetroServiceTest {
         }
 
         @Test
+        @DisplayName("soma as reações (uma por pessoa, vale a do destino) e respeita o teto do histórico")
+        void mergeReactionsAndCap() {
+            RetroCard target = card("t", "good", "ana");
+            target.setReactions(json("{\"up\":[\"ana\"]}"));
+            RetroCard source = card("s", "good", "bia");
+            source.setReactions(json("{\"love\":[\"ana\",\"bia\"]}"));
+            when(cardRepository.findById("t")).thenReturn(Optional.of(target));
+            when(cardRepository.findById("s")).thenReturn(Optional.of(source));
+
+            JsonNode r = service.mergeCards(BOARD, "t", "s", ANA).getReactions();
+            assertEquals("[\"ana\"]", r.get("up").toString());
+            assertEquals("[\"bia\"]", r.get("love").toString());
+
+            for (int i = target.getOriginalTexts().size(); i < RetroService.MAX_ORIGINAL_TEXTS; i++) target.getOriginalTexts().add("x");
+            assertStatus(HttpStatus.CONFLICT, () -> service.mergeCards(BOARD, "t", "s", ANA));
+            assertEquals(RetroService.MAX_ORIGINAL_TEXTS, target.getOriginalTexts().size());
+        }
+
+        @Test
         @DisplayName("outsider → 403; mesmo card → 400")
         void authorization() {
             assertStatus(HttpStatus.FORBIDDEN, () -> service.mergeCards(BOARD, "t", "s", INTRUSO));
@@ -958,7 +1033,7 @@ class RetroServiceTest {
         }
 
         @Test
-        @DisplayName("coluna de ação nunca é redigida")
+        @DisplayName("coluna de ação: o texto é de todos, mas a autoria só aparece com os autores revelados")
         void actionColumnNeverRedacted() {
             RetroCard action = card("a", "actions", "bia");
             when(cardRepository.findByBoardId(BOARD)).thenReturn(List.of(action));
@@ -967,7 +1042,10 @@ class RetroServiceTest {
 
             assertFalse(v.isHidden());
             assertEquals("texto a", v.getContent());
-            assertEquals("bia", v.getAuthorId());
+            assertNull(v.getAuthorId());
+            assertEquals("bia", service.getCards(BOARD, BIA).get(0).getAuthorId());
+            board.setIsAuthorsRevealed(true);
+            assertEquals("bia", service.getCards(BOARD, ANA).get(0).getAuthorId());
         }
 
         @Test
@@ -1014,19 +1092,35 @@ class RetroServiceTest {
         }
 
         @Test
-        @DisplayName("mover card alheio devolve a resposta redigida para quem moveu")
+        @DisplayName("reordenar card alheio devolve a resposta redigida para quem mexeu")
         void moveReturnsRedactedToNonAuthor() {
             RetroCard stored = card("c1", "good", "ana");
             when(cardRepository.findById("c1")).thenReturn(Optional.of(stored));
-            RetroCard incoming = RetroCard.builder().id("c1").boardId(BOARD).columnKey("bad").content("").order(7L).build();
+            RetroCard incoming = RetroCard.builder().id("c1").boardId(BOARD).columnKey("good").content("").order(7L).build();
 
             RetroCard out = service.saveOrUpdateCard(incoming, BIA).value();
 
             assertTrue(out.isHidden());
             assertEquals("", out.getContent());
             assertNull(out.getAuthorId());
-            assertEquals("bad", out.getColumnKey());
+            assertEquals(7L, out.getOrder());
             assertEquals("texto c1", stored.getContent());
+        }
+
+        @Test
+        @DisplayName("fase anônima: terceiro não troca o painel do card (nem lê o texto levando para Ações); facilitador só não leva para Ações")
+        void hiddenCardColumnChange() {
+            RetroCard stored = card("c1", "good", "ana");
+            when(cardRepository.findById("c1")).thenReturn(Optional.of(stored));
+
+            assertStatus(HttpStatus.FORBIDDEN, () -> service.patchCard(BOARD, "c1", json("{\"columnKey\":\"actions\"}"), BIA));
+            assertStatus(HttpStatus.FORBIDDEN, () -> service.saveOrUpdateCard(
+                    RetroCard.builder().id("c1").boardId(BOARD).columnKey("actions").build(), BIA));
+            assertStatus(HttpStatus.CONFLICT, () -> service.patchCard(BOARD, "c1", json("{\"columnKey\":\"actions\"}"), CREATOR));
+            assertEquals("good", stored.getColumnKey());
+
+            assertEquals("bad", service.patchCard(BOARD, "c1", json("{\"columnKey\":\"bad\"}"), CREATOR).getColumnKey());
+            assertEquals("actions", service.patchCard(BOARD, "c1", json("{\"columnKey\":\"actions\"}"), ANA).getColumnKey());
         }
 
         @Test
@@ -1098,7 +1192,8 @@ class RetroServiceTest {
     void listing() {
         RetroBoard open = RetroBoard.builder().id("a").creatorId("x").title("A").squadId("SQ1").build();
         RetroBoard hidden = RetroBoard.builder().id("b").creatorId("x").title("B").squadId("SQ2").build();
-        when(boardRepository.findBySprintIdOrderByCreatedAtDesc("S1")).thenReturn(List.of(open, hidden));
+        RetroBoard noSquad = RetroBoard.builder().id("c").creatorId("x").title("C").build();
+        when(boardRepository.findBySprintIdOrderByCreatedAtDesc("S1")).thenReturn(List.of(open, hidden, noSquad));
         when(squadAccessService.matchesSquad("SQ1", "ana", "MEMBER")).thenReturn(true);
         when(squadAccessService.matchesSquad("SQ2", "ana", "MEMBER")).thenReturn(false);
         when(participantRepository.findByBoardIdAndId(anyString(), eq("ana"))).thenReturn(Optional.empty());
