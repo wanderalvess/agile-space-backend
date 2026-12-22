@@ -25,6 +25,7 @@ public class SupportTicketService {
     private final SupportTicketRepository ticketRepository;
     private final SupportTicketReplyRepository replyRepository;
     private final NotificationTriggers notificationTriggers;
+    private final SupportChatService supportChatService;
 
     /**
      * Um chamado só pode ser lido/respondido pelo próprio solicitante ou por um ADMIN. Para os demais responde como se
@@ -130,7 +131,9 @@ public class SupportTicketService {
                 .status("OPEN")
                 .updatedAt(LocalDateTime.now())
                 .build();
-        return ticketRepository.save(created);
+        SupportTicket saved = ticketRepository.save(created);
+        supportChatService.notifyTeam(SupportChatService.Event.CREATED, saved);
+        return saved;
     }
 
     @Transactional
@@ -167,7 +170,9 @@ public class SupportTicketService {
         }
         ticket.setStatus("OPEN");
         ticket.setUpdatedAt(LocalDateTime.now());
-        return ticketRepository.save(ticket);
+        SupportTicket saved = ticketRepository.save(ticket);
+        supportChatService.notifyTeam(SupportChatService.Event.REOPENED, saved);
+        return saved;
     }
 
     /** O solicitante abriu o chamado: zera as respostas não lidas e retira o aviso do sino. */
@@ -208,6 +213,8 @@ public class SupportTicketService {
             notificationTriggers.supportTicketReplied(ticketId, ticket.getProtocol(), ticket.getSubject(),
                     ticket.getRequesterId(), saved.getId() == null ? UUID.randomUUID().toString() : saved.getId().toString(),
                     authorId);
+        } else {
+            supportChatService.notifyTeam(SupportChatService.Event.REQUESTER_REPLIED, ticket);
         }
         return saved;
     }

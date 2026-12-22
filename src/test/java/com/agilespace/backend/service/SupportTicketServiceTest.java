@@ -34,6 +34,9 @@ public class SupportTicketServiceTest {
     @Mock
     private NotificationTriggers notificationTriggers;
 
+    @Mock
+    private SupportChatService supportChatService;
+
     @InjectMocks
     private SupportTicketService service;
 
@@ -105,6 +108,26 @@ public class SupportTicketServiceTest {
         // Status inicial e sempre OPEN, cliente nao escolhe.
         assertEquals("OPEN", created.getStatus());
         assertNotNull(created.getUpdatedAt());
+    }
+
+    // ---------- Google Chat da equipe ----------
+
+    @Test
+    public void testChatIsNotifiedOnCreateRequesterReplyAndReopenOnly() {
+        SupportTicket created = service.createTicket("u1", "Joao", "j@e.com",
+                SupportTicket.builder().subject("Erro").message("Detalhe").build());
+        verify(supportChatService).notifyTeam(SupportChatService.Event.CREATED, created);
+
+        SupportTicket open = ticket("OPEN");
+        when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(open));
+        service.addReply(ticketId, "admin1", "Suporte", true, "Estamos vendo");
+        service.updateStatus(ticketId, "CLOSED");
+        verifyNoMoreInteractions(supportChatService);
+
+        service.reopenTicket(ticketId, "u1");
+        verify(supportChatService).notifyTeam(SupportChatService.Event.REOPENED, open);
+        service.addReply(ticketId, "u1", "Joao", false, "Segue o print");
+        verify(supportChatService).notifyTeam(SupportChatService.Event.REQUESTER_REPLIED, open);
     }
 
     // ---------- updateStatus ----------
