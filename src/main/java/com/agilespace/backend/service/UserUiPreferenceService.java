@@ -27,7 +27,9 @@ public class UserUiPreferenceService {
     public static final String SQUAD_SUMMARY_CARDS = "squad-resumo-cartoes";
     /** Metas dos cartões por squad ({"SQUAD": {"cartao": {"valor": n, "dono": "nome"}}}); só a liderança as vê no cartão. */
     public static final String SQUAD_SUMMARY_GOALS = "squad-resumo-metas";
-    static final Set<String> KEYS = Set.of(SQUAD_SUMMARY_PANELS, SQUAD_SUMMARY_CARDS, SQUAD_SUMMARY_GOALS);
+    /** Último ano cuja janela "Obrigado por ..." a pessoa já viu (ela abre sozinha uma vez só). */
+    public static final String YEAR_REVIEW_SEEN = "retrospectiva-ano-vista";
+    static final Set<String> KEYS = Set.of(SQUAD_SUMMARY_PANELS, SQUAD_SUMMARY_CARDS, SQUAD_SUMMARY_GOALS, YEAR_REVIEW_SEEN);
     static final int MAX_CHARS = 4_000;
 
     private final UserUiPreferenceRepository repository;
