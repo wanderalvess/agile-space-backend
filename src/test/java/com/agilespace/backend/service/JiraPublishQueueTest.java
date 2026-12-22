@@ -309,6 +309,7 @@ class JiraPublishQueueTest {
         cfg.setDomain("jira.empresa.com.br");
         cfg.setToken("tok");
         when(userJiraConfigRepository.findById("user-2")).thenReturn(Optional.of(cfg));
+        when(jobRepository.claim(eq("job-1"), eq(List.of("ERROR")), any(), any())).thenReturn(1);
         JiraPublishStep failed = rename(JiraPublishStep.ERROR, "Tarefa");
         failed.setErrorMessage("403");
         when(stepRepository.findByJobIdOrderByPositionAsc("job-1")).thenReturn(List.of(failed));
@@ -321,6 +322,20 @@ class JiraPublishQueueTest {
         assertEquals(JiraPublishStep.DONE, failed.getStatus());
         assertEquals(List.of("RETRY", "STEP_DONE", "JOB_DONE"), loggedActions());
         assertNotNull(out);
+    }
+
+    @Test
+    void segundaRetomadaSimultaneaNaoRepeteNadaNoJira() {
+        when(jobRepository.findById("job-1")).thenReturn(Optional.of(job(JiraPublishJob.ERROR, LocalDateTime.now())));
+        when(squadAccessService.matchesSquad("DDWMISSI", "user-2", "USER")).thenReturn(true);
+        UserJiraConfig cfg = new UserJiraConfig();
+        cfg.setDomain("jira.empresa.com.br");
+        cfg.setToken("tok");
+        when(userJiraConfigRepository.findById("user-2")).thenReturn(Optional.of(cfg));
+        when(jobRepository.claim(any(), any(), any(), any())).thenReturn(0); // o outro pedido tomou o envio
+
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class, () -> service.retryJob("job-1", "user-2", "USER")).getStatusCode());
+        verifyNoInteractions(jiraService, stepRepository);
     }
 
     @Test

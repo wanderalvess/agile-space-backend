@@ -745,11 +745,109 @@ class PokerServiceTest {
         void participantCannotUnreveal() {
             when(roomRepository.findById("room-123")).thenReturn(Optional.of(revealedState(true)));
             participantIn("user-dev");
-            when(roomRepository.saveAndFlush(any())).thenAnswer(i -> i.getArgument(0));
 
             PokerRoom saved = service.saveOrUpdateRoom(incoming(false), "user-dev", "MEMBER");
 
             assertTrue(Boolean.TRUE.equals(saved.getVotesRevealed()));
+        }
+
+        @Test
+        @DisplayName("Participante comum NÃO regrava a sala: fila, baralho e encerramento ficam como estão no servidor")
+        void participantCannotRewriteRoom() {
+            when(roomRepository.findById("room-123")).thenReturn(Optional.of(onIssue("a", false)));
+            participantIn("user-dev");
+            PokerRoom forged = onIssue("b", false);
+            forged.setDeckType("hours");
+            forged.setSessionEndedAt("2026-12-22T11:00:00.000Z");
+            forged.setIssuesQueue(new com.fasterxml.jackson.databind.ObjectMapper().createArrayNode());
+
+            PokerRoom out = service.saveOrUpdateRoom(forged, "user-dev", "MEMBER");
+
+            assertEquals("a", out.getActiveIssueId());
+            assertEquals("fibonacci", out.getDeckType());
+            assertNull(out.getSessionEndedAt());
+            assertEquals(2, out.getIssuesQueue().size());
+            verify(roomRepository, never()).saveAndFlush(any());
+            verify(voteRepository, never()).deleteByRoomId(anyString());
+            verifyNoInteractions(webSocketHandler);
+        }
+
+        @Test
+        @DisplayName("Reabrir marca o instante (só o servidor escreve); gravar sem reabrir preserva o anterior")
+        void reopeningIsStamped() {
+            PokerRoom ended = onIssue("a", false);
+            ended.setSessionEndedAt("2026-12-21T18:00:00.000Z");
+            when(roomRepository.findById("room-123")).thenReturn(Optional.of(ended));
+            when(roomRepository.saveAndFlush(any())).thenAnswer(i -> i.getArgument(0));
+
+            assertNotNull(service.saveOrUpdateRoom(onIssue("a", false), "user-creator", "MEMBER").getSessionReopenedAt());
+
+            PokerRoom open = onIssue("a", false);
+            open.setSessionReopenedAt("2026-12-20T10:00:00.000Z");
+            when(roomRepository.findById("room-123")).thenReturn(Optional.of(open));
+            assertEquals("2026-12-20T10:00:00.000Z",
+                    service.saveOrUpdateRoom(onIssue("a", false), "user-creator", "MEMBER").getSessionReopenedAt());
+        }
+
+        @Test
+        @DisplayName("Título e tópico longos são encurtados em vez de derrubar a gravação")
+        void longTitlesAreShortened() {
+            when(roomRepository.findById("room-123")).thenReturn(Optional.of(onIssue("a", false)));
+            when(roomRepository.saveAndFlush(any())).thenAnswer(i -> i.getArgument(0));
+            when(roundRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+            PokerRoom longOne = onIssue("a", false);
+            longOne.setTitle("t".repeat(300));
+            longOne.setCurrentTopic("c".repeat(300));
+
+            PokerRoom saved = service.saveOrUpdateRoom(longOne, "user-creator", "MEMBER");
+            PokerRound round = service.saveRound(PokerRound.builder().roomId("room-123").topic("x".repeat(400)).build(), "user-creator", "MEMBER");
+
+            assertEquals(255, saved.getTitle().length());
+            assertEquals(255, saved.getCurrentTopic().length());
+            assertEquals(255, round.getTopic().length());
+        }
+
+        @Test
+        @DisplayName("Quem foi removido não volta sozinho; o facilitador pode trazer de volta; quem saiu por conta própria entra")
+        void removedParticipantDoesNotComeBackAlone() {
+            when(roomRepository.findById("room-123")).thenReturn(Optional.of(revealedState(false)));
+            lenient().when(participantRepository.findById(anyString())).thenReturn(Optional.empty());
+            java.util.function.Supplier<PokerParticipant> bia = () ->
+                    PokerParticipant.builder().id("bia").roomId("room-123").nickname("Bia").role("dev").build();
+
+            service.leaveRoom("room-123", "bia", "bia", "MEMBER");
+            assertDoesNotThrow(() -> service.joinRoom(bia.get(), "bia", "MEMBER"));
+
+            service.leaveRoom("room-123", "bia", "user-creator", "MEMBER");
+            assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                    () -> service.joinRoom(bia.get(), "bia", "MEMBER")).getStatusCode());
+
+            service.joinRoom(bia.get(), "user-creator", "MEMBER");
+            assertDoesNotThrow(() -> service.joinRoom(bia.get(), "bia", "MEMBER"));
+        }
+
+        @Test
+        @DisplayName("Sala assíncrona: sem a tarefa, não apaga os votos da pessoa em todas")
+        void asyncRemoveVoteNeedsIssue() {
+            PokerRoom async = revealedState(false);
+            async.setMode("async");
+            when(roomRepository.findById("room-123")).thenReturn(Optional.of(async));
+
+            assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+                    () -> service.removeVote("room-123", "user-creator", null, "user-creator", "MEMBER")).getStatusCode());
+            verify(voteRepository, never()).deleteByRoomIdAndParticipantId(anyString(), anyString());
+        }
+
+        @Test
+        @DisplayName("Participante não altera uma rodada já registrada")
+        void participantCannotOverwriteRound() {
+            when(roomRepository.findById("room-123")).thenReturn(Optional.of(revealedState(false)));
+            participantIn("user-dev");
+            when(roundRepository.findById("r1")).thenReturn(Optional.of(PokerRound.builder().id("r1").roomId("room-123").build()));
+
+            assertThrows(ResponseStatusException.class, () -> service.saveRound(
+                    PokerRound.builder().id("r1").roomId("room-123").topic("x").build(), "user-dev", "MEMBER"));
+            verify(roundRepository, never()).save(any());
         }
 
         @Test

@@ -44,6 +44,10 @@ public class PokerRoom {
 
     private String sessionEndedAt;
 
+    /** Última reabertura (sessão encerrada que voltou a valer). Só o servidor escreve; conta como atividade no encerramento automático. */
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
+    private String sessionReopenedAt;
+
     private String createdAt;
 
     @Column(length = 50)

@@ -59,6 +59,13 @@ public class JiraPublishJob {
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
 
+    /** Horas levadas ao Jira neste envio (nulas nos envios antigos ou sem estimativa do papel). */
+    @Column(name = "dev_hours")
+    private Double devHours;
+
+    @Column(name = "qa_hours")
+    private Double qaHours;
+
     @Column(name = "finished_at")
     private LocalDateTime finishedAt;
 }

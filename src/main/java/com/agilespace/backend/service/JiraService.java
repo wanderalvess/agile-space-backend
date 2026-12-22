@@ -1036,6 +1036,18 @@ public class JiraService {
         return key;
     }
 
+    /**
+     * Reenvio de uma tarefa revotada: troca SÓ a estimativa original de uma sub-tarefa que o próprio portal criou.
+     * Quem chama garante que a chave veio de um envio anterior da mesma tarefa.
+     */
+    public void updateOriginalEstimate(String domain, String token, String issueKey, double hours) {
+        String key = assertIssueKey(issueKey);
+        if (!(hours > 0) || hours > 10_000) throw new JiraWriteException(400, "Horas inválidas.");
+        ObjectNode body = objectMapper.createObjectNode();
+        body.putObject("fields").putObject("timetracking").put("originalEstimate", formatJiraDuration(hours));
+        writeJson(domain, token, "/rest/api/2/issue/" + key, HttpMethod.PUT, body, "atualizar a estimativa de " + key);
+    }
+
     /** Escrita 3/3: comenta na issue. Devolve o id do comentário. */
     public String addComment(String domain, String token, String issueKey, String commentBody) {
         String key = assertIssueKey(issueKey);

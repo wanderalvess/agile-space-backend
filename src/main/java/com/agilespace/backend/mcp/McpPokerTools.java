@@ -37,12 +37,14 @@ public class McpPokerTools {
             @ToolParam(description = "Título da sessão") String title,
             @ToolParam(description = "Tipo de baralho: fibonacci, tshirt, etc. (padrão fibonacci)", required = false) String deckType,
             @ToolParam(description = "Modo: sync ou async (padrão sync)", required = false) String mode,
+            @ToolParam(description = "Chave da squad (ex.: DDWMISSI). Sem ela a sala só abre pelo link: não aparece na lista da squad nem envia ao Jira", required = false) String squadId,
             ToolContext toolContext) {
         ApiKeyContext ctx = ApiKeyContext.from(toolContext);
         ctx.requireScope(ApiKeyScope.POKER_WRITE);
         PokerRoom room = PokerRoom.builder()
                 .id(UUID.randomUUID().toString())
                 .title(title)
+                .team(squadId != null && !squadId.isBlank() ? squadId.trim() : null)
                 .deckType(deckType != null && !deckType.isBlank() ? deckType : DEFAULT_DECK_TYPE)
                 .mode(mode != null && !mode.isBlank() ? mode : DEFAULT_MODE)
                 .votesRevealed(false)

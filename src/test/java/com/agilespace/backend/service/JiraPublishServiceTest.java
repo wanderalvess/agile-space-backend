@@ -402,6 +402,70 @@ class JiraPublishServiceTest {
         }
 
         @Test
+        void tituloEditadoNoJiraDepoisDaImportacaoEhMantidoSoAEstimativaMuda() {
+            JiraPublishStep s = rename("Tarefa (DEV 10h)");
+            ((ObjectNode) s.getPayload()).put("knownSummary", "Tarefa (DEV 4h)");
+            when(jiraService.getIssue(any(), any(), eq("DDWMISSI-100"), anyList())).thenReturn(issueWithSummary("Tarefa com escopo revisto (DEV 4h)"));
+
+            service.run(job(), List.of(s), creds);
+
+            verify(jiraService).updateIssueSummary("jira.empresa.com.br", "tok", "DDWMISSI-100", "Tarefa com escopo revisto (DEV 10h)");
+            assertEquals("Tarefa com escopo revisto (DEV 10h)", s.getPayload().path("summary").asText(), "a conferência compara com o que foi gravado");
+        }
+
+        @Test
+        void tituloTrocadoPorQuemEnviaVale() {
+            JiraPublishStep s = rename("Título novo (DEV 10h)");
+            ((ObjectNode) s.getPayload()).put("knownSummary", "Tarefa");
+            when(jiraService.getIssue(any(), any(), eq("DDWMISSI-100"), anyList())).thenReturn(issueWithSummary("Outro no Jira"));
+
+            service.run(job(), List.of(s), creds);
+
+            verify(jiraService).updateIssueSummary("jira.empresa.com.br", "tok", "DDWMISSI-100", "Título novo (DEV 10h)");
+        }
+
+        @Test
+        void doisModelosComMesmoTipoETituloSaoDuasSubTarefas() {
+            List<JiraPublishStep> steps = List.of(create("a", 0, "Codificação", "Sub", 4.0), create("b", 1, "Codificação", "Sub", 6.0));
+            when(jiraService.listSubtasks(any(), any(), eq("DDWMISSI-100"))).thenReturn(new ArrayList<>());
+            when(jiraService.createSubtask(any(), any(), any(), any(), any(), any(), any())).thenReturn("DDWMISSI-101", "DDWMISSI-102");
+
+            service.run(job(), steps, creds);
+
+            assertEquals("DDWMISSI-101", steps.get(0).getResultKey());
+            assertEquals("DDWMISSI-102", steps.get(1).getResultKey());
+        }
+
+        @Test
+        void reenvioDeTarefaRevotadaAtualizaAsHorasDaSubQueOPortalCriou() {
+            JiraPublishJob sent = job();
+            sent.setStatus(JiraPublishJob.DONE);
+            JiraPublishStep old = create("old", 1, "Codificação", "Sub", 10.0);
+            old.setStatus(JiraPublishStep.DONE);
+            old.setResultKey("DDWMISSI-101");
+            when(roomRepository.findById("room-1")).thenReturn(Optional.of(room));
+            configuredTemplates();
+            UserJiraConfig cfg = new UserJiraConfig();
+            cfg.setUserId("user-1"); cfg.setToken("tok"); cfg.setDomain("jira.empresa.com.br");
+            when(userJiraConfigRepository.findById("user-1")).thenReturn(Optional.of(cfg));
+            when(jobRepository.findByRoomIdAndIssueIdOrderByCreatedAtDesc("room-1", "iss-1")).thenReturn(List.of(sent));
+            when(jobRepository.claim(eq("job-1"), eq(List.of("DONE")), any(), any())).thenReturn(1);
+            when(stepRepository.findByJobIdOrderByPositionAsc("job-1")).thenReturn(List.of(old));
+            when(stepRepository.saveAll(anyList())).thenAnswer(inv -> inv.getArgument(0));
+            when(jiraService.listSubtasks(any(), any(), eq("DDWMISSI-100"))).thenReturn(new ArrayList<>(List.of(existingSub("DDWMISSI-101", "Sub renomeada no Jira", "Codificação"))));
+
+            JiraPublishDtos.Step again = JiraPublishDtos.Step.builder().kind(JiraPublishStep.CREATE_SUBTASK)
+                    .issueType("Codificação").summary("Sub").estimateHours(16.0).build();
+            service.submit("room-1", new JiraPublishDtos.SubmitRequest("iss-1", List.of(again), true), "user-1", "USER");
+
+            verify(jiraService).updateOriginalEstimate("jira.empresa.com.br", "tok", "DDWMISSI-101", 16.0);
+            verify(jiraService, never()).createSubtask(any(), any(), any(), any(), any(), any(), any());
+            assertEquals(JiraPublishJob.DONE, sent.getStatus());
+            assertEquals(10.0, sent.getDevHours());
+            verify(jobRepository, never()).saveAndFlush(any());
+        }
+
+        @Test
         void naoRenomeiaSeOTituloJaEstaIgualENaoDuplicaSubExistente() {
             JiraPublishJob job = job();
             List<JiraPublishStep> steps = List.of(
@@ -461,6 +525,7 @@ class JiraPublishServiceTest {
 
             when(roomRepository.findById("room-1")).thenReturn(Optional.of(room));
             when(jobRepository.findById("job-1")).thenReturn(Optional.of(job));
+            when(jobRepository.claim(eq("job-1"), eq(List.of("ERROR")), any(), any())).thenReturn(1);
             when(stepRepository.findByJobIdOrderByPositionAsc("job-1")).thenReturn(steps);
             when(stepRepository.saveAll(anyList())).thenAnswer(inv -> inv.getArgument(0));
             UserJiraConfig cfg = new UserJiraConfig();
@@ -495,6 +560,22 @@ class JiraPublishServiceTest {
     @Nested
     @DisplayName("formatação")
     class Formatting {
+
+        @Test
+        void naoTiraParentesesQueNaoSaoEstimativaECabeNoLimiteDoJira() {
+            assertEquals("Ajustar a função calcular()", JiraPublishService.stripEstimateSuffix("Ajustar a função calcular()"));
+            assertEquals("Tarefa", JiraPublishService.stripEstimateSuffix("Tarefa (QA 4h)"));
+            String longTitle = JiraPublishService.joinTitle("a".repeat(255), " (DEV 10h)");
+            assertEquals(255, longTitle.length());
+            assertTrue(longTitle.endsWith(" (DEV 10h)"));
+        }
+
+        @Test
+        void liderDeContaNaoPublicaQuandoOPapelNaoConcedeAcesso() {
+            when(roomRepository.findById("room-1")).thenReturn(Optional.of(room));
+            service.setLeadPolicy(com.agilespace.backend.security.LeadPolicy.OFF);
+            assertThrows(ResponseStatusException.class, () -> service.preview("room-1", "iss-1", "outro", "LEAD"));
+        }
 
         @Test
         void tiraOSufixoDeEstimativaExistente() {

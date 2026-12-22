@@ -56,6 +56,8 @@ public final class JiraPublishDtos {
         private Double qaHours;
         private List<Step> steps;
         private List<String> warnings;
+        /** A tarefa já foi enviada antes: as sub-tarefas daquele envio são atualizadas, não criadas de novo. */
+        private boolean alreadySent;
     }
 
     @Data
@@ -64,6 +66,12 @@ public final class JiraPublishDtos {
     public static class SubmitRequest {
         private String issueId;
         private List<Step> steps;
+        /** Reenviar uma tarefa já enviada (revotada): sem isto, tarefa enviada dá 409. */
+        private Boolean resend;
+
+        public SubmitRequest(String issueId, List<Step> steps) {
+            this(issueId, steps, null);
+        }
     }
 
     @Data
@@ -84,6 +92,9 @@ public final class JiraPublishDtos {
         private LocalDateTime updatedAt;
         private LocalDateTime finishedAt;
         private List<Step> steps;
+        /** Horas levadas ao Jira neste envio; nulas nos antigos. */
+        private Double devHours;
+        private Double qaHours;
         // Só na tela de fila da squad (nulos no resto):
         private String requestedByName;
         private String roomTitle;

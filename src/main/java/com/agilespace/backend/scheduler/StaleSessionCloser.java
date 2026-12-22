@@ -96,6 +96,7 @@ public class StaleSessionCloser {
             try {
                 Instant started = SessionStatusResolver.parseTime(candidate.getSessionStartedAt());
                 Instant activity = SessionStatusResolver.latest(started,
+                        SessionStatusResolver.parseTime(candidate.getSessionReopenedAt()),
                         SessionStatusResolver.parseTime(voteRepository.latestTimestamp(candidate.getId())),
                         SessionStatusResolver.parseTime(roundRepository.latestTimestamp(candidate.getId())));
                 if (activity == null || !activity.isBefore(cutoff)) continue;
@@ -117,6 +118,9 @@ public class StaleSessionCloser {
         if (locked.isEmpty()) return null;
         PokerRoom room = locked.get();
         if (room.getSessionEndedAt() != null && !room.getSessionEndedAt().isBlank()) return null;
+        // Reaberta entre a leitura da lista e a trava: não encerra por cima.
+        Instant reopened = SessionStatusResolver.parseTime(room.getSessionReopenedAt());
+        if (reopened != null && reopened.isAfter(activity)) return null;
         room.setSessionEndedAt(ISO_MILLIS.format(activity));
         return roomRepository.saveAndFlush(room);
     }

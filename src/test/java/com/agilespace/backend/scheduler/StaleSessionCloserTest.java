@@ -101,6 +101,19 @@ class StaleSessionCloserTest {
     }
 
     @Test
+    @DisplayName("sala de ontem reaberta hoje não é encerrada de novo, mesmo sem voto")
+    void keepsRoomReopenedToday() {
+        PokerRoom reopened = room("r5", "2026-11-02T14:00:00.000Z");
+        reopened.setSessionReopenedAt("2026-11-03T12:30:00.000Z");
+        when(roomRepository.findStartedAndOpen(any(Pageable.class))).thenReturn(List.of(reopened));
+
+        assertEquals(0, closer.closeStale(NOW));
+
+        assertNull(reopened.getSessionEndedAt());
+        verify(roomRepository, never()).findByIdForUpdate(any());
+    }
+
+    @Test
     @DisplayName("sala iniciada hoje, sem votos ainda, continua aberta")
     void keepsRoomStartedToday() {
         PokerRoom today = room("r3", "2026-11-03T13:00:00.000Z");

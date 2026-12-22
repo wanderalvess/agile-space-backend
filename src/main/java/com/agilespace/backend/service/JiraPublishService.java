@@ -37,7 +37,7 @@ public class JiraPublishService {
 
     public static final String WS_EVENT = "JIRA_PUBLISH_UPDATED";
     /** Sufixo que o time já põe no título da pai: "(DEV 10h / QA 12h)", "(DEV 8h)", "(QA 4h)". */
-    static final Pattern ESTIMATE_SUFFIX = Pattern.compile("\\s*\\((?:DEV\\s*[0-9.,]+h?)?(?:\\s*/\\s*)?(?:QA\\s*[0-9.,]+h?)?\\)\\s*$", Pattern.CASE_INSENSITIVE);
+    static final Pattern ESTIMATE_SUFFIX = Pattern.compile("\\s*\\((?:DEV\\s*[0-9.,]+h?(?:\\s*/\\s*(?:QA\\s*[0-9.,]+h?)?)?|QA\\s*[0-9.,]+h?)\\)\\s*$", Pattern.CASE_INSENSITIVE);
     private static final Set<String> KINDS = Set.of(JiraPublishStep.RENAME_PARENT, JiraPublishStep.CREATE_SUBTASK, JiraPublishStep.ADD_COMMENT);
     private static final int MAX_STEPS = 60;
     private static final int MAX_COMMENT_LENGTH = 30_000;
@@ -59,6 +59,14 @@ public class JiraPublishService {
     private final JiraService jiraService;
     private final PokerWebSocketHandler webSocketHandler;
     private final ObjectMapper objectMapper;
+
+    /** Mesma política do PokerService. Montagem manual: legacy (LEAD concede, como antes). */
+    private com.agilespace.backend.security.LeadPolicy leadPolicy = com.agilespace.backend.security.LeadPolicy.LEGACY;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLeadPolicy(com.agilespace.backend.security.LeadPolicy leadPolicy) {
+        if (leadPolicy != null) this.leadPolicy = leadPolicy;
+    }
 
     record Creds(String domain, String token) {}
 
@@ -96,7 +104,13 @@ public class JiraPublishService {
 
         String currentSummary = text(issue, "title");
         String baseSummary = stripEstimateSuffix(currentSummary == null ? parentKey : currentSummary);
-        String newSummary = baseSummary + estimateSuffix(devHours, qaHours);
+        String newSummary = joinTitle(baseSummary, estimateSuffix(devHours, qaHours));
+        boolean alreadySent = jobRepository.findByRoomIdAndIssueIdOrderByCreatedAtDesc(roomId, issueId).stream()
+                .anyMatch(j -> JiraPublishJob.DONE.equals(j.getStatus()));
+
+        if (alreadySent) {
+            warnings.add("Esta tarefa já foi enviada. As sub-tarefas daquele envio recebem as horas novas, em vez de serem criadas de novo.");
+        }
 
         List<JiraPublishDtos.Step> steps = new ArrayList<>();
         steps.add(JiraPublishDtos.Step.builder()
@@ -136,7 +150,7 @@ public class JiraPublishService {
                 .roomId(room.getId()).issueId(issueId).squadId(squadId)
                 .projectKey(projectKeyOf(parentKey)).parentKey(parentKey).parentIssueType(parentType)
                 .currentSummary(currentSummary).hoursDeck(hoursDeck).devHours(devHours).qaHours(qaHours)
-                .steps(steps).warnings(warnings)
+                .steps(steps).warnings(warnings).alreadySent(alreadySent)
                 .build();
     }
 
@@ -157,16 +171,15 @@ public class JiraPublishService {
         }
         Creds creds = requireCreds(callerId, squadId);
 
+        JiraPublishJob previous = null;
         for (JiraPublishJob existing : jobRepository.findByRoomIdAndIssueIdOrderByCreatedAtDesc(roomId, request.getIssueId())) {
-            if (JiraPublishJob.DONE.equals(existing.getStatus())) {
+            if (JiraPublishJob.DONE.equals(existing.getStatus()) && !Boolean.TRUE.equals(request.getResend())) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "Esta tarefa já foi publicada no Jira (" + existing.getParentKey() + ").");
             }
-            if (JiraPublishJob.RUNNING.equals(existing.getStatus()) || JiraPublishJob.PENDING.equals(existing.getStatus())) {
+            if ((JiraPublishJob.RUNNING.equals(existing.getStatus()) || JiraPublishJob.PENDING.equals(existing.getStatus())) && !isStale(existing)) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "Já existe um envio em andamento para esta tarefa.");
             }
-            if (JiraPublishJob.ERROR.equals(existing.getStatus())) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "O envio anterior desta tarefa falhou: use \"Tentar novamente\" na fila em vez de enviar de novo.");
-            }
+            if (previous == null) previous = existing;
         }
 
         Set<String> allowedTypes = new HashSet<>();
@@ -174,12 +187,24 @@ public class JiraPublishService {
             allowedTypes.add(t.getJiraIssueTypeName().trim().toLowerCase(Locale.ROOT));
         }
         List<JiraPublishStep> steps = validateSteps(request.getSteps(), parentKey, allowedTypes);
+        String knownTitle = text(issue, "title");
+        for (JiraPublishStep s : steps) {
+            // O título que a sala conhecia: se alguém o editou no Jira depois da importação, o envio não desfaz a edição.
+            if (JiraPublishStep.RENAME_PARENT.equals(s.getKind()) && knownTitle != null) ((ObjectNode) s.getPayload()).put("knownSummary", knownTitle);
+        }
+        boolean hoursDeck = "hours".equalsIgnoreCase(room.getDeckType());
+        Double devHours = hoursDeck ? parseHours(roleValue(issue, "dev")) : null;
+        Double qaHours = hoursDeck ? parseHours(roleValue(issue, "qa")) : null;
+        if (previous != null) {
+            return resubmit(previous, steps, creds, callerId, devHours, qaHours);
+        }
 
         JiraPublishJob job = JiraPublishJob.builder()
                 .id(UUID.randomUUID().toString())
                 .squadId(squadId).roomId(roomId).issueId(request.getIssueId())
                 .parentKey(parentKey).parentSummary(text(issue, "title"))
                 .requestedBy(callerId).status(JiraPublishJob.PENDING)
+                .devHours(devHours).qaHours(qaHours)
                 .build();
         try {
             // saveAndFlush: o índice único (sala, tarefa) responde aqui, não no commit lá na frente.
@@ -195,6 +220,64 @@ public class JiraPublishService {
 
         run(job, steps, creds, callerId);
         return toDto(job, stepRepository.findByJobIdOrderByPositionAsc(job.getId()));
+    }
+
+    /**
+     * Novo envio de uma tarefa que já tem um (concluído e revotado depois, com erro ou travado). Reaproveita o mesmo
+     * registro: os passos são trocados pelos que a pessoa acabou de conferir e as sub-tarefas que o envio anterior criou
+     * são atualizadas, não criadas de novo. O log do envio anterior fica.
+     */
+    private JiraPublishDtos.Job resubmit(JiraPublishJob job, List<JiraPublishStep> steps, Creds creds, String callerId, Double devHours, Double qaHours) {
+        claimOrConflict(job);
+        List<JiraPublishStep> old = stepRepository.findByJobIdOrderByPositionAsc(job.getId());
+        linkToPreviousSubtasks(steps, old);
+        for (JiraPublishStep s : steps) s.setJobId(job.getId());
+        steps = stepRepository.saveAll(steps);
+        stepRepository.deleteAll(old);
+        job.setRequestedBy(callerId);
+        job.setDevHours(devHours);
+        job.setQaHours(qaHours);
+        job.setFinishedAt(null);
+        logEvent(job.getId(), null, null, JiraPublishEvent.SUBMITTED, null,
+                "Tarefa reenviada com " + steps.size() + (steps.size() == 1 ? " passo." : " passos."), null, callerId);
+        run(job, steps, creds, callerId);
+        return toDto(job, stepRepository.findByJobIdOrderByPositionAsc(job.getId()));
+    }
+
+    /** Liga cada sub-tarefa pedida à que o envio anterior já criou: pelo modelo de origem ou, sem ele, por tipo e título. */
+    static void linkToPreviousSubtasks(List<JiraPublishStep> steps, List<JiraPublishStep> old) {
+        List<JiraPublishStep> available = new ArrayList<>();
+        for (JiraPublishStep o : old) {
+            if (JiraPublishStep.CREATE_SUBTASK.equals(o.getKind()) && JiraPublishStep.DONE.equals(o.getStatus()) && o.getResultKey() != null) available.add(o);
+        }
+        for (JiraPublishStep s : steps) {
+            if (!JiraPublishStep.CREATE_SUBTASK.equals(s.getKind())) continue;
+            JsonNode p = s.getPayload();
+            JiraPublishStep match = null;
+            for (JiraPublishStep o : available) {
+                JsonNode op = o.getPayload();
+                boolean sameType = p.path("issueType").asText("").equalsIgnoreCase(op.path("issueType").asText(""));
+                boolean sameTemplate = p.hasNonNull("templateId") && p.path("templateId").equals(op.path("templateId"));
+                boolean sameTitle = p.path("summary").asText("").equalsIgnoreCase(op.path("summary").asText(""));
+                if (sameType && (sameTemplate || sameTitle)) { match = o; break; }
+            }
+            if (match == null) continue;
+            available.remove(match);
+            ObjectNode payload = (ObjectNode) p;
+            payload.put("existingKey", match.getResultKey());
+            JsonNode sentHours = match.getPayload().path("estimateHours");
+            if (sentHours.isNumber()) payload.put("sentHours", sentHours.asDouble());
+        }
+    }
+
+    /** Só um pedido executa o envio de cada vez; o outro recebe 409 em vez de repetir as ações no Jira. */
+    private void claimOrConflict(JiraPublishJob job) {
+        LocalDateTime now = LocalDateTime.now();
+        boolean busy = JiraPublishJob.RUNNING.equals(job.getStatus()) || JiraPublishJob.PENDING.equals(job.getStatus());
+        LocalDateTime before = busy ? now.minusMinutes(STALE_MINUTES) : now.plusMinutes(1);
+        if (jobRepository.claim(job.getId(), List.of(job.getStatus()), before, now) == 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Outra pessoa acabou de retomar este envio. Acompanhe pela fila.");
+        }
     }
 
     /** Reexecuta do primeiro passo não concluído, com o token de quem pediu a retentativa. */
@@ -221,6 +304,7 @@ public class JiraPublishService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Este envio está em andamento.");
         }
         Creds creds = requireCreds(callerId, job.getSquadId());
+        claimOrConflict(job);
         List<JiraPublishStep> steps = stepRepository.findByJobIdOrderByPositionAsc(job.getId());
         for (JiraPublishStep s : steps) {
             if (JiraPublishStep.ERROR.equals(s.getStatus())) {
@@ -271,10 +355,19 @@ public class JiraPublishService {
         Map<String, JiraPublishStep> byId = new HashMap<>();
         for (JiraPublishStep s : steps) byId.put(s.getId(), s);
         List<JsonNode> existingSubtasks = null;
+        // Sub-tarefas que já pertencem a um passo deste envio: dois modelos com o mesmo tipo e título são duas sub-tarefas,
+        // e o segundo não pode reaproveitar a do primeiro.
+        Set<String> taken = new HashSet<>();
+        for (JiraPublishStep s : steps) {
+            if (!JiraPublishStep.CREATE_SUBTASK.equals(s.getKind())) continue;
+            if (s.getResultKey() != null) taken.add(s.getResultKey());
+            else if (s.getPayload().hasNonNull("existingKey")) taken.add(s.getPayload().get("existingKey").asText());
+        }
 
         for (JiraPublishStep step : steps) {
             if (JiraPublishStep.DONE.equals(step.getStatus()) || JiraPublishStep.SKIPPED.equals(step.getStatus())) continue;
             step.setAttempts((step.getAttempts() == null ? 0 : step.getAttempts()) + 1);
+            jobRepository.touch(job.getId(), LocalDateTime.now());
             String note;
             try {
                 switch (step.getKind()) {
@@ -282,10 +375,18 @@ public class JiraPublishService {
                         String desired = step.getPayload().path("summary").asText();
                         JsonNode current = jiraService.getIssue(creds.domain(), creds.token(), step.getTargetKey(), List.of("summary"));
                         String currentSummary = current.path("fields").path("summary").asText("");
+                        String known = step.getPayload().path("knownSummary").asText(null);
+                        boolean keptEdit = false;
+                        if (known != null && editedInJira(known, desired, currentSummary)) {
+                            // Alguém mudou o título no Jira e quem enviou não mexeu nele: vale o texto do Jira, só com a estimativa nova.
+                            desired = joinTitle(stripEstimateSuffix(currentSummary), suffixOf(desired));
+                            keptEdit = true;
+                        }
                         if (!desired.trim().equals(currentSummary.trim())) {
                             jiraService.assertSummaryEditable(creds.domain(), creds.token(), step.getTargetKey());
                             jiraService.updateIssueSummary(creds.domain(), creds.token(), step.getTargetKey(), desired);
-                            note = "Título de " + step.getTargetKey() + " alterado.";
+                            note = "Título de " + step.getTargetKey() + " alterado" + (keptEdit ? "; o texto editado no Jira foi mantido, só a estimativa mudou." : ".");
+                            if (keptEdit) ((ObjectNode) step.getPayload()).put("summary", desired);
                         } else {
                             note = "O título de " + step.getTargetKey() + " já estava assim no Jira; nada alterado.";
                         }
@@ -297,8 +398,21 @@ public class JiraPublishService {
                         }
                         String summary = step.getPayload().path("summary").asText();
                         String type = step.getPayload().path("issueType").asText();
-                        String found = findExisting(existingSubtasks, summary, type);
-                        if (found != null) {
+                        String mine = step.getPayload().path("existingKey").asText(null);
+                        if (mine != null && !hasKey(existingSubtasks, mine)) mine = null; // apagada ou movida no Jira
+                        String found = mine != null ? mine : findExisting(existingSubtasks, summary, type, taken);
+                        if (found != null) taken.add(found);
+                        if (mine != null) {
+                            step.setResultKey(mine);
+                            Double hours = step.getPayload().hasNonNull("estimateHours") ? step.getPayload().get("estimateHours").asDouble() : null;
+                            Double sent = step.getPayload().hasNonNull("sentHours") ? step.getPayload().get("sentHours").asDouble() : null;
+                            if (hours != null && !hours.equals(sent)) {
+                                jiraService.updateOriginalEstimate(creds.domain(), creds.token(), mine, hours);
+                                note = "Estimativa de " + mine + " atualizada para " + formatHours(hours) + "h.";
+                            } else {
+                                note = "A sub-tarefa " + mine + " já estava com esta estimativa; nada alterado.";
+                            }
+                        } else if (found != null) {
                             step.setResultKey(found); // já existe: não duplica
                             note = "A sub-tarefa " + found + " já existia no Jira; reaproveitada, nada criado.";
                         } else {
@@ -306,6 +420,7 @@ public class JiraPublishService {
                             String created = jiraService.createSubtask(creds.domain(), creds.token(),
                                     projectKeyOf(job.getParentKey()), job.getParentKey(), type, summary, hours);
                             step.setResultKey(created);
+                            taken.add(created);
                             ObjectNode fake = objectMapper.createObjectNode();
                             fake.put("key", created);
                             fake.putObject("fields").put("summary", summary).putObject("issuetype").put("name", type);
@@ -693,6 +808,28 @@ public class JiraPublishService {
         return t.trim();
     }
 
+    /** O sufixo de estimativa de um título (com o espaço antes), ou vazio. */
+    static String suffixOf(String title) {
+        if (title == null) return "";
+        Matcher m = ESTIMATE_SUFFIX.matcher(title);
+        return m.find() && m.start() > 0 ? " " + title.substring(m.start()).trim() : "";
+    }
+
+    /** Título + sufixo no limite de 255 do Jira: quem encolhe é o texto, nunca a estimativa. */
+    static String joinTitle(String base, String suffix) {
+        int room = 255 - suffix.length();
+        return (base.length() > room ? base.substring(0, room).trim() : base) + suffix;
+    }
+
+    /** O título mudou no Jira desde a importação, e quem enviou manteve o que a sala conhecia? */
+    static boolean editedInJira(String known, String desired, String current) {
+        String knownBase = stripEstimateSuffix(known);
+        String currentBase = stripEstimateSuffix(current);
+        String desiredBase = stripEstimateSuffix(desired);
+        boolean senderKept = desiredBase.equals(knownBase) || (desired.trim().length() >= 250 && knownBase.startsWith(desiredBase));
+        return senderKept && !currentBase.isEmpty() && !currentBase.equals(knownBase);
+    }
+
     static String estimateSuffix(Double devHours, Double qaHours) {
         List<String> parts = new ArrayList<>();
         // Papel sem estimativa (ou com 0h) fica fora do sufixo: "(DEV 10h)" em vez de "(DEV 10h / QA 0h)".
@@ -744,9 +881,14 @@ public class JiraPublishService {
         return dash > 0 ? issueKey.substring(0, dash) : issueKey;
     }
 
-    private static String findExisting(List<JsonNode> subtasks, String summary, String type) {
+    private static boolean hasKey(List<JsonNode> subtasks, String key) {
+        return subtasks != null && subtasks.stream().anyMatch(n -> key.equalsIgnoreCase(n.path("key").asText("")));
+    }
+
+    private static String findExisting(List<JsonNode> subtasks, String summary, String type, Set<String> taken) {
         if (subtasks == null) return null;
         for (JsonNode s : subtasks) {
+            if (taken.contains(s.path("key").asText(""))) continue;
             String sum = s.path("fields").path("summary").asText("");
             String typ = s.path("fields").path("issuetype").path("name").asText("");
             if (sum.trim().equalsIgnoreCase(summary.trim()) && typ.trim().equalsIgnoreCase(type.trim())) {
@@ -799,9 +941,10 @@ public class JiraPublishService {
         throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Tarefa não encontrada na sala.");
     }
 
-    /** Mesma regra do PokerService: criador, participante com entrada registrada, ou ADMIN/LEAD. */
+    /** Mesma regra do PokerService: criador, participante com entrada registrada, ADMIN, LEAD só em legacy; com off, liderança da squad por vínculo. */
     private void requireRoomParticipant(PokerRoom room, String callerId, String callerRole) {
-        if ("ADMIN".equalsIgnoreCase(callerRole) || "LEAD".equalsIgnoreCase(callerRole)) return;
+        if (leadPolicy.isPrivileged(callerRole)) return;
+        if (leadPolicy.isOff() && callerId != null && room.getTeam() != null && squadAccessService.hasLeadershipLink(callerId, room.getTeam())) return;
         if (callerId != null && callerId.equals(room.getCreatorId())) return;
         if (callerId != null && participantRepository.existsById(room.getId() + "_" + callerId)) return;
         throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Apenas participantes da sala podem publicar no Jira.");
@@ -838,6 +981,7 @@ public class JiraPublishService {
                 .parentKey(job.getParentKey()).parentSummary(job.getParentSummary()).requestedBy(job.getRequestedBy())
                 .status(job.getStatus()).errorMessage(job.getErrorMessage())
                 .createdAt(job.getCreatedAt()).updatedAt(job.getUpdatedAt()).finishedAt(job.getFinishedAt())
+                .devHours(job.getDevHours()).qaHours(job.getQaHours())
                 .steps(dtoSteps).stale(isStale(job))
                 .build();
     }

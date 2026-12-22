@@ -122,6 +122,8 @@ public class SquadPokerTemplateService {
             if (title == null) continue;
             ObjectNode o = out.addObject();
             o.put("title", title.length() > TITLE_MAX ? title.substring(0, TITLE_MAX) : title);
+            String key = trimToNull(item.path("key").asText(null));
+            if (key != null && key.length() <= 60) o.put("key", key);
             String link = trimToNull(item.path("jiraLink").asText(null));
             if (link != null) o.put("jiraLink", link);
             String type = trimToNull(item.path("type").asText(null));

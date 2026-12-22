@@ -132,7 +132,13 @@ public class PokerService {
             PokerRoom current = existing.get();
             requireRoomParticipant(current, callerId, callerRole);
             guardCreatorChange(current, room, callerId, callerRole);
-            enforceRevealControl(current, room, callerId, callerRole);
+            if (!enforceRevealControl(current, room, callerId, callerRole)) {
+                // Quem não conduz a sala não a regrava (fila, baralho, configurações, encerramento, cronômetro): voto, notas,
+                // chat e reação têm endpoint próprio. Devolve o estado do servidor, sem gravar nem avisar a sala.
+                return current;
+            }
+            room.setSessionReopenedAt(blankToNull(current.getSessionEndedAt()) != null && blankToNull(room.getSessionEndedAt()) == null
+                    ? nowUtcIso() : current.getSessionReopenedAt());
             // Quem não envia a versão (cliente antigo, MCP) mantém o comportamento anterior, última
             // gravação vence. Sem isso o Spring Data trataria a sala como nova e tentaria um INSERT.
             if (room.getVersion() == null) {
@@ -148,6 +154,8 @@ public class PokerService {
                         .withZone(java.time.ZoneOffset.UTC).format(java.time.Instant.now()));
             }
         }
+        room.setTitle(limit(room.getTitle()));
+        room.setCurrentTopic(limit(room.getCurrentTopic()));
         // saveAndFlush: a versão só é incrementada no flush, e o broadcast abaixo ainda roda dentro
         // da transação. Com save() os clientes receberiam a versão antiga e o próprio autor tomaria
         // 409 na ação seguinte.
@@ -225,6 +233,11 @@ public class PokerService {
         room.setTimer(timer);
     }
 
+    /** Título e tópico são VARCHAR(255) no banco: um título longo do Jira derrubava a gravação com 500. */
+    private static String limit(String value) {
+        return value == null || value.length() <= 255 ? value : value.substring(0, 254) + "…";
+    }
+
     private static String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value;
     }
@@ -234,12 +247,14 @@ public class PokerService {
      * revealedIssues) nem desfazer a revelação: tentar revelar dá 403 e qualquer outra divergência (cópia
      * velha da sala no navegador) é descartada, valendo o estado do servidor. Quem acabou de assumir o
      * controle (guardCreatorChange já o autorizou a virar creatorId) conta como facilitador.
+     *
+     * @return false quando quem gravou não conduz a sala (a gravação não deve valer)
      */
-    private void enforceRevealControl(PokerRoom current, PokerRoom incoming, String callerId, String callerRole) {
+    private boolean enforceRevealControl(PokerRoom current, PokerRoom incoming, String callerId, String callerRole) {
         boolean facilitator = callerId != null
                 && (canRunRound(current, callerId, callerRole) || callerId.equals(incoming.getCreatorId()));
         if (facilitator) {
-            return;
+            return true;
         }
         boolean wasRevealed = Boolean.TRUE.equals(current.getVotesRevealed());
         boolean reveals = Boolean.TRUE.equals(incoming.getVotesRevealed()) && !wasRevealed;
@@ -247,8 +262,7 @@ public class PokerService {
         if (reveals || revealsIssue) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Só o facilitador pode revelar os votos.");
         }
-        incoming.setVotesRevealed(current.getVotesRevealed());
-        incoming.setRevealedIssues(current.getRevealedIssues());
+        return false;
     }
 
     private static Set<String> textValues(JsonNode array) {
@@ -427,6 +441,11 @@ public class PokerService {
             }
         }
         String dbId = participant.getRoomId() + "_" + participant.getId();
+        if (self && !facilitatorCaller && removedRecently(dbId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "O facilitador tirou você desta sala. Tente de novo em " + REMOVED_BLOCK_MINUTES + " minutos ou fale com ele.");
+        }
+        if (!self) removed.remove(dbId); // o facilitador trouxe a pessoa de volta
         participant.setDbId(dbId);
         participant.setLastSeen(nowUtcIso());
         participantRepository.upsertParticipant(
@@ -532,11 +551,27 @@ public class PokerService {
         participantRepository.updateLastSeen(roomId + "_" + userId, nowUtcIso());
     }
 
+    /**
+     * Removidos por outra pessoa não voltam sozinhos: a própria tela do removido (ou outra aba) entrava de novo no
+     * instante seguinte. Bloqueio curto e em memória de propósito: é para a remoção valer, não para banir.
+     */
+    static final int REMOVED_BLOCK_MINUTES = 10;
+    private final Map<String, java.time.Instant> removed = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private boolean removedRecently(String dbId) {
+        java.time.Instant limit = java.time.Instant.now().minusSeconds(REMOVED_BLOCK_MINUTES * 60L);
+        removed.values().removeIf(at -> at.isBefore(limit));
+        return removed.containsKey(dbId);
+    }
+
     /** Sair da sala: o próprio usuário, ADMIN ou um facilitador (remover participante). */
     @Transactional
     public void leaveRoom(String roomId, String userId, String callerId, String callerRole) {
         requireSelfOrFacilitator(roomId, userId, callerId, callerRole);
         participantRepository.deleteByRoomIdAndId(roomId, userId);
+        if (callerId != null && !callerId.equals(userId)) {
+            removed.put(roomId + "_" + userId, java.time.Instant.now());
+        }
         publish(roomId, "PARTICIPANT_LEFT", Map.of("userId", userId));
     }
 
@@ -697,6 +732,10 @@ public class PokerService {
         if (!self && !facilitator) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Apenas o próprio usuário ou um facilitador pode remover este voto.");
         }
+        if (isAsync(room) && blankToNull(issueId) == null) {
+            // Sair de uma sala assíncrona apagava os votos da pessoa em todas as tarefas, inclusive as já reveladas.
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Informe a tarefa do voto.");
+        }
         if (!facilitator && isRevealed(room, issueId)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Os votos desta rodada já foram revelados.");
         }
@@ -744,8 +783,12 @@ public class PokerService {
                 if (!round.getRoomId().equals(existing.getRoomId())) {
                     throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Esta rodada pertence a outra sala.");
                 }
+                if (callerId == null || !canRunRound(room, callerId, callerRole)) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Só o facilitador pode alterar uma rodada já registrada.");
+                }
             });
         }
+        round.setTopic(limit(round.getTopic()));
         PokerRound saved = roundRepository.save(round);
         publish(round.getRoomId(), "ROUND_SAVED", saved);
         return saved;
