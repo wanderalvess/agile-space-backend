@@ -33,14 +33,15 @@ import java.util.concurrent.ConcurrentMap;
  * JwtAuthenticationFilter (ordem menor = mais cedo) pra rejeitar excesso sem gastar validação
  * de token.
  *
- * Os buckets por IP nunca são removidos do mapa; aceitável pra cardinalidade de IP esperada
- * de uma ferramenta interna — se isso crescer sem limite, precisa de expiração/LRU.
+ * Cada mapa tem teto ({@link #MAX_BUCKETS}): ao passar dele, é esvaziado, para uma enxurrada de IPs
+ * diferentes não consumir a memória do servidor. O servidor MCP (/mcp) conta na faixa geral.
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 5)
 public class RateLimitFilter extends OncePerRequestFilter {
 
     private static final Duration REFILL_PERIOD = Duration.ofMinutes(1);
+    static final int MAX_BUCKETS = 20_000;
     private static final String PUBLIC_INVITE_PREFIX = "/api/public/invites/";
 
     // Padrões = comportamento anterior (10/min nas rotas de entrada, 300/min geral por IP).
@@ -114,7 +115,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if (HttpMethod.OPTIONS.matches(request.getMethod())) {
             return true;
         }
-        return !request.getRequestURI().startsWith("/api/");
+        String uri = request.getRequestURI();
+        return !uri.startsWith("/api/") && !uri.startsWith("/mcp");
     }
 
     @Override
@@ -123,20 +125,20 @@ public class RateLimitFilter extends OncePerRequestFilter {
         String uri = request.getRequestURI();
         Bucket bucket;
         if (isStrictAuthPath(uri)) {
-            bucket = authBuckets.computeIfAbsent(clientIp(request), k -> newBucket(authCapacity));
+            bucket = bucketFor(authBuckets, clientIp(request), authCapacity);
         } else if (JOLT_TRANSFORM_PATH.equals(uri) && authenticatedUserId(request) == null) {
             // Execução anônima do Jolt: custa CPU, então tem balde próprio por IP, mais apertado que o geral.
-            bucket = joltBuckets.computeIfAbsent(clientIp(request), k -> newBucket(joltAnonCapacity));
+            bucket = bucketFor(joltBuckets, clientIp(request), joltAnonCapacity);
         } else if (HttpMethod.POST.matches(request.getMethod()) && uri.matches("/api/public/surveys/[^/]+/responses")) {
             // Sem login e sem identidade: só o IP limita enxurrada de respostas.
-            bucket = surveyBuckets.computeIfAbsent(clientIp(request), k -> newBucket(surveyAnonCapacity));
+            bucket = bucketFor(surveyBuckets, clientIp(request), surveyAnonCapacity);
         } else if (uri.startsWith(PUBLIC_INVITE_PREFIX)) {
-            bucket = inviteBuckets.computeIfAbsent(clientIp(request), k -> newBucket(publicInviteCapacity));
+            bucket = bucketFor(inviteBuckets, clientIp(request), publicInviteCapacity);
         } else {
             String userId = authenticatedUserId(request);
             bucket = userId != null
-                    ? userBuckets.computeIfAbsent(userId, k -> newBucket(userCapacity))
-                    : generalBuckets.computeIfAbsent(clientIp(request), k -> newBucket(generalCapacity));
+                    ? bucketFor(userBuckets, userId, userCapacity)
+                    : bucketFor(generalBuckets, clientIp(request), generalCapacity);
         }
 
         ConsumptionProbe probe = bucket.tryConsumeAndReturnRemaining(1);
@@ -170,6 +172,13 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if (uri == null) return false;
         String path = uri.length() > 1 && uri.endsWith("/") ? uri.substring(0, uri.length() - 1) : uri;
         return STRICT_AUTH_PATHS.contains(path);
+    }
+
+    static Bucket bucketFor(ConcurrentMap<String, Bucket> buckets, String key, int capacity) {
+        if (buckets.size() >= MAX_BUCKETS && !buckets.containsKey(key)) {
+            buckets.clear();
+        }
+        return buckets.computeIfAbsent(key, k -> newBucket(capacity));
     }
 
     private static Bucket newBucket(int capacity) {

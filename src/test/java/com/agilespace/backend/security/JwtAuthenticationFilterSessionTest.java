@@ -101,14 +101,15 @@ class JwtAuthenticationFilterSessionTest {
     }
 
     @Test
-    @DisplayName("Usuário sem linha no banco ou falha na consulta mantém o papel do token")
-    void unknownUserOrLookupFailureKeepsTokenRole() throws Exception {
+    @DisplayName("Conta apagada perde a sessão; falha na consulta não deixa ninguém entrar como administrador")
+    void deletedAccountIsRejectedAndLookupFailureNeverGrantsAdmin() throws Exception {
         tokenFor("u1", "MEMBER");
         when(guard.lookup("u1")).thenReturn(Optional.empty());
-        assertEquals(200, call("/api/projects", "t", null).getStatus());
+        assertEquals(401, call("/api/projects", "t", null).getStatus());
 
         when(guard.lookup("u1")).thenThrow(new RuntimeException("db fora"));
         assertEquals(200, call("/api/projects", "t", null).getStatus());
+        tokenFor("u1", "ADMIN");
         assertEquals(403, call("/api/admin/stats", "t", null).getStatus());
     }
 

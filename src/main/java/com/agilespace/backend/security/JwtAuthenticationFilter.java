@@ -124,7 +124,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (sessionGuard != null) {
             try {
                 UserSessionGuard.State state = sessionGuard.lookup(claims.get("sub").asText()).orElse(null);
-                if (state != null) {
+                if (state == null) {
+                    // Todo token é emitido para uma conta gravada: sem linha no banco, a conta foi apagada.
+                    reject(response, HttpServletResponse.SC_UNAUTHORIZED, "Sessão inválida: conta não encontrada");
+                    return;
+                }
+                {
                     if (!state.active()) {
                         reject(response, HttpServletResponse.SC_UNAUTHORIZED, "Sessão inválida: conta inativa");
                         return;
@@ -140,7 +145,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     }
                 }
             } catch (RuntimeException e) {
-                logger.warn("Não foi possível conferir o estado da conta; mantendo o papel do token", e);
+                // Sem conferir a conta, o token só vale como papel comum: um ADMIN rebaixado não pode aproveitar a falha.
+                logger.warn("Não foi possível conferir o estado da conta; seguindo sem papel de administrador", e);
+                role = "MEMBER";
             }
         }
 

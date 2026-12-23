@@ -21,6 +21,7 @@ import java.util.Map;
 public class JwtHandshakeInterceptor implements HandshakeInterceptor {
 
     private final JwtTokenUtil jwtTokenUtil;
+    private final UserSessionGuard sessionGuard;
 
     @Override
     public boolean beforeHandshake(ServerHttpRequest request, ServerHttpResponse response,
@@ -36,8 +37,17 @@ public class JwtHandshakeInterceptor implements HandshakeInterceptor {
             return false;
         }
 
-        attributes.put("userId", claims.get("sub").asText());
-        attributes.put("role", claims.hasNonNull("role") ? claims.get("role").asText() : "MEMBER");
+        // Mesma regra das rotas REST: conta apagada, inativa ou com sessão encerrada não abre canal ao vivo.
+        String userId = claims.get("sub").asText();
+        long iat = claims.hasNonNull("iat") ? claims.get("iat").asLong() : 0L;
+        if (!sessionGuard.accepts(userId, iat)) {
+            response.setStatusCode(org.springframework.http.HttpStatus.UNAUTHORIZED);
+            return false;
+        }
+        String role = sessionGuard.lookup(userId).map(UserSessionGuard.State::role).filter(r -> r != null && !r.isBlank()).orElse("MEMBER");
+
+        attributes.put("userId", userId);
+        attributes.put("role", role);
         return true;
     }
 

@@ -16,8 +16,7 @@ import java.util.concurrent.ConcurrentMap;
  * poucos segundos para não custar uma consulta por requisição; {@link #evict(String)} é chamado quando
  * o perfil é salvo, então a mudança feita pelo painel vale na hora no mesmo servidor.
  *
- * Usuário que não existe na tabela (token de outra origem) devolve vazio e o filtro mantém o que veio
- * no token — nunca bloqueia por falta de linha, só por conta explicitamente inativa.
+ * Usuário que não existe na tabela (conta apagada) devolve vazio, e o filtro recusa o token.
  */
 @Component
 public class UserSessionGuard {
@@ -57,6 +56,11 @@ public class UserSessionGuard {
         }
         cache.put(userId, new Entry(state, now));
         return Optional.ofNullable(state);
+    }
+
+    /** true se um token com este sub/iat ainda abre sessão: conta existe, está ativa e não houve logout/troca de senha depois. */
+    public boolean accepts(String userId, long issuedAt) {
+        return lookup(userId).filter(s -> s.active() && (s.tokensValidAfter() <= 0 || issuedAt >= s.tokensValidAfter())).isPresent();
     }
 
     public void evict(String userId) {
