@@ -64,7 +64,7 @@ public class LinkRequestFlowIntegrationTest {
     }
 
     private User newUser(String id, String role) {
-        return userRepository.save(User.builder().id(id).email(id + "@totvs.com.br").name("Pessoa " + id).role(role).build());
+        return userRepository.save(User.builder().id(id).email(id + "@example.com").name("Pessoa " + id).role(role).build());
     }
 
     private String json(Object... kv) throws Exception {
@@ -116,7 +116,7 @@ public class LinkRequestFlowIntegrationTest {
                 .andExpect(status().isForbidden());
         mockMvc.perform(get("/api/admin/link-requests").param("status", "PENDING").header("Authorization", token(admin)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[?(@.id=='" + requestId + "')].requester.email").value("lr-ana@totvs.com.br"));
+                .andExpect(jsonPath("$[?(@.id=='" + requestId + "')].requester.email").value("lr-ana@example.com"));
 
         // Os admins foram avisados do pedido novo
         assertEquals(1, notificationRepository.findAll().stream()
@@ -126,7 +126,7 @@ public class LinkRequestFlowIntegrationTest {
         mockMvc.perform(post("/api/admin/link-requests/" + requestId + "/approve").header("Authorization", token(admin)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("APPROVED"))
-                .andExpect(jsonPath("$.decidedBy").value("lr-admin@totvs.com.br"));
+                .andExpect(jsonPath("$.decidedBy").value("lr-admin@example.com"));
         assertEquals("lr-ana", projectMemberRoleRepository.findById(lead.getId()).orElseThrow().getUserId());
         assertEquals("acc-lider", userRepository.findById("lr-ana").orElseThrow().getJiraAccountId());
         assertTrue(auditLogRepository.findAll().stream().anyMatch(a -> "LINK_REQUEST_APPROVED".equals(a.getAction())));
@@ -337,7 +337,7 @@ public class LinkRequestFlowIntegrationTest {
                 .andExpect(jsonPath(byId(devReq) + ".kind").value("CONTRIBUTOR"))
                 .andExpect(jsonPath(byId(devReq) + ".requestedRoleName").value("Developer"))
                 .andExpect(jsonPath(byId(devReq) + ".canDecide").value(true))
-                .andExpect(jsonPath(byId(devReq) + ".requester.email").value("lr2-dev@totvs.com.br"));
+                .andExpect(jsonPath(byId(devReq) + ".requester.email").value("lr2-dev@example.com"));
         mockMvc.perform(get("/api/squads/LRSQ/link-requests").header("Authorization", token(dev))).andExpect(status().isForbidden());
         mockMvc.perform(get("/api/squads/LRSQ/link-requests").param("status", "XYZ").header("Authorization", token(am)))
                 .andExpect(status().isBadRequest());
@@ -391,7 +391,7 @@ public class LinkRequestFlowIntegrationTest {
         mockMvc.perform(post("/api/squads/LRSQ/link-requests/" + devReq + "/approve").header("Authorization", token(am)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("APPROVED"))
-                .andExpect(jsonPath("$.decidedBy").value("lr2-am@totvs.com.br"))
+                .andExpect(jsonPath("$.decidedBy").value("lr2-am@example.com"))
                 .andExpect(jsonPath("$.requestedRoleName").value("Developer"));
         ProjectMemberRole created = projectMemberRoleRepository.findByUserId("lr2-dev").stream()
                 .filter(r -> "LRSQ".equals(r.getProjectId())).findFirst().orElseThrow();

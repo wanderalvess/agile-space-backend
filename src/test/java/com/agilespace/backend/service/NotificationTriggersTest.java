@@ -84,13 +84,13 @@ class NotificationTriggersTest {
     void resolveAssigneeAmongSquadMembers() {
         when(audienceService.memberUserIdsOf(List.of("SQ"))).thenReturn(Set.of("u1", "u2", "u3"));
         when(userRepository.findActiveByIds(Set.of("u1", "u2", "u3"))).thenReturn(List.of(
-                user("u1", "Carla Dias", "carla.dias@totvs.com.br"),
-                user("u2", "João", "joao1@totvs.com.br"),
-                user("u3", "João", "joao2@totvs.com.br")));
+                user("u1", "Carla Dias", "carla.dias@example.com"),
+                user("u2", "João", "joao1@example.com"),
+                user("u3", "João", "joao2@example.com")));
 
         assertEquals("u1", triggers.resolveAssignee("carla dias", List.of(), "SQ"));
         assertEquals("u1", triggers.resolveAssignee("carla.dias", List.of(), "SQ"));
-        assertEquals("u2", triggers.resolveAssignee("joao1@totvs.com.br", List.of(), "SQ"));
+        assertEquals("u2", triggers.resolveAssignee("joao1@example.com", List.of(), "SQ"));
         assertEquals("u3", triggers.resolveAssignee("u3", List.of(), "SQ"));
         assertNull(triggers.resolveAssignee("João", List.of(), "SQ"));
         assertNull(triggers.resolveAssignee("Fulano", List.of(), "SQ"));

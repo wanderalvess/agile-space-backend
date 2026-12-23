@@ -71,12 +71,12 @@ class LeadDemotionIntegrationTest {
 
     private void user(String id, String role, boolean active) {
         jdbc.update("INSERT INTO users (id, email, name, role, is_active, is_guest, password_hash) VALUES (?, ?, ?, ?, ?, FALSE, 'hash')",
-                id, id + "@totvs.com.br", "Pessoa " + id, role, active);
+                id, id + "@example.com", "Pessoa " + id, role, active);
     }
 
     private void pmr(String id, String project, String roleKey, boolean lead, String userId) {
         jdbc.update("INSERT INTO project_member_roles (id, project_id, role_name, role_key, display_name, email, user_id, is_leadership, source) "
-                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'MANUAL')", id, project, roleKey, roleKey, "Nome " + id, userId + "@totvs.com.br", userId, lead);
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'MANUAL')", id, project, roleKey, roleKey, "Nome " + id, userId + "@example.com", userId, lead);
     }
 
     private void announcement(String id, String... roles) {
@@ -92,7 +92,7 @@ class LeadDemotionIntegrationTest {
     }
 
     private String token(String id, String role) {
-        return "Bearer " + jwtTokenUtil.generateToken(id, id + "@totvs.com.br", "Pessoa " + id, role, null, null, null);
+        return "Bearer " + jwtTokenUtil.generateToken(id, id + "@example.com", "Pessoa " + id, role, null, null, null);
     }
 
     private void runV77() throws Exception {

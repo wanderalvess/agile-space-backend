@@ -96,10 +96,10 @@ class LinkRequestControllerTest {
     @DisplayName("Admin: approve usa a linha do corpo (opcional) e identifica o admin pelo token (e-mail)")
     void adminApprove() {
         when(request.getAttribute(JwtAuthenticationFilter.ATTR_USER_ID)).thenReturn("adm");
-        when(request.getAttribute(JwtAuthenticationFilter.ATTR_USER_EMAIL)).thenReturn("adm@totvs.com.br");
+        when(request.getAttribute(JwtAuthenticationFilter.ATTR_USER_EMAIL)).thenReturn("adm@example.com");
         AdminLinkRequestDto dto = mock(AdminLinkRequestDto.class);
-        when(service.approve("lr1", "m2", "adm", "adm@totvs.com.br")).thenReturn(dto);
-        when(service.approve("lr2", null, "adm", "adm@totvs.com.br")).thenReturn(dto);
+        when(service.approve("lr1", "m2", "adm", "adm@example.com")).thenReturn(dto);
+        when(service.approve("lr2", null, "adm", "adm@example.com")).thenReturn(dto);
 
         assertSame(dto, adminController.approve("lr1", new AdminLinkRequestController.ApproveBody("m2"), request).getBody());
         assertSame(dto, adminController.approve("lr2", null, request).getBody());

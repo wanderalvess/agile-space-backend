@@ -37,7 +37,7 @@ class ConversationServiceTest {
     @InjectMocks private ConversationService service;
 
     private static User user(String id) {
-        return User.builder().id(id).name("Nome " + id).email(id + "@totvs.com.br").build();
+        return User.builder().id(id).name("Nome " + id).email(id + "@example.com").build();
     }
 
     private void squadsOf(String userId, String... squads) {

@@ -323,7 +323,7 @@ class UserServiceTest {
         void shouldManageTdnConfig() {
             UserTdnConfig config = UserTdnConfig.builder()
                     .userId("user-123")
-                    .baseUrl("tdn.totvs.com")
+                    .baseUrl("tdn.example.com")
                     .token("tdn-token")
                     .space("PRO")
                     .build();
@@ -333,7 +333,7 @@ class UserServiceTest {
 
             UserTdnConfig retrieved = service.getTdnConfig("user-123");
             assertNotNull(retrieved);
-            assertEquals("tdn.totvs.com", retrieved.getBaseUrl());
+            assertEquals("tdn.example.com", retrieved.getBaseUrl());
 
             UserTdnConfig saved = service.saveTdnConfig(config);
             assertEquals("user-123", saved.getUserId());

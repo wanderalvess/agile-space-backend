@@ -42,7 +42,7 @@ class RetireUsersSquadIdMigrationTest {
 
     private static void user(JdbcTemplate jdbc, String id, String squadId, String defaultProject) {
         jdbc.update("INSERT INTO users (id, email, name, role, is_active, is_guest, squad_id, default_project_id) "
-                + "VALUES (?, ?, ?, 'MEMBER', TRUE, FALSE, ?, ?)", id, id + "@totvs.com.br", "Pessoa " + id, squadId, defaultProject);
+                + "VALUES (?, ?, ?, 'MEMBER', TRUE, FALSE, ?, ?)", id, id + "@example.com", "Pessoa " + id, squadId, defaultProject);
     }
 
     /** Preenchido, nulo, divergente do default_project_id, só o default, vazio e com espaços/caixa diferentes. */

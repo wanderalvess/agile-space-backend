@@ -7,7 +7,7 @@ import java.io.InputStream;
 
 /**
  * Onde o conteúdo dos arquivos anexados fica guardado. Hoje é disco local (volume do Docker);
- * a interface existe para trocar por Azure Blob Storage na infra da TOTVS sem mexer no serviço.
+ * a interface existe para trocar por Azure Blob Storage na infra da empresa sem mexer no serviço.
  */
 public interface FileStorage {
 

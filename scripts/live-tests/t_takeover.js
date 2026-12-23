@@ -2,7 +2,7 @@ const WebSocket = require(process.env.WS_MODULE || 'ws');
 const fs = require('fs'), path = require('path');
 const tokens = JSON.parse(fs.readFileSync(path.join(__dirname, 'tokens.json'), 'utf8'));
 const BASE = process.env.API_BASE || 'http://localhost:8002/api';
-const T = e => tokens[e + '@totvs.com.br'].token, ID = e => tokens[e + '@totvs.com.br'].id;
+const T = e => tokens[e + '@example.com'].token, ID = e => tokens[e + '@example.com'].id;
 const api = async (m, p, who, body) => { const r = await fetch(BASE + p, { method: m, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + T(who) }, body: body ? JSON.stringify(body) : undefined }); let j = null; try { j = await r.json(); } catch (e) {} return [r.status, j]; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 (async () => {

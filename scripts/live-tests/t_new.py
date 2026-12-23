@@ -13,8 +13,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOKFILE = os.path.join(HERE, 'tokens.json')
 tokens = json.load(open(TOKFILE))
 PW = open(os.path.join(HERE, 'testpw.txt')).read().strip()
-T = lambda e: tokens[e + '@totvs.com.br']['token']
-ID = lambda e: tokens[e + '@totvs.com.br']['id']
+T = lambda e: tokens[e + '@example.com']['token']
+ID = lambda e: tokens[e + '@example.com']['id']
 ana, bruno, carla, dani, adm = 'ana.master', 'bruno.dev', 'carla.qa', 'dani.fora', 'adm.root'
 results = []
 
@@ -76,12 +76,12 @@ def claims(tok):
 
 
 def save_token(who, tok):
-    tokens[who + '@totvs.com.br']['token'] = tok
+    tokens[who + '@example.com']['token'] = tok
     json.dump(tokens, open(TOKFILE, 'w'), indent=1)
 
 
 def relogin(who):
-    s, j = req('POST', '/auth/login', body={'email': who + '@totvs.com.br', 'password': PW})
+    s, j = req('POST', '/auth/login', body={'email': who + '@example.com', 'password': PW})
     if s == 200:
         save_token(who, j['token'])
     return s, j
@@ -116,7 +116,7 @@ check('token novo vale', req('GET', '/auth/me', dani)[0] == 200)
 # ---------------- Senha: link de uso único e troca da própria senha ----------------
 print('== senha')
 # Reexecução: a Carla pode ter ficado com outra senha. Volta para a senha de teste pelo mesmo caminho do produto.
-sl, _ = req('POST', '/auth/login', body={'email': carla + '@totvs.com.br', 'password': PW})
+sl, _ = req('POST', '/auth/login', body={'email': carla + '@example.com', 'password': PW})
 if sl != 200:
     _, pre = req('POST', '/admin/users/%s/reset-password' % ID(carla), adm)
     req('POST', '/auth/reset-password', body={'token': (pre or {}).get('resetToken'), 'newPassword': PW})
@@ -130,7 +130,7 @@ token = j.get('resetToken') if isinstance(j, dict) else None
 check('o banco guarda só o hash do token (nunca o token)', token and token not in psql("select coalesce(string_agg(token_hash,','),'') from password_reset_requests") and 'tokenHash' not in json.dumps(j), '')
 s, _ = req('GET', '/auth/me', token=old_carla)
 check('gerar o link NÃO derruba a sessão de quem pediu', s == 200, s)
-s, j2 = req('POST', '/auth/login', body={'email': carla + '@totvs.com.br', 'password': PW})
+s, j2 = req('POST', '/auth/login', body={'email': carla + '@example.com', 'password': PW})
 check('a senha atual continua valendo até o link ser usado', s == 200, (s, str(j2)[:100]))
 s, j3 = req('POST', '/auth/reset-password', body={'token': token, 'newPassword': 'curta'})
 check('link com senha fraca = 400 (e o link NÃO é gasto)', s == 400, (s, str(j3)[:120]))
@@ -141,10 +141,10 @@ s, _ = req('POST', '/auth/reset-password', body={'token': token, 'newPassword': 
 check('a pessoa define a própria senha pelo link (204, rota pública)', s == 204, s)
 s, _ = req('GET', '/auth/me', token=old_carla)
 check('sessão aberta cai depois da redefinição (401)', s == 401, s)
-s, _ = req('POST', '/auth/login', body={'email': carla + '@totvs.com.br', 'password': PW})
+s, _ = req('POST', '/auth/login', body={'email': carla + '@example.com', 'password': PW})
 check('senha antiga deixa de valer (401)', s == 401, s)
 time.sleep(1.2)
-s, j4 = req('POST', '/auth/login', body={'email': carla + '@totvs.com.br', 'password': 'NovaSenha-123'})
+s, j4 = req('POST', '/auth/login', body={'email': carla + '@example.com', 'password': 'NovaSenha-123'})
 check('senha nova entra', s == 200, (s, str(j4)[:100]))
 s, _ = req('POST', '/auth/reset-password', body={'token': token, 'newPassword': 'OutraSenha-456'})
 check('o mesmo link NÃO funciona duas vezes (400)', s == 400, s)
@@ -332,7 +332,7 @@ check('poker: o facilitador limpa', s == 204, s)
 print('== homônimo')
 s, _ = req('GET', '/squads/ANATIME/members', ana)
 check('integrante real lê a squad', s == 200, s)
-hom_email = 'ana.homonima.%s@totvs.com.br' % uuid.uuid4().hex[:5]
+hom_email = 'ana.homonima.%s@example.com' % uuid.uuid4().hex[:5]
 s, jh = req('POST', '/auth/register', body={'email': hom_email, 'name': 'Ana Master', 'password': PW})
 check('cadastro do homônimo (mesmo nome da Ana, outro e-mail)', s == 200 and jh.get('token'), (s, str(jh)[:120]))
 if s == 200:

@@ -103,18 +103,18 @@ class ReviewCeremonyIntegrationTest {
 
     private void user(String id, String role, String squadId) {
         jdbc.update("INSERT INTO users (id, email, name, role, is_active, is_guest, default_project_id) VALUES (?, ?, ?, ?, TRUE, FALSE, ?)",
-                id, id + "@totvs.com.br", "Pessoa " + id, role, squadId);
+                id, id + "@example.com", "Pessoa " + id, role, squadId);
     }
 
     private void member(String userId, String project, String key, String roleName, boolean leadership) {
         jdbc.update("INSERT INTO project_member_roles (id, project_id, role_name, role_key, display_name, email, user_id, is_leadership, source) "
                 + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'MANUAL')", UUID.randomUUID().toString(), project, roleName, key, "Nome " + userId,
-                userId + "@totvs.com.br", userId, leadership);
+                userId + "@example.com", userId, leadership);
     }
 
     private String token(String id) {
         String role = "adm".equals(id) ? "ADMIN" : "MEMBER";
-        return "Bearer " + jwtTokenUtil.generateToken(id, id + "@totvs.com.br", "Pessoa " + id, role, null, null, null);
+        return "Bearer " + jwtTokenUtil.generateToken(id, id + "@example.com", "Pessoa " + id, role, null, null, null);
     }
 
     private MvcResult call(MockHttpServletRequestBuilder b, String user, String json) throws Exception {

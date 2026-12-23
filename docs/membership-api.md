@@ -420,7 +420,7 @@ Classificação de cada conta com `users.role = LEAD` (ativa ou não):
   "users": [
     {
       "userId": "uid-1",
-      "email": "ana@totvs.com.br",
+      "email": "ana@example.com",
       "name": "Ana",
       "active": true,
       "classification": "HAS_LEADERSHIP_LINK",
@@ -429,7 +429,7 @@ Classificação de cada conta com `users.role = LEAD` (ativa ou não):
       "activeApiKeys": 2,            // chaves de API ativas (não revogadas e não vencidas) do usuário
       "apiKeysNote": "2 chave(s) de API ativa(s) continuam válidas com os escopos atuais até serem renovadas ou rotacionadas; a renovação corta os escopos de liderança. Nenhuma chave foi alterada."
     },
-    { "userId": "uid-2", "email": "bia@totvs.com.br", "name": "Bia", "active": true, "classification": "NO_LEADERSHIP_LINK",
+    { "userId": "uid-2", "email": "bia@example.com", "name": "Bia", "active": true, "classification": "NO_LEADERSHIP_LINK",
       "leadershipSquads": [], "action": "KEPT_NO_LEADERSHIP_LINK", "activeApiKeys": 0, "apiKeysNote": null }
   ],
   "warnings": [
@@ -462,8 +462,8 @@ Desfaz o rebaixamento a partir de `users_role_lead_backup`. Query: `userId` (opc
   "restored": 1,
   "skipped": 1,
   "users": [
-    { "userId": "uid-1", "email": "ana@totvs.com.br", "result": "RESTORED", "reason": null },
-    { "userId": "uid-9", "email": "caio@totvs.com.br", "result": "SKIPPED", "reason": "CURRENT_ROLE_NOT_MEMBER" }
+    { "userId": "uid-1", "email": "ana@example.com", "result": "RESTORED", "reason": null },
+    { "userId": "uid-9", "email": "caio@example.com", "result": "SKIPPED", "reason": "CURRENT_ROLE_NOT_MEMBER" }
   ]
 }
 ```

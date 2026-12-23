@@ -14,23 +14,23 @@ class ProductionSecretsValidatorTest {
     @Test
     @DisplayName("Sobe com segredos fortes e domínio definido")
     void acceptsValidConfig() {
-        assertDoesNotThrow(() -> new ProductionSecretsValidator(STRONG_JWT, STRONG_AES, "totvs.com.br").validate());
+        assertDoesNotThrow(() -> new ProductionSecretsValidator(STRONG_JWT, STRONG_AES, "example.com").validate());
     }
 
     @Test
     @DisplayName("Recusa JWT secret de dev ou o antigo default do código")
     void rejectsDevJwtSecret() {
         assertThrows(IllegalStateException.class, () -> new ProductionSecretsValidator(
-                ProductionSecretsValidator.DEV_JWT_SECRET, STRONG_AES, "totvs.com.br").validate());
+                ProductionSecretsValidator.DEV_JWT_SECRET, STRONG_AES, "example.com").validate());
         assertThrows(IllegalStateException.class, () -> new ProductionSecretsValidator(
-                ProductionSecretsValidator.LEGACY_JWT_SECRET, STRONG_AES, "totvs.com.br").validate());
+                ProductionSecretsValidator.LEGACY_JWT_SECRET, STRONG_AES, "example.com").validate());
     }
 
     @Test
     @DisplayName("Recusa chave AES de dev")
     void rejectsDevEncryptionKey() {
         assertThrows(IllegalStateException.class, () -> new ProductionSecretsValidator(
-                STRONG_JWT, ProductionSecretsValidator.DEV_ENCRYPTION_KEY, "totvs.com.br").validate());
+                STRONG_JWT, ProductionSecretsValidator.DEV_ENCRYPTION_KEY, "example.com").validate());
     }
 
     @Test
@@ -44,11 +44,11 @@ class ProductionSecretsValidatorTest {
     @Test
     @DisplayName("Aceita lista de domínios e recusa entrada malformada")
     void validatesDomainList() {
-        assertDoesNotThrow(() -> new ProductionSecretsValidator(STRONG_JWT, STRONG_AES, "totvs.com.br,ext.totvs.com.br").validate());
+        assertDoesNotThrow(() -> new ProductionSecretsValidator(STRONG_JWT, STRONG_AES, "example.com,ext.example.com").validate());
         assertThrows(IllegalStateException.class,
-                () -> new ProductionSecretsValidator(STRONG_JWT, STRONG_AES, "@totvs.com.br").validate());
+                () -> new ProductionSecretsValidator(STRONG_JWT, STRONG_AES, "@example.com").validate());
         assertThrows(IllegalStateException.class,
-                () -> new ProductionSecretsValidator(STRONG_JWT, STRONG_AES, "totvs.com.br,,").validate());
+                () -> new ProductionSecretsValidator(STRONG_JWT, STRONG_AES, "example.com,,").validate());
     }
 
     @Test

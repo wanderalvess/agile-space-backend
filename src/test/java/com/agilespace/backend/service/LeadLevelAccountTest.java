@@ -51,9 +51,9 @@ class LeadLevelAccountTest {
         service = new UserService();
         ReflectionTestUtils.setField(service, "userRepository", repo);
         ReflectionTestUtils.setField(service, "auditLogRepository", audit);
-        admin = User.builder().id("a1").email("adm@totvs.com.br").name("Adm").role("ADMIN").active(true).build();
-        member = User.builder().id("m1").email("m@totvs.com.br").name("Maria").role("MEMBER").active(true).build();
-        lead = User.builder().id("l1").email("l@totvs.com.br").name("Lia").role("LEAD").active(true).build();
+        admin = User.builder().id("a1").email("adm@example.com").name("Adm").role("ADMIN").active(true).build();
+        member = User.builder().id("m1").email("m@example.com").name("Maria").role("MEMBER").active(true).build();
+        lead = User.builder().id("l1").email("l@example.com").name("Lia").role("LEAD").active(true).build();
         for (User u : new User[] {admin, member, lead}) when(repo.findById(u.getId())).thenReturn(Optional.of(u));
         when(repo.save(any(User.class))).thenAnswer(i -> i.getArgument(0));
         when(repo.countByRoleIgnoreCaseAndActiveTrue("ADMIN")).thenReturn(2L);

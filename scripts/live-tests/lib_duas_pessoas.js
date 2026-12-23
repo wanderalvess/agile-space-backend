@@ -14,7 +14,7 @@ const WebSocket = require(process.env.WS_MODULE || 'ws');
 const BASE = (process.env.API_BASE || 'http://localhost:8002/api').replace(/\/$/, '');
 const WS_BASE = process.env.WS_BASE || BASE.replace(/^http/, 'ws').replace(/\/api$/, '');
 const tokens = JSON.parse(fs.readFileSync(path.join(__dirname, 'tokens.json'), 'utf8'));
-const conta = (n) => tokens[n + '@totvs.com.br'];
+const conta = (n) => tokens[n + '@example.com'];
 const SQUAD = 'ANATIME';
 const results = [];
 

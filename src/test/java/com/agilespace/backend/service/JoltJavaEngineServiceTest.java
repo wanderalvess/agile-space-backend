@@ -71,7 +71,7 @@ class JoltJavaEngineServiceTest {
     }
 
     @Test
-    @DisplayName("Deve extrair e executar spec dentro de envelope TOTVS SmartHub")
+    @DisplayName("Deve extrair e executar spec dentro de envelope SmartHub")
     void testSmartHubEnvelopeExtraction() {
         String inputJson = """
                 {

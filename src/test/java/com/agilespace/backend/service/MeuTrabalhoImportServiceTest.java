@@ -55,7 +55,7 @@ class MeuTrabalhoImportServiceTest {
     void chaves() {
         assertEquals(List.of("DDINTEGRA-12759", "DDINTEGRA-12761", "DDINTEGRA-12762"), MeuTrabalhoImportService.chaves("DDINTEGRA-12759 / 12761 / 12762 "));
         assertEquals(List.of("DDWMISSI-1664", "DDWMISSI-1505"), MeuTrabalhoImportService.chaves("DDWMISSI-1664 / 1505"));
-        assertEquals(List.of("DVAROMNICK-2307"), MeuTrabalhoImportService.chaves("https://jiraproducao.totvs.com.br/browse/DVAROMNICK-2307"));
+        assertEquals(List.of("DVAROMNICK-2307"), MeuTrabalhoImportService.chaves("https://jiraproducao.example.com/browse/DVAROMNICK-2307"));
         assertEquals(List.of("DDPDV-1"), MeuTrabalhoImportService.chaves("ddpdv-1 encerrada 30/04"));
         assertEquals(List.of(), MeuTrabalhoImportService.chaves("Reunião de alinhamento"));
         assertEquals(List.of(), MeuTrabalhoImportService.chaves(""));

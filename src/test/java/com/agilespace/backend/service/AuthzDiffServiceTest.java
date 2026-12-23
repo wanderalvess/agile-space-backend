@@ -123,7 +123,7 @@ class AuthzDiffServiceTest {
 
         assertEquals(7, rows.size());
         assertTrue(rows.stream().allMatch(r -> "LOSS".equals(r.direction())));
-        assertTrue(rows.stream().anyMatch(r -> "roster".equals(r.userId()) && "roster@totvs.com.br".equals(r.email())
+        assertTrue(rows.stream().anyMatch(r -> "roster".equals(r.userId()) && "roster@example.com".equals(r.email())
                 && "SQ1".equals(r.squad()) && "matchesSquad".equals(r.check()) && "ONLY_ROSTER".equals(r.reason())));
     }
 

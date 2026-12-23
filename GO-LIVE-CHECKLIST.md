@@ -51,7 +51,7 @@ Mesma bateria da seção 1, de fora, contra o código que estava na VM (backend 
 | ✅ | WebSocket `/ws/poker/*` sem token | 401 |
 | ✅ | Rate limit de auth com `X-Forwarded-For` diferente a cada tentativa | 429 a partir da 11ª |
 | ✅ | Portas: 5432, 8002 e 9002 só em `127.0.0.1`; públicas só 22/80/443 | ok |
-| ✅ | `ALLOWED_EMAIL_DOMAIN=totvs.com.br,ext.totvs.com.br`, perfil `prod` | ok |
+| ✅ | `ALLOWED_EMAIL_DOMAIN=example.com,ext.example.com`, perfil `prod` | ok |
 | ✅ | Containers saudáveis; backend 436 MB de 1 GB, sem erro nos logs de 24 h | ok |
 | ⬜ | Backup agendado | segue sem cron; último dump manual de 10/10 |
 
@@ -92,7 +92,7 @@ Feito no navegador, com a sessão ADMIN, criando só dados de teste ("SMOKE TEST
 ### Bugs e pontos encontrados
 
 1. 🟡 **Chamada inútil com 400 no chat de conhecimento** (`/knowledge`). A landing gera um slug local de 10 caracteres (`crypto.randomUUID().slice(0, 10)`, [knowledge/chat/page.tsx:11](../agile-space-frontend/src/app/knowledge/chat/page.tsx)) e a página chama `GET /api/knowledge/conversations/{id}`, que exige UUID, então sempre dá `400`. **Não quebra o chat**: o erro cai num `catch`, a sessão abre vazia e a conversa é criada no backend (com UUID real) no primeiro envio. Corrigido no frontend (commitado): não busca quando o id não é UUID. **Deploy feito na VM em 2026-10-06 (frontend `1cdf8b7`) e verificado no navegador: `/knowledge` abre sem chamar `/conversations/{id}` e sem erro 4xx.** O envio de mensagem com IA segue não testado (sem chave de IA na VM). Não verificado em produção; o chat de IA também não foi exercitado (sem chave de IA na VM).
-2. 🟠 **Jira acessível da VM?** A sincronização exige domínio Jira e token (PAT). Se o Jira da TOTVS for interno ou atrás de VPN, esta VM na internet pública **não alcança**. Não testado (sem credenciais). Confirmar antes de produção.
+2. 🟠 **Jira acessível da VM?** A sincronização exige domínio Jira e token (PAT). Se o Jira da empresa for interno ou atrás de VPN, esta VM na internet pública **não alcança**. Não testado (sem credenciais). Confirmar antes de produção.
 3. 🟡 **404 recorrentes no console**: `/api/users/{id}/jira-config` e `/tdn-config` devolvem 404 quando o usuário não configurou. Funciona, mas polui o console e os logs. Melhor devolver 200 vazio ou 204. **Corrigido em 2026-10-15: responde 204 quando não há configuração (backend `86b81d7`, frontend `94ce316`), em homologação.**
 4. 🟡 **Requisições com id vazio** ao abrir o painel: `GET /api/squads//rollup`, `/issues`, `/members` (404) disparam antes de o squad ser resolvido. Inofensivo, mas indica carga antes da hora.
 5. 🟡 **`GET /api/squads/DDWMISSI` e `/rollup` retornam 404** no squad novo sem Jira conectado. Esperado sem sincronização, mas as telas de squad ficam vazias; confirmar com o Jira conectado.
@@ -114,7 +114,7 @@ Feito no navegador, com a sessão ADMIN, criando só dados de teste ("SMOKE TEST
 | ✅ | Cadastro é 100% local (sem chamada ao Jira) | confirmado no código (`AuthService.register`) |
 | ✅ | Pós-login volta ao `/invite/<token>`; `/invite/` está liberada do onboarding obrigatório | 11 testes unitários passam (`auth-routing.test.ts`), incluindo "cadastro com returnUrl" |
 
-**Não executado (precisa de pessoa/conta nova):** a tela `/onboarding` (só aparece para quem não tem equipe) e o cadastro real de alguém convidado. O que se viu: a regra de e-mail `@totvs.com.br` vale para quem for convidado a se cadastrar.
+**Não executado (precisa de pessoa/conta nova):** a tela `/onboarding` (só aparece para quem não tem equipe) e o cadastro real de alguém convidado. O que se viu: a regra de e-mail `@example.com` vale para quem for convidado a se cadastrar.
 
 Achados do fluxo:
 - ℹ️ `GET /api/squads/{id}/invites` ("listPending") devolve também convites já aceitos (`status: ACCEPTED`), mas o roster **já filtra `PENDING`** no frontend (`squad/roster/page.tsx`). Sem impacto na tela; só o nome do método engana. Não corrigido de propósito: mudar o contrato da API não traz ganho.
@@ -129,7 +129,7 @@ Não coberto: Showcase (criação), Brainstorming pela interface, sprint-planner
 
 ## 3. Testes manuais — 🔒 ainda pendentes (precisam de conta de teste ou de outra pessoa)
 
-- ⬜ Cadastro com e-mail `@totvs.com.br` funciona e entra.
+- ⬜ Cadastro com e-mail `@example.com` funciona e entra.
 - ⬜ Cadastro com `@gmail.com` novo é recusado (esperado 403 "Cadastro restrito...").
 - ⬜ Logout e login de novo; token expirado volta ao login.
 - ⬜ `/admin` barra usuário comum (só o lado ADMIN foi visto).
@@ -145,12 +145,12 @@ Não coberto: Showcase (criação), Brainstorming pela interface, sprint-planner
 
 ## 4. Bloqueadores de produção
 
-- ⬜ **Login real.** SSO da TOTVS pendente (protocolo, discovery URL, client id; o secret vai direto no `.env` da VM). Hoje o login é e-mail e senha.
-- ⬜ **Verificação de e-mail no cadastro.** Hoje basta digitar um endereço `@totvs.com.br`: o sistema checa só o texto, não confirma que a pessoa é dona dele. Resolver com SSO, convite ou confirmação por e-mail.
+- ⬜ **Login real.** SSO da empresa pendente (protocolo, discovery URL, client id; o secret vai direto no `.env` da VM). Hoje o login é e-mail e senha.
+- ⬜ **Verificação de e-mail no cadastro.** Hoje basta digitar um endereço `@example.com`: o sistema checa só o texto, não confirma que a pessoa é dona dele. Resolver com SSO, convite ou confirmação por e-mail.
 - ⬜ **Backup com restauração testada.** `scripts/backup-db.sh` no cron (banco e anexos dos cards, volume `agile-space-uploads`), cópia para fora da VM (ex.: Object Storage), e um teste de restore em banco descartável. Backup nunca restaurado não conta.
 - ⬜ **Banco limpo e segredos novos antes do primeiro dado real.** Os segredos atuais foram usados na homologação. Atenção: `APP_ENCRYPTION_SECRET` cifra os tokens do Jira; trocar depois de existir dado real os deixa ilegíveis. Limpeza completa: `docker compose down -v` (**apaga tudo, irreversível**).
-- ⚠️ **Onde hospedar.** A VM está na conta pessoal Oracle e no domínio pessoal. Para dados da TOTVS, decidir com o time se fica aqui ou em conta/infra da empresa (LGPD, segurança da informação, propriedade).
-- ⚠️ **`ALLOWED_EMAIL_DOMAIN`** em produção deve ser `totvs.com.br` (hoje na homologação também; confirmar no `.env`).
+- ⚠️ **Onde hospedar.** A VM está na conta pessoal Oracle e no domínio pessoal. Para dados da empresa, decidir com o time se fica aqui ou em conta/infra da empresa (LGPD, segurança da informação, propriedade).
+- ⚠️ **`ALLOWED_EMAIL_DOMAIN`** em produção deve ser `example.com` (hoje na homologação também; confirmar no `.env`).
 - ⬜ **Restringir SSH** ao IP do time ou VPN (Security List) e colocar passphrase na chave privada.
 
 ## 5. Operação
@@ -171,7 +171,7 @@ Não coberto: Showcase (criação), Brainstorming pela interface, sprint-planner
 1. Decidir hospedagem (item ⚠️ acima), porque pode mudar o resto.
 2. Fechar a seção 3 (testes manuais).
 3. Backup com restauração testada.
-4. SSO da TOTVS (ou convite/confirmação de e-mail).
-5. Banco limpo, segredos novos, `ALLOWED_EMAIL_DOMAIN=totvs.com.br`.
+4. SSO da empresa (ou convite/confirmação de e-mail).
+5. Banco limpo, segredos novos, `ALLOWED_EMAIL_DOMAIN=example.com`.
 6. Restringir SSH, monitor externo, runbook de deploy.
 7. Cutover do domínio.

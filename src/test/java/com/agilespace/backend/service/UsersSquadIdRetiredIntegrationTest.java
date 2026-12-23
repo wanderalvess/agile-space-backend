@@ -72,11 +72,11 @@ class UsersSquadIdRetiredIntegrationTest {
     // ---------- fixtures ----------
 
     private String token(String id) {
-        return "Bearer " + jwtTokenUtil.generateToken(id, id + "@totvs.com.br", "Pessoa " + id, "MEMBER", null, null, null);
+        return "Bearer " + jwtTokenUtil.generateToken(id, id + "@example.com", "Pessoa " + id, "MEMBER", null, null, null);
     }
 
     private User user(String id, String defaultProject, boolean withPassword) {
-        return userRepository.save(User.builder().id(id).email(id + "@totvs.com.br").name("Pessoa " + id).role("MEMBER").active(true)
+        return userRepository.save(User.builder().id(id).email(id + "@example.com").name("Pessoa " + id).role("MEMBER").active(true)
                 .passwordHash(withPassword ? PasswordUtil.hashPassword(PASSWORD) : null).defaultProjectId(defaultProject).build());
     }
 
@@ -117,25 +117,25 @@ class UsersSquadIdRetiredIntegrationTest {
     @Test
     void registro_naoGravaSquadId_masGravaAPreferencia() throws Exception {
         project("SQ1");
-        pmr("r-ana", "SQ1", "DEVELOPER", "Developer", "ana@totvs.com.br", null);
+        pmr("r-ana", "SQ1", "DEVELOPER", "Developer", "ana@example.com", null);
 
         JsonNode session = send(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"email\":\"ana@totvs.com.br\",\"name\":\"Ana\",\"password\":\"" + PASSWORD + "\"}"));
+                .content("{\"email\":\"ana@example.com\",\"name\":\"Ana\",\"password\":\"" + PASSWORD + "\"}"));
 
         assertEquals("SQ1", session.get("activeProjectId").asText());
-        assertEquals("SQ1", jdbc.queryForObject("SELECT default_project_id FROM users WHERE email = 'ana@totvs.com.br'", String.class));
+        assertEquals("SQ1", jdbc.queryForObject("SELECT default_project_id FROM users WHERE email = 'ana@example.com'", String.class));
     }
 
     @Test
     void registroDeContaFantasma_naoToca_aColunaAntiga() throws Exception {
         project("SQ1");
-        pmr("r-bia", "SQ1", "QA", "QA", "bia@totvs.com.br", null);
+        pmr("r-bia", "SQ1", "QA", "QA", "bia@example.com", null);
         // Conta pré-provisionada pelo sync do Jira, sem squad.
         jdbc.update("INSERT INTO users (id, email, name, role, auth_provider, is_active, is_guest) "
-                + "VALUES ('bia', 'bia@totvs.com.br', 'Bia', 'MEMBER', 'LOCAL', true, false)");
+                + "VALUES ('bia', 'bia@example.com', 'Bia', 'MEMBER', 'LOCAL', true, false)");
 
         send(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"email\":\"bia@totvs.com.br\",\"name\":\"Bia\",\"password\":\"" + PASSWORD + "\"}"));
+                .content("{\"email\":\"bia@example.com\",\"name\":\"Bia\",\"password\":\"" + PASSWORD + "\"}"));
 
         assertEquals("SQ1", defaultProjectColumn("bia"), "só a preferência é completada");
     }
@@ -144,10 +144,10 @@ class UsersSquadIdRetiredIntegrationTest {
     void login_preencheAPreferenciaPeloVinculo_semGravarSquadId() throws Exception {
         project("SQ1");
         user("carla", null, true);
-        pmr("r-carla", "SQ1", "DEVELOPER", "Developer", "carla@totvs.com.br", null);
+        pmr("r-carla", "SQ1", "DEVELOPER", "Developer", "carla@example.com", null);
 
         JsonNode session = send(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"email\":\"carla@totvs.com.br\",\"password\":\"" + PASSWORD + "\"}"));
+                .content("{\"email\":\"carla@example.com\",\"password\":\"" + PASSWORD + "\"}"));
 
         assertEquals("SQ1", session.get("activeProjectId").asText());
         assertEquals("SQ1", defaultProjectColumn("carla"));
@@ -157,10 +157,10 @@ class UsersSquadIdRetiredIntegrationTest {
     void login_fallbackDoRoster_gravaSoAPreferencia_eNaoDaAcesso() throws Exception {
         user("davi", null, true);
         jdbc.update("INSERT INTO squad_members (db_id, squad_id, jira_account_id, display_name, email, role) "
-                + "VALUES ('ROSTERSQ_davi', 'ROSTERSQ', 'jira-davi', 'Davi', 'davi@totvs.com.br', 'Developer')");
+                + "VALUES ('ROSTERSQ_davi', 'ROSTERSQ', 'jira-davi', 'Davi', 'davi@example.com', 'Developer')");
 
         JsonNode session = send(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"email\":\"davi@totvs.com.br\",\"password\":\"" + PASSWORD + "\"}"));
+                .content("{\"email\":\"davi@example.com\",\"password\":\"" + PASSWORD + "\"}"));
 
         assertEquals("ROSTERSQ", defaultProjectColumn("davi"), "preferência vinda do roster, como antes");
         assertTrue(session.get("accessibleProjects").isEmpty(), "sem linha em project_member_roles não há vínculo");
@@ -174,8 +174,8 @@ class UsersSquadIdRetiredIntegrationTest {
         project("SQ1");
         project("SQ2");
         user("eva", "SQ1", false);
-        pmr("r-eva1", "SQ1", "DEVELOPER", "Developer", "eva@totvs.com.br", null);
-        pmr("r-eva2", "SQ2", "QA", "QA", "eva@totvs.com.br", null);
+        pmr("r-eva1", "SQ1", "DEVELOPER", "Developer", "eva@example.com", null);
+        pmr("r-eva2", "SQ2", "QA", "QA", "eva@example.com", null);
 
         JsonNode session = send(post("/api/auth/switch-project").param("projectId", "SQ2").header("Authorization", token("eva")));
 
@@ -187,9 +187,9 @@ class UsersSquadIdRetiredIntegrationTest {
     void souEu_ligaPeloVinculo_semSquadIdNemClaimedByUid() throws Exception {
         project("SQ1");
         user("fabio", null, false);
-        pmr("r-fabio", "SQ1", "DEVELOPER", "Developer", "fabio@totvs.com.br", null);
+        pmr("r-fabio", "SQ1", "DEVELOPER", "Developer", "fabio@example.com", null);
         jdbc.update("INSERT INTO squad_members (db_id, squad_id, jira_account_id, display_name, email, role) "
-                + "VALUES ('SQ1_fabio', 'SQ1', 'jira-fabio', 'Pessoa fabio', 'fabio@totvs.com.br', 'Developer')");
+                + "VALUES ('SQ1_fabio', 'SQ1', 'jira-fabio', 'Pessoa fabio', 'fabio@example.com', 'Developer')");
 
         JsonNode session = send(post("/api/onboarding/claim/r-fabio").header("Authorization", token("fabio")));
 
@@ -218,7 +218,7 @@ class UsersSquadIdRetiredIntegrationTest {
     void removerDoRoster_naoRegravaAContaDeQuemSai() {
         user("hugo", "PROJ1", false);
         jdbc.update("UPDATE users SET jira_account_id = 'jira-hugo' WHERE id = 'hugo'");
-        squadService.saveMember("PROJ1", "jira-hugo", SquadMember.builder().displayName("Hugo").email("hugo@totvs.com.br").build());
+        squadService.saveMember("PROJ1", "jira-hugo", SquadMember.builder().displayName("Hugo").email("hugo@example.com").build());
         assertEquals("PROJ1", defaultProjectColumn("hugo"), "salvar membro não mexe na conta");
 
         squadService.deleteMember("PROJ1", "jira-hugo");
@@ -232,7 +232,7 @@ class UsersSquadIdRetiredIntegrationTest {
         user("iris", null, false);
         jdbc.update("UPDATE users SET jira_account_id = 'jira-iris' WHERE id = 'iris'");
 
-        squadService.saveMember("SQX", "jira-iris", SquadMember.builder().displayName("Íris").email("iris@totvs.com.br").build());
+        squadService.saveMember("SQX", "jira-iris", SquadMember.builder().displayName("Íris").email("iris@example.com").build());
 
         squadService.deleteMember("SQX", "jira-iris");
     }
@@ -244,8 +244,8 @@ class UsersSquadIdRetiredIntegrationTest {
         project("SQ1");
         project("SQ2");
         user("joao", "SQ1", false);
-        pmr("r-joao1", "SQ1", "DEVELOPER", "Developer", "joao@totvs.com.br", null);
-        pmr("r-joao2", "SQ2", "QA", "QA", "joao@totvs.com.br", null);
+        pmr("r-joao1", "SQ1", "DEVELOPER", "Developer", "joao@example.com", null);
+        pmr("r-joao2", "SQ2", "QA", "QA", "joao@example.com", null);
 
         // Cliente antigo: manda squadId de uma squad COM vínculo (SQ2) e outra SEM vínculo; nada de 400/403, nada muda.
         for (String squad : List.of("SQ2", "SQ-QUALQUER")) {
@@ -264,7 +264,7 @@ class UsersSquadIdRetiredIntegrationTest {
     void perfil_squadIdVemDoVinculo_naoDaPreferenciaSolta_eFicaAusenteSemVinculo() throws Exception {
         project("SQ1");
         user("kelly", "SQUAD-SOLTA", false);
-        pmr("r-kelly", "SQ1", "DEVELOPER", "Developer", "kelly@totvs.com.br", null);
+        pmr("r-kelly", "SQ1", "DEVELOPER", "Developer", "kelly@example.com", null);
         user("leo", "SQUAD-SOLTA", false);
 
         assertEquals("SQ1", send(get("/api/users/kelly").header("Authorization", token("kelly"))).get("squadId").asText());

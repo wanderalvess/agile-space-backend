@@ -360,12 +360,12 @@ public class SquadControllerTest {
     public void testBatchUpsertMembers_rosterMember_succeeds() {
         User caller = new User();
         caller.setId("user-1");
-        caller.setEmail("wanderson@totvs.com.br");
+        caller.setEmail("wanderson@example.com");
         caller.setDefaultProjectId("sq-other");
         when(userRepository.findById("user-1")).thenReturn(Optional.of(caller));
 
         com.agilespace.backend.domain.SquadMember member = new com.agilespace.backend.domain.SquadMember();
-        member.setEmail("wanderson@totvs.com.br");
+        member.setEmail("wanderson@example.com");
         when(service.getMembers("DDWMISSI")).thenReturn(java.util.List.of(member));
 
         java.util.List<com.agilespace.backend.domain.SquadMember> toUpsert = java.util.List.of(member);

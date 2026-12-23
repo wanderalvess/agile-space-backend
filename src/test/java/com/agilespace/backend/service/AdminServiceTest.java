@@ -86,12 +86,12 @@ class AdminServiceTest {
         void shouldLogActionWithAuditDetails() {
             when(auditLogRepository.save(any(AuditLog.class))).thenAnswer(i -> i.getArgument(0));
 
-            AuditLog saved = service.logAction("PROMOTE_USER", "admin@totvs.com", "Usuário promovido a ADMIN");
+            AuditLog saved = service.logAction("PROMOTE_USER", "admin@example.com", "Usuário promovido a ADMIN");
 
             assertNotNull(saved.getId());
             assertNotNull(saved.getCreatedAt());
             assertEquals("PROMOTE_USER", saved.getAction());
-            assertEquals("admin@totvs.com", saved.getPerformedBy());
+            assertEquals("admin@example.com", saved.getPerformedBy());
             verify(auditLogRepository).save(any(AuditLog.class));
         }
 

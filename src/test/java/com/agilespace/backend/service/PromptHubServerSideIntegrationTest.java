@@ -61,12 +61,12 @@ class PromptHubServerSideIntegrationTest {
 
     private void user(String id, String role) {
         jdbc.update("INSERT INTO users (id, email, name, role, is_active, is_guest, password_hash) VALUES (?, ?, ?, ?, TRUE, FALSE, 'hash')",
-                id, id + "@totvs.com.br", "Pessoa " + id, role);
+                id, id + "@example.com", "Pessoa " + id, role);
     }
 
     private String token(String id) {
         String role = "adm".equals(id) ? "ADMIN" : "MEMBER";
-        return "Bearer " + jwt.generateToken(id, id + "@totvs.com.br", "Pessoa " + id, role, null, null, null);
+        return "Bearer " + jwt.generateToken(id, id + "@example.com", "Pessoa " + id, role, null, null, null);
     }
 
     private JsonNode call(MockHttpServletRequestBuilder b, String as, int expected) throws Exception {

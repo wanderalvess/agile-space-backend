@@ -45,12 +45,12 @@ def user(email, name):
     json.dump(cache, open(CACHE, 'w'))
     return j['token'], j['id']
 
-ana, ana_id = user('ana.master@totvs.com.br', 'Ana Master')
-bruno, bruno_id = user('bruno.dev@totvs.com.br', 'Bruno Dev')
-carla, carla_id = user('carla.qa@totvs.com.br', 'Carla QA')
-dani, dani_id = user('dani.fora@totvs.com.br', 'Dani Fora')
-adm, adm_id = user('adm.root@totvs.com.br', 'Adm Root')
-psql("update users set role='ADMIN' where email='adm.root@totvs.com.br'")
+ana, ana_id = user('ana.master@example.com', 'Ana Master')
+bruno, bruno_id = user('bruno.dev@example.com', 'Bruno Dev')
+carla, carla_id = user('carla.qa@example.com', 'Carla QA')
+dani, dani_id = user('dani.fora@example.com', 'Dani Fora')
+adm, adm_id = user('adm.root@example.com', 'Adm Root')
+psql("update users set role='ADMIN' where email='adm.root@example.com'")
 s, j = req('GET', '/auth/me', adm)
 check('admin com role ADMIN no servidor (relido do banco)', isinstance(j, dict) and j.get('role') == 'ADMIN', (s, j))
 
@@ -68,7 +68,7 @@ check('admin fundador entra com liderança (AGILE_MASTER)', mem and mem[0].get('
 # Ana vira AM via roster de outra equipe (como se viesse do Jira)
 psql("delete from project_member_roles where project_id='ADMTIME' and role_key='AGILE_MASTER'")
 psql("insert into project_member_roles (id, project_id, role_name, role_key, display_name, email, user_id, is_leadership, created_at, updated_at) "
-     "values (gen_random_uuid()::text, 'ADMTIME', 'Agile Master', 'AGILE_MASTER', 'Ana Master', 'ana.master@totvs.com.br', '%s', true, now(), now())" % ana_id)
+     "values (gen_random_uuid()::text, 'ADMTIME', 'Agile Master', 'AGILE_MASTER', 'Ana Master', 'ana.master@example.com', '%s', true, now(), now())" % ana_id)
 s, j = req('POST', '/projects', ana, {'id': 'ANATIME', 'name': 'Time da Ana'})
 check('AM (por roster) cria equipe', s in (200, 409), (s, str(j)[:200]))
 s, j = req('GET', '/projects/ANATIME', ana)
@@ -79,7 +79,7 @@ check('join com papel de liderança é recusado', s in (400, 403), (s, j))
 # desde 72fdba6 o join só aceita quem consta no roster (e-mail numa linha ainda sem conta), como viria do Jira
 s, j = req('POST', '/projects/ANATIME/join?roleName=Developer', bruno)
 check('join de quem NÃO consta no roster é recusado (403)', s == 403, (s, str(j)[:200]))
-for email, nome, papel, chave in (('bruno.dev@totvs.com.br', 'Bruno Dev', 'Developer', 'DEVELOPER'), ('carla.qa@totvs.com.br', 'Carla QA', 'QA', 'QA')):
+for email, nome, papel, chave in (('bruno.dev@example.com', 'Bruno Dev', 'Developer', 'DEVELOPER'), ('carla.qa@example.com', 'Carla QA', 'QA', 'QA')):
     psql("insert into project_member_roles (id, project_id, role_name, role_key, display_name, email, user_id, is_leadership, created_at, updated_at) "
          "values (gen_random_uuid()::text, 'ANATIME', '%s', '%s', '%s', '%s', null, false, now(), now())" % (papel, chave, nome, email))
 s, j = req('POST', '/projects/ANATIME/join?roleName=Developer', bruno)

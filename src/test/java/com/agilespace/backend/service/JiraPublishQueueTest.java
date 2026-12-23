@@ -204,12 +204,12 @@ class JiraPublishQueueTest {
         room.setTitle("Refinamento de outubro");
         when(roomRepository.findAllById(any())).thenReturn(List.of(room));
         UserJiraConfig cfg = new UserJiraConfig();
-        cfg.setDomain("jiraproducao.totvs.com.br");
+        cfg.setDomain("jiraproducao.example.com");
         when(userJiraConfigRepository.findById("user-1")).thenReturn(Optional.of(cfg));
 
         JiraPublishDtos.SquadQueue q = service.listForSquad("DDWMISSI", "user-1", "USER");
 
-        assertEquals("jiraproducao.totvs.com.br", q.getJiraDomain());
+        assertEquals("jiraproducao.example.com", q.getJiraDomain());
         assertEquals(1, q.getJobs().size());
         assertEquals("Wanderson", q.getJobs().get(0).getRequestedByName());
         assertEquals("Refinamento de outubro", q.getJobs().get(0).getRoomTitle());

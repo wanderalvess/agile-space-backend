@@ -67,12 +67,12 @@ class FusaoParesJiraTest {
 
     private void seedRealCase() {
         db.add(row("JIRAUSER97280", "bruna de brito alves_", null, 6.0, null, null, null));
-        db.add(row("bruna.balves", "bruna de brito alves_", "bruna.balves@totvs.com.br", 8.0, "Developer", "361ca1be-uid", null));
+        db.add(row("bruna.balves", "bruna de brito alves_", "bruna.balves@example.com", 8.0, "Developer", "361ca1be-uid", null));
         db.add(row("JIRAUSER111710", "Nathan Caldas", null, 6.0, null, null, null));
-        db.add(row("nathan.caldas", "Nathan Caldas", "nathan.caldas@ext.totvs.com.br", 8.0, "QA", "uid-nathan", null));
+        db.add(row("nathan.caldas", "Nathan Caldas", "nathan.caldas@ext.example.com", 8.0, "QA", "uid-nathan", null));
         db.add(row("JIRAUSER98908", "Wanderson Alves", null, 6.0, null, null, null));
-        db.add(row("wanderson.alves", "Wanderson Alves", "wanderson.alves@totvs.com.br", 8.0, "Developer", "uid-wan", null));
-        db.add(row("taiza.araujo", "Taiza Araujo", "taiza.araujo@totvs.com.br", 8.0, "Developer", null, null));
+        db.add(row("wanderson.alves", "Wanderson Alves", "wanderson.alves@example.com", 8.0, "Developer", "uid-wan", null));
+        db.add(row("taiza.araujo", "Taiza Araujo", "taiza.araujo@example.com", 8.0, "Developer", null, null));
     }
 
     @Test
@@ -148,7 +148,7 @@ class FusaoParesJiraTest {
 
         SquadMember bruna = db.stream().filter(m -> m.getJiraAccountId().equals("bruna.balves")).findFirst().orElseThrow();
         assertEquals("361ca1be-uid", bruna.getClaimedByUid());
-        assertEquals("bruna.balves@totvs.com.br", bruna.getEmail());
+        assertEquals("bruna.balves@example.com", bruna.getEmail());
         assertEquals("Developer", bruna.getRole());
         assertEquals(8.0, bruna.getCapacityHoursPerDay());
 
@@ -204,9 +204,9 @@ class FusaoParesJiraTest {
         List<ProjectMemberRole> in = List.of(
                 pm("Projeto Mississauga - Winthor", "Projeto Mississauga - Winthor", null, false),
                 pm("DDWMISSI", "DDWMISSI", null, false),
-                pm("engenharia.vd", "Engenharia VD", "engenharia.vd@totvs.com.br", false),
-                pm("taiza.araujo", "Taiza Araujo", "taiza.araujo@totvs.com.br", false),
-                pm("rodrigo.engenharia", "Rodrigo Engenharia", "rodrigo.engenharia@totvs.com.br", false),
+                pm("engenharia.vd", "Engenharia VD", "engenharia.vd@example.com", false),
+                pm("taiza.araujo", "Taiza Araujo", "taiza.araujo@example.com", false),
+                pm("rodrigo.engenharia", "Rodrigo Engenharia", "rodrigo.engenharia@example.com", false),
                 pm("sem.email", "Pessoa Sem Email", null, false));
         List<ProjectMemberRole> out = JiraProfieldsService.dropNonPeople(in, "DDWMISSI", "Projeto Mississauga - Winthor");
         assertEquals(List.of("taiza.araujo", "rodrigo.engenharia", "sem.email"), out.stream().map(ProjectMemberRole::getJiraAccountId).toList());
@@ -229,7 +229,7 @@ class FusaoParesJiraTest {
         assertTrue(semSelf);
         assertTrue(usuario);
         assertFalse(app);
-        assertTrue(JiraAdminService.looksLikeSharedMailbox("engenharia.vd@totvs.com.br", null));
-        assertFalse(JiraAdminService.looksLikeSharedMailbox("bruna.balves@totvs.com.br", "bruna.balves"));
+        assertTrue(JiraAdminService.looksLikeSharedMailbox("engenharia.vd@example.com", null));
+        assertFalse(JiraAdminService.looksLikeSharedMailbox("bruna.balves@example.com", "bruna.balves"));
     }
 }

@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * API pública de leitura de estimativas do Scrum Poker, autenticada por API key
  * (mesmo padrão do KnowledgeApiV1Controller/PromptHubApiV1Controller) — pensada
- * pra consumo externo (ex: Lynn/TOTVS perguntando "quanto foi estimado pra tarefas
+ * pra consumo externo (ex: Lynn perguntando "quanto foi estimado pra tarefas
  * do projeto X"). Sem campo estruturado de squad/projeto no Poker — busca é textual
  * sobre topic/note (ver PokerRoundRepository.searchByTopicOrNote). Escopo por
  * chave (ApiKeyAccess) — fase 3 do plano de API key com escopo, mesmo escopo

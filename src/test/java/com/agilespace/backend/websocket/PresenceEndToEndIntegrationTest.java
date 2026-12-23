@@ -59,7 +59,7 @@ class PresenceEndToEndIntegrationTest {
     @Autowired private PresenceRegistry registry;
 
     private String token(String userId) {
-        return jwt.generateToken(userId, userId + "@totvs.com.br", "Pessoa " + userId, "ADMIN", null, null, null);
+        return jwt.generateToken(userId, userId + "@example.com", "Pessoa " + userId, "ADMIN", null, null, null);
     }
 
     /** Cliente WebSocket que guarda tudo o que o servidor manda. */

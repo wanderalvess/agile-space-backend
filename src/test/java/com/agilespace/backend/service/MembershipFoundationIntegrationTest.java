@@ -102,7 +102,7 @@ class MembershipFoundationIntegrationTest {
     }
 
     private String token(String id, String role) {
-        return "Bearer " + jwtTokenUtil.generateToken(id, id + "@totvs.com.br", "Pessoa " + id, role, null, null, null);
+        return "Bearer " + jwtTokenUtil.generateToken(id, id + "@example.com", "Pessoa " + id, role, null, null, null);
     }
 
     // ---------- V75 ----------
@@ -427,11 +427,11 @@ class MembershipFoundationIntegrationTest {
 
     @Test
     void endpointDoRelatorioSoParaAdmin() throws Exception {
-        user("rp-admin", "rp-admin@totvs.com.br", "ADMIN", true, null, null, null, true);
-        user("rp-comum", "rp-comum@totvs.com.br", "MEMBER", true, null, null, null, true);
-        user("rp-lider", "rp-lider@totvs.com.br", "LEAD", true, null, null, null, true);
+        user("rp-admin", "rp-admin@example.com", "ADMIN", true, null, null, null, true);
+        user("rp-comum", "rp-comum@example.com", "MEMBER", true, null, null, null, true);
+        user("rp-lider", "rp-lider@example.com", "LEAD", true, null, null, null, true);
         project("RP_OK", "T1");
-        pmr("m-x", "RP_OK", "AGILE_MASTER", true, "rp-comum@totvs.com.br", null, "rp-comum", null);
+        pmr("m-x", "RP_OK", "AGILE_MASTER", true, "rp-comum@example.com", null, "rp-comum", null);
 
         mockMvc.perform(get("/api/admin/membership/report")).andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/admin/membership/report").header("Authorization", token("rp-comum", "MEMBER"))).andExpect(status().isForbidden());

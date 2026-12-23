@@ -39,9 +39,9 @@ class UserAdminManagementTest {
         service = new UserService();
         ReflectionTestUtils.setField(service, "userRepository", repo);
         ReflectionTestUtils.setField(service, "auditLogRepository", audit);
-        admin = User.builder().id("a1").email("adm@totvs.com.br").name("Adm").role("ADMIN").active(true).build();
-        otherAdmin = User.builder().id("a2").email("adm2@totvs.com.br").name("Adm2").role("ADMIN").active(true).build();
-        member = User.builder().id("m1").email("m@totvs.com.br").name("Maria").role("MEMBER").active(true).build();
+        admin = User.builder().id("a1").email("adm@example.com").name("Adm").role("ADMIN").active(true).build();
+        otherAdmin = User.builder().id("a2").email("adm2@example.com").name("Adm2").role("ADMIN").active(true).build();
+        member = User.builder().id("m1").email("m@example.com").name("Maria").role("MEMBER").active(true).build();
         for (User u : new User[] {admin, otherAdmin, member}) when(repo.findById(u.getId())).thenReturn(Optional.of(u));
         when(repo.save(any(User.class))).thenAnswer(i -> i.getArgument(0));
         when(repo.countByRoleIgnoreCaseAndActiveTrue("ADMIN")).thenReturn(2L);
@@ -71,7 +71,7 @@ class UserAdminManagementTest {
         ArgumentCaptor<AuditLog> logs = ArgumentCaptor.forClass(AuditLog.class);
         verify(audit, times(2)).save(logs.capture());
         assertTrue(logs.getAllValues().stream().anyMatch(l -> l.getAction().equals("USER_ROLE_CHANGED")
-                && l.getPerformedBy().equals("adm@totvs.com.br") && l.getDetails().contains("MEMBER -> LEAD")));
+                && l.getPerformedBy().equals("adm@example.com") && l.getDetails().contains("MEMBER -> LEAD")));
         assertTrue(logs.getAllValues().stream().anyMatch(l -> l.getAction().equals("USER_DEACTIVATED")));
     }
 
@@ -121,12 +121,12 @@ class UserAdminManagementTest {
         PasswordResetService resets = mock(PasswordResetService.class);
         ReflectionTestUtils.setField(controller, "passwordResetService", resets);
         ReflectionTestUtils.setField(controller, "userRepository", repo);
-        PasswordResetRequest pending = PasswordResetRequest.builder().id("p1").userEmail("m@totvs.com.br").build();
+        PasswordResetRequest pending = PasswordResetRequest.builder().id("p1").userEmail("m@example.com").build();
         PasswordResetRequest approved = PasswordResetRequest.builder().id("p1").status("APPROVED").tempPassword("Tmp123").build();
-        when(resets.requestReset("m@totvs.com.br")).thenReturn(pending);
-        when(resets.approveReset("p1", "adm@totvs.com.br")).thenReturn(approved);
+        when(resets.requestReset("m@example.com")).thenReturn(pending);
+        when(resets.approveReset("p1", "adm@example.com")).thenReturn(approved);
         MockHttpServletRequest request = new MockHttpServletRequest();
-        request.setAttribute(JwtAuthenticationFilter.ATTR_USER_EMAIL, "adm@totvs.com.br");
+        request.setAttribute(JwtAuthenticationFilter.ATTR_USER_EMAIL, "adm@example.com");
 
         assertEquals("Tmp123", controller.resetUserPassword("m1", request).getBody().getTempPassword());
         assertThrows(ResponseStatusException.class, () -> controller.resetUserPassword("nao-existe", request));

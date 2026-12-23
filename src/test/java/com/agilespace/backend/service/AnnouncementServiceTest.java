@@ -153,7 +153,7 @@ class AnnouncementServiceTest {
             assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
         }
         verify(announcementRepository, never()).save(any());
-        assertTrue(AnnouncementService.isAllowedLink("https://totvs.com/x"));
+        assertTrue(AnnouncementService.isAllowedLink("https://example.com/x"));
         assertTrue(AnnouncementService.isAllowedLink("/room/abc"));
     }
 

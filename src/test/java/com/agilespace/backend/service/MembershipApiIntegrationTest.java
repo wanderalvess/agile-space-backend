@@ -72,11 +72,11 @@ class MembershipApiIntegrationTest {
     // ---------- fixtures ----------
 
     private String token(String id, String role) {
-        return "Bearer " + jwtTokenUtil.generateToken(id, id + "@totvs.com.br", "Pessoa " + id, role, null, null, null);
+        return "Bearer " + jwtTokenUtil.generateToken(id, id + "@example.com", "Pessoa " + id, role, null, null, null);
     }
 
     private User user(String id, String role) {
-        return userRepository.save(User.builder().id(id).email(id + "@totvs.com.br").name("Pessoa " + id).role(role).active(true).build());
+        return userRepository.save(User.builder().id(id).email(id + "@example.com").name("Pessoa " + id).role(role).active(true).build());
     }
 
     private void project(String id, String name, String tribe) {
@@ -107,10 +107,10 @@ class MembershipApiIntegrationTest {
         project("SQ3", "Squad Tres", "Tribo B");
         user("ana", "MEMBER");
         user("bia", "MEMBER");
-        pmr("r-ana-dev", "SQ1", "DEVELOPER", "Developer", false, "ana@totvs.com.br", null, "JIRA");
-        pmr("r-ana-po", "SQ1", "PRODUCT_OWNER", "Product Owner", true, "ana@totvs.com.br", null, "MANUAL");
+        pmr("r-ana-dev", "SQ1", "DEVELOPER", "Developer", false, "ana@example.com", null, "JIRA");
+        pmr("r-ana-po", "SQ1", "PRODUCT_OWNER", "Product Owner", true, "ana@example.com", null, "MANUAL");
         pmr("r-ana-sq3", "SQ3", "QA", "QA", false, null, "ana", "CLAIM");
-        pmr("r-bia", "SQ2", "SCRUM_MASTER", "Scrum Master", true, "bia@totvs.com.br", null, null);
+        pmr("r-bia", "SQ2", "SCRUM_MASTER", "Scrum Master", true, "bia@example.com", null, null);
 
         String body = mockMvc.perform(get("/api/me/memberships").header("Authorization", token("ana", "MEMBER")))
                 .andExpect(status().isOk())
@@ -187,7 +187,7 @@ class MembershipApiIntegrationTest {
         User ana = user("ana", "MEMBER");
         ana.setDefaultProjectId("SO_ROSTER"); // preferência fora dos vínculos: divergência esperada
         userRepository.save(ana);
-        pmr("r-ana", "SQ1", "DEVELOPER", "Developer", false, "ana@totvs.com.br", null, "JIRA");
+        pmr("r-ana", "SQ1", "DEVELOPER", "Developer", false, "ana@example.com", null, "JIRA");
         user("bia", "MEMBER");
 
         mockMvc.perform(get("/api/admin/membership/shadow-diff")).andExpect(status().isUnauthorized());
@@ -213,7 +213,7 @@ class MembershipApiIntegrationTest {
                 .andExpect(jsonPath("$.truncated").value(false))
                 .andReturn().getResponse().getContentAsString();
 
-        assertFalse(body.contains("@totvs.com.br"), "o relatório não leva e-mail");
+        assertFalse(body.contains("@example.com"), "o relatório não leva e-mail");
         // O único registro novo é o do SecurityAuditInterceptor (toda chamada a /api/admin/** é auditada, igual ao relatório);
         // o serviço do shadow-diff não grava nada.
         Map<String, Long> after = counts();
@@ -235,7 +235,7 @@ class MembershipApiIntegrationTest {
         assertEquals(1, cache.size());
 
         pmrRepository.save(com.agilespace.backend.domain.ProjectMemberRole.builder().projectId("SQ1").roleName("Developer")
-                .roleKey("DEVELOPER").displayName("Ana").email("ana@totvs.com.br").isLeadership(false).build());
+                .roleKey("DEVELOPER").displayName("Ana").email("ana@example.com").isLeadership(false).build());
 
         assertEquals(0, cache.size(), "o listener JPA limpou o cache na gravação");
         assertEquals(1, membershipService.forUser(ana).memberships().size());
@@ -245,7 +245,7 @@ class MembershipApiIntegrationTest {
     void claimInvalidaOCache() {
         project("SQ1", "Squad Um", "Tribo A");
         User ana = user("ana", "MEMBER");
-        pmr("r-ana", "SQ1", "DEVELOPER", "Developer", false, "ana@totvs.com.br", null, null);
+        pmr("r-ana", "SQ1", "DEVELOPER", "Developer", false, "ana@example.com", null, null);
         long hits0 = cache.hits();
         MembershipDto antes = membershipService.forUser(ana).memberships().get(0);
         membershipService.forUser(ana); // segunda leitura vem do cache
@@ -265,9 +265,9 @@ class MembershipApiIntegrationTest {
         project("SQ1", "Squad Um", "Tribo A");
         User admin = user("admin", "ADMIN");
         User ana = user("ana", "MEMBER");
-        pmr("r-ana", "SQ1", "DEVELOPER", "Developer", false, "ana@totvs.com.br", "ana", "JIRA");
+        pmr("r-ana", "SQ1", "DEVELOPER", "Developer", false, "ana@example.com", "ana", "JIRA");
         squadMemberRepository.save(SquadMember.builder().dbId("SQ1_acc-ana").squadId("SQ1").jiraAccountId("acc-ana")
-                .displayName("Pessoa ana").email("ana@totvs.com.br").role("Developer").claimedByUid("ana").build());
+                .displayName("Pessoa ana").email("ana@example.com").role("Developer").claimedByUid("ana").build());
         long hits = cache.hits();
         assertEquals("DEVELOPER", membershipService.forUser(ana).memberships().get(0).roleKey());
         membershipService.forUser(ana);

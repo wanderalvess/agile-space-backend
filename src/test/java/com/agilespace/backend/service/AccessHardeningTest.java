@@ -31,7 +31,7 @@ import static org.mockito.Mockito.*;
 class AccessHardeningTest {
 
     private User member() {
-        return User.builder().id("u1").email("ana@totvs.com.br").name("Ana").role("MEMBER").active(true).build();
+        return User.builder().id("u1").email("ana@example.com").name("Ana").role("MEMBER").active(true).build();
     }
 
     private UserService userService(JiraAccountIdGuard guard, User existing, UserSessionGuard sessionGuard) {
@@ -57,7 +57,7 @@ class AccessHardeningTest {
     @DisplayName("MEMBER não grava no perfil o id do Jira de outra pessoa do roster")
     void memberCannotImpersonateRosterRow() {
         ProjectMemberRole amRow = ProjectMemberRole.builder().id("r1").projectId("SQ").jiraAccountId("jira-am")
-                .email("am@totvs.com.br").isLeadership(true).build();
+                .email("am@example.com").isLeadership(true).build();
         UserService service = userService(guardWithRoster(amRow), member(), null);
         User incoming = User.builder().id("u1").jiraAccountId("jira-am").build();
 
@@ -69,13 +69,13 @@ class AccessHardeningTest {
     @DisplayName("MEMBER grava o id da própria linha ou um id fora do roster; admin sempre pode")
     void ownRowOrUnknownIdIsAllowed() {
         ProjectMemberRole mine = ProjectMemberRole.builder().id("r1").projectId("SQ").jiraAccountId("jira-ana")
-                .email("ANA@totvs.com.br").build();
+                .email("ANA@example.com").build();
         assertEquals("jira-ana", userService(guardWithRoster(mine), member(), null)
                 .saveUser(User.builder().id("u1").jiraAccountId("jira-ana").build(), false).getJiraAccountId());
         assertEquals("novo-id", userService(guardWithRoster(), member(), null)
                 .saveUser(User.builder().id("u1").jiraAccountId("novo-id").build(), false).getJiraAccountId());
 
-        ProjectMemberRole other = ProjectMemberRole.builder().id("r2").projectId("SQ").jiraAccountId("jira-x").email("x@totvs.com.br").build();
+        ProjectMemberRole other = ProjectMemberRole.builder().id("r2").projectId("SQ").jiraAccountId("jira-x").email("x@example.com").build();
         assertEquals("jira-x", userService(guardWithRoster(other), member(), null)
                 .saveUser(User.builder().id("u1").jiraAccountId("jira-x").build(), true).getJiraAccountId());
     }
@@ -98,7 +98,7 @@ class AccessHardeningTest {
 
         SupportTicket body = SupportTicket.builder().id(UUID.randomUUID()).subject(" Erro ").message("Detalhe")
                 .status("CLOSED").requesterId("vitima").build();
-        SupportTicket created = service.createTicket("u1", "Ana", "ana@totvs.com.br", body);
+        SupportTicket created = service.createTicket("u1", "Ana", "ana@example.com", body);
 
         assertNull(created.getId(), "id vem do banco; um id do cliente faria o save tomar o chamado de outra pessoa");
         assertEquals("u1", created.getRequesterId());
@@ -125,11 +125,11 @@ class AccessHardeningTest {
     @DisplayName("Pedido de reset repetido com um pendente não cria outra linha")
     void resetRequestIsDeduplicated() {
         PasswordResetRequestRepository repo = mock(PasswordResetRequestRepository.class);
-        PasswordResetRequest pending = PasswordResetRequest.builder().id("p1").userEmail("ana@totvs.com.br").status("PENDING").build();
+        PasswordResetRequest pending = PasswordResetRequest.builder().id("p1").userEmail("ana@example.com").status("PENDING").build();
         when(repo.findByStatusOrderByRequestedAtDesc("PENDING")).thenReturn(List.of(pending));
         PasswordResetService service = new PasswordResetService(repo, mock(UserRepository.class), mock(AuditLogRepository.class));
 
-        assertSame(pending, service.requestReset(" ANA@totvs.com.br "));
+        assertSame(pending, service.requestReset(" ANA@example.com "));
         verify(repo, never()).save(any());
     }
 

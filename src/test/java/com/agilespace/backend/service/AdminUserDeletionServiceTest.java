@@ -32,7 +32,7 @@ class AdminUserDeletionServiceTest {
     User conta(boolean ativa) {
         User u = new User();
         u.setId("u1");
-        u.setEmail("pessoa@totvs.com.br");
+        u.setEmail("pessoa@example.com");
         u.setActive(ativa);
         return u;
     }

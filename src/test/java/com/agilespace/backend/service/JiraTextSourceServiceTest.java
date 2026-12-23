@@ -210,7 +210,7 @@ class JiraTextSourceServiceTest {
         assertEquals("Antes depois", JiraTextSourceService.stripHtml("Antes !print.png! depois"));
         assertEquals("Antes depois", JiraTextSourceService.stripHtml("Antes _image-2026-02-03.png|width=707,height=126!_ depois"));
         assertEquals("Como Gestor de Varejo", JiraTextSourceService.stripHtml("Como _Gestor de Varejo_"));
-        assertEquals("veja o manual", JiraTextSourceService.stripHtml("veja [o manual|https://tdn.totvs.com/x]"));
+        assertEquals("veja o manual", JiraTextSourceService.stripHtml("veja [o manual|https://tdn.example.com/x]"));
         // underline dentro de identificador e nome de arquivo sem "!" não são marcação
         assertEquals("tabela PROCESSO_CARGA_INT e arquivo.png", JiraTextSourceService.stripHtml("tabela PROCESSO_CARGA_INT e arquivo.png"));
     }

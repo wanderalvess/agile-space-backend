@@ -329,7 +329,7 @@ class SquadAccessServiceAuthzModesTest {
             assertFalse(access.matchesSquad("SQ3", "dev", "MEMBER"));
         }
 
-        verify(world.pmrRepository, times(1)).findByEmailIgnoreCase("dev@totvs.com.br");
+        verify(world.pmrRepository, times(1)).findByEmailIgnoreCase("dev@example.com");
         verify(world.pmrRepository, times(1)).findByUserId("dev");
         verify(world.rosterRepository, never()).findByClaimedByUid(any());
         verify(world.rosterRepository, never()).findByUserIdentifier(any());

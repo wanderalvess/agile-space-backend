@@ -68,7 +68,7 @@ public class OnboardingService {
         return stripped.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
     }
 
-    /** "wanderson.kelvin@totvs.com.br" -> "w*************n@totvs.com.br". */
+    /** "nome.sobrenome@example.com" -> "n************e@example.com". */
     static String maskEmail(String email) {
         if (email == null || email.isBlank() || !email.contains("@")) return "";
         String[] parts = email.trim().split("@", 2);

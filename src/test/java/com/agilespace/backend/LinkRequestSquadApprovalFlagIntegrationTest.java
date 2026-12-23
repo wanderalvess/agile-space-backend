@@ -72,7 +72,7 @@ public class LinkRequestSquadApprovalFlagIntegrationTest {
     }
 
     private User newUser(String id, String role) {
-        return userRepository.save(User.builder().id(id).email(id + "@totvs.com.br").name("Pessoa " + id).role(role).build());
+        return userRepository.save(User.builder().id(id).email(id + "@example.com").name("Pessoa " + id).role(role).build());
     }
 
     private String json(Object... kv) throws Exception {

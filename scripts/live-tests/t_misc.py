@@ -2,8 +2,8 @@ import json, os, subprocess, urllib.request, urllib.error, uuid
 BASE = os.environ.get('API_BASE', 'http://localhost:8002/api')
 HERE = os.path.dirname(os.path.abspath(__file__))
 tokens = json.load(open(os.path.join(HERE, 'tokens.json')))
-T = lambda e: tokens[e + '@totvs.com.br']['token']
-ID = lambda e: tokens[e + '@totvs.com.br']['id']
+T = lambda e: tokens[e + '@example.com']['token']
+ID = lambda e: tokens[e + '@example.com']['id']
 ana, bruno, carla, dani, adm = 'ana.master', 'bruno.dev', 'carla.qa', 'dani.fora', 'adm.root'
 results = []
 
@@ -102,7 +102,7 @@ if s == 200 and j:
     check('feedback: membro NÃO muda status', s == 403, s)
 
 # jiraAccountId de outra pessoa (roster) não pode ser assumido
-psql("update project_member_roles set jira_account_id='ana.jira' where email='ana.master@totvs.com.br'")
+psql("update project_member_roles set jira_account_id='ana.jira' where email='ana.master@example.com'")
 s, me = req('GET', '/auth/me', bruno)
 s, j = req('POST', '/users', bruno, {**{k: me[k] for k in ('id', 'email', 'name') if k in me}, 'jiraAccountId': 'ana.jira'})
 s2, me2 = req('GET', '/auth/me', bruno)

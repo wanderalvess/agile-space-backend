@@ -126,7 +126,7 @@ class WorkspaceServiceTest {
             UserQuickLink link = UserQuickLink.builder()
                     .userId("user-123")
                     .title("Repositório Frontend")
-                    .url("https://github.com/totvs/agile-space-frontend")
+                    .url("https://github.com/empresa/agile-space-frontend")
                     .build();
 
             when(linkRepository.save(any(UserQuickLink.class))).thenAnswer(i -> i.getArgument(0));

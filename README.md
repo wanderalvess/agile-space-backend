@@ -238,7 +238,7 @@ Quando o backend executa com `SPRING_PROFILES_ACTIVE=prod`, a classe [`Productio
 | :--- | :--- | :--- |
 | `APP_JWT_SECRET` | Chave HMAC (mínimo 48 bytes) usada para assinar os tokens JWT de sessão. | `openssl rand -base64 48` |
 | `APP_ENCRYPTION_SECRET` | Chave AES-256 (32 bytes) para cifrar tokens Jira e segredos salvos no banco. | `openssl rand -base64 32` |
-| `ALLOWED_EMAIL_DOMAIN` | Restrição de domínio para auto-cadastro no `POST /api/auth/register` (ex: `totvs.com.br`). | Definir o domínio corporativo permitido |
+| `ALLOWED_EMAIL_DOMAIN` | Restrição de domínio para auto-cadastro no `POST /api/auth/register` (ex: `example.com`). | Definir o domínio corporativo permitido |
 | `ALLOWED_ORIGINS` | Lista separada por vírgula dos domínios autorizados no CORS e no WebSocket (sem wildcard em produção). | `https://agilespace.seudominio.com.br` |
 | `DB_URL` | URL de conexão JDBC com o PostgreSQL. | `jdbc:postgresql://host:5432/espacoagil` |
 | `DB_USERNAME` | Usuário do banco PostgreSQL. | `db_user` |
@@ -252,7 +252,7 @@ Por design de segurança, nenhum seed ou script cria usuários `ADMIN` de sistem
 1. Registre seu usuário normalmente pela interface (`/login` -> Cadastrar).
 2. Conecte ao banco de dados e promova manualmente o usuário:
    ```sql
-   UPDATE users SET role = 'ADMIN' WHERE email = 'seu-email@totvs.com.br';
+   UPDATE users SET role = 'ADMIN' WHERE email = 'seu-email@example.com';
    ```
 3. O perfil com `role = 'ADMIN'` terá acesso liberado ao painel administrativo (`/api/admin/**`).
 
@@ -266,19 +266,19 @@ Por design de segurança, nenhum seed ou script cria usuários `ADMIN` de sistem
 
 Não é necessário alterar código-fonte para configurar CORS. O [`WebCorsConfig`](src/main/java/com/agilespace/backend/config/WebCorsConfig.java) e o [`WebSocketConfig`](src/main/java/com/agilespace/backend/config/WebSocketConfig.java) utilizam a variável de ambiente `ALLOWED_ORIGINS`:
 ```bash
-export ALLOWED_ORIGINS="https://agilespace.totvs.com.br"
+export ALLOWED_ORIGINS="https://agilespace.example.com"
 ```
 
-### 5. Certificado SSL Corporativo (Jira TOTVS)
+### 5. Certificado SSL Corporativo (Jira da empresa)
 
-Para habilitar a validação estrita de SSL na comunicação com o Jira corporativo da TOTVS (`jiraproducao.totvs.com.br`), importe a CA/certificado corporativo na truststore da JVM:
+Para habilitar a validação estrita de SSL na comunicação com o Jira corporativo da empresa (`jiraproducao.example.com`), importe a CA/certificado corporativo na truststore da JVM:
 ```bash
-openssl s_client -connect jiraproducao.totvs.com.br:443 -showcerts </dev/null 2>/dev/null \
-  | openssl x509 -outform PEM > totvs-jira.crt
+openssl s_client -connect jiraproducao.example.com:443 -showcerts </dev/null 2>/dev/null \
+  | openssl x509 -outform PEM > empresa-jira.crt
 
 keytool -importcert \
-  -alias totvs-jira \
-  -file totvs-jira.crt \
+  -alias empresa-jira \
+  -file empresa-jira.crt \
   -keystore $JAVA_HOME/lib/security/cacerts \
   -storepass changeit \
   -noprompt

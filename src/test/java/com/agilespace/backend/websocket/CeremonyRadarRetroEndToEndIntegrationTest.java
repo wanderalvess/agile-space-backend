@@ -70,7 +70,7 @@ class CeremonyRadarRetroEndToEndIntegrationTest {
     @Autowired private DataSource dataSource;
 
     private String token(String userId, String role) {
-        return jwt.generateToken(userId, userId + "@totvs.com.br", "Pessoa " + userId, role, null, null, null);
+        return jwt.generateToken(userId, userId + "@example.com", "Pessoa " + userId, role, null, null, null);
     }
 
     private String member(String userId) {

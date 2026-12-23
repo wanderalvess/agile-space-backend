@@ -49,9 +49,9 @@ class SurveyServiceTest {
         users = mock(UserRepository.class);
         User gestor = new User();
         gestor.setId("gestor");
-        gestor.setEmail("gestor@totvs.com.br");
+        gestor.setEmail("gestor@example.com");
         gestor.setName("Gestora");
-        when(users.findByEmail("gestor@totvs.com.br")).thenReturn(Optional.of(gestor));
+        when(users.findByEmail("gestor@example.com")).thenReturn(Optional.of(gestor));
         when(users.findById("gestor")).thenReturn(Optional.of(gestor));
         service = new SurveyService(surveys, responses, receipts, users, JSON);
         when(surveys.save(any(Survey.class))).thenAnswer(i -> i.getArgument(0));
@@ -85,7 +85,7 @@ class SurveyServiceTest {
 
     private static SurveyInput input(String mode, int min) {
         return new SurveyInput("Jolt Sandbox", "Abertura", "tool", "Jolt Sandbox", "Fulano", mode, min, 10, null,
-                questions(), List.of("Gestor@totvs.com.br"));
+                questions(), List.of("Gestor@example.com"));
     }
 
     private Survey create(String mode, int min) {
@@ -316,7 +316,7 @@ class SurveyServiceTest {
         assertEquals(1, v.reportViewers().size());
         assertEquals("gestor", v.reportViewers().get(0).id());
         assertEquals("Gestora", v.reportViewers().get(0).name());
-        SurveyInput unknown = new SurveyInput("T", null, "tool", null, null, "anonymous", 0, null, null, questions(), List.of("ninguem@totvs.com.br"));
+        SurveyInput unknown = new SurveyInput("T", null, "tool", null, null, "anonymous", 0, null, null, questions(), List.of("ninguem@example.com"));
         assertEquals(400, status(() -> service.create(unknown, CREATOR)));
     }
 

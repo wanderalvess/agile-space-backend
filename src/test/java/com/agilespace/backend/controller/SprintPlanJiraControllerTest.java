@@ -73,7 +73,7 @@ class SprintPlanJiraControllerTest {
         prev = SprintPlan.builder().id("P1").squadId("SQ1").sprintName("Sprint 1").startDate(d(10, 19)).endDate(d(10, 30))
                 .status(SprintPlan.STATUS_REVISAO).reserveMode(SprintPlan.RESERVE_FOCO).reservePct(new BigDecimal("15"))
                 .focusFactorPct(new BigDecimal("70")).version(4L).build();
-        squad = Squad.builder().id("SQ1").jiraDomain("totvs.atlassian.net").rapidViewId("77").build();
+        squad = Squad.builder().id("SQ1").jiraDomain("empresa.atlassian.net").rapidViewId("77").build();
         lenient().when(planRepository.findById("P2")).thenReturn(Optional.of(target));
         lenient().when(planRepository.findById("P1")).thenReturn(Optional.of(prev));
         lenient().when(planRepository.saveAndFlush(any())).thenAnswer(i -> i.getArgument(0));
@@ -172,7 +172,7 @@ class SprintPlanJiraControllerTest {
 
     private void jiraConfigured() {
         when(userJiraConfigRepository.findById("lead")).thenReturn(Optional.of(
-                UserJiraConfig.builder().userId("lead").token("tok").domain("totvs.atlassian.net").build()));
+                UserJiraConfig.builder().userId("lead").token("tok").domain("empresa.atlassian.net").build()));
     }
 
     private static final String SPRINTS = "{\"values\":["
@@ -185,7 +185,7 @@ class SprintPlanJiraControllerTest {
     void nextFound() throws Exception {
         leader();
         jiraConfigured();
-        when(jiraService.listBoardSprints("totvs.atlassian.net", "tok", "77")).thenReturn(ResponseEntity.ok(SPRINTS));
+        when(jiraService.listBoardSprints("empresa.atlassian.net", "tok", "77")).thenReturn(ResponseEntity.ok(SPRINTS));
         mvc.perform(as(get("/api/squads/SQ1/sprint-plans/next-sprint"), "lead"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.found").value(true))
@@ -245,7 +245,7 @@ class SprintPlanJiraControllerTest {
         jiraConfigured();
         when(access.isSquadLeadership("SQ1", "lead2", "USER")).thenReturn(true);
         when(userJiraConfigRepository.findById("lead2")).thenReturn(Optional.of(
-                UserJiraConfig.builder().userId("lead2").token("tok2").domain("totvs.atlassian.net").build()));
+                UserJiraConfig.builder().userId("lead2").token("tok2").domain("empresa.atlassian.net").build()));
         when(jiraService.listBoardSprints(any(), any(), any())).thenReturn(ResponseEntity.ok(SPRINTS));
         mvc.perform(as(get("/api/squads/SQ1/sprint-plans/next-sprint"), "lead")).andExpect(status().isOk());
         mvc.perform(as(get("/api/squads/SQ1/sprint-plans/next-sprint"), "lead"))

@@ -59,7 +59,7 @@ const psql = (sql) => execFileSync('docker', ['exec', 'agile-space-db', 'psql', 
   // ---------------- pedido de contribuidor ----------------
   [s, j] = await api('GET', '/me/memberships', dani);
   check('antes do pedido a Dani NÃO tem a ANATIME em /me/memberships', s === 200 && !JSON.stringify(j).includes(`"${SQ}"`), j);
-  const pedido = { projectKey: SQ, emailInJira: 'dani.fora@totvs.com.br', requestedRoleName: 'Developer', message: 'quero contribuir (teste)' };
+  const pedido = { projectKey: SQ, emailInJira: 'dani.fora@example.com', requestedRoleName: 'Developer', message: 'quero contribuir (teste)' };
   [s, j] = await api('POST', '/link-requests', dani, { ...pedido, requestedRoleName: 'Agile Master' });
   check('pedir papel de liderança como contribuidor é recusado (422)', s === 422, [s, j]);
   [s, j] = await api('POST', '/link-requests', dani, { ...pedido, message: 'x'.repeat(501) });

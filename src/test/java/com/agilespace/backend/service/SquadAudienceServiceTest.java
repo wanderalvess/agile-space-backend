@@ -37,14 +37,14 @@ class SquadAudienceServiceTest {
     @Test
     @DisplayName("Squad da sessão vem primeiro; projetos e roster entram sem duplicar (sem caixa)")
     void contextOrdersCurrentSquadFirst() {
-        User ana = User.builder().id("ana").email("ana@totvs.com.br").defaultProjectId("SQB").build();
+        User ana = User.builder().id("ana").email("ana@example.com").defaultProjectId("SQB").build();
         when(userRepository.findById("ana")).thenReturn(Optional.of(ana));
         when(resolver.resolveUserAccess(ana)).thenReturn(UserProjectAccessDto.builder()
                 .projects(List.of(project("SQA", "DEV_TEAM", false), project("SQB", "DEV_TEAM", false))).build());
         when(squadMemberRepository.findByClaimedByUid("ana")).thenReturn(List.of(SquadMember.builder().squadId("SQC").build()));
-        when(squadMemberRepository.findByUserIdentifier("ana@totvs.com.br")).thenReturn(List.of(
-                SquadMember.builder().squadId("SQD").email("ANA@totvs.com.br").build(),
-                SquadMember.builder().squadId("SQX").displayName("ana@totvs.com.br").build()));
+        when(squadMemberRepository.findByUserIdentifier("ana@example.com")).thenReturn(List.of(
+                SquadMember.builder().squadId("SQD").email("ANA@example.com").build(),
+                SquadMember.builder().squadId("SQX").displayName("ana@example.com").build()));
 
         SquadAudienceService.UserContext ctx = service.contextFor("ana", "MEMBER").orElseThrow();
 

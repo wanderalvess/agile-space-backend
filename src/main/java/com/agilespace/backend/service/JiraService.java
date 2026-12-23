@@ -825,7 +825,7 @@ public class JiraService {
         headers.set("Accept-Language", "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7");
         // Com User-Agent de navegador o Jira Data Center aplica a checagem XSRF em POST/PUT; este header a dispensa.
         headers.set("X-Atlassian-Token", "no-check");
-        // Sondado em 2026-10-31 no Jira TOTVS: com UA de navegador o XSRF só passa com Referer do próprio Jira.
+        // Sondado em 2026-10-31 no Jira da empresa: com UA de navegador o XSRF só passa com Referer do próprio Jira.
         headers.set("Referer", "https://" + cleanDomain + "/");
         return headers;
     }

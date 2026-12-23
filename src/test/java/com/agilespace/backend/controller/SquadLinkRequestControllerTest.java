@@ -32,7 +32,7 @@ class SquadLinkRequestControllerTest {
     void setup() {
         controller = new SquadLinkRequestController(service);
         lenient().when(request.getAttribute(JwtAuthenticationFilter.ATTR_USER_ID)).thenReturn("am1");
-        lenient().when(request.getAttribute(JwtAuthenticationFilter.ATTR_USER_EMAIL)).thenReturn("am@totvs.com.br");
+        lenient().when(request.getAttribute(JwtAuthenticationFilter.ATTR_USER_EMAIL)).thenReturn("am@example.com");
     }
 
     private static AdminLinkRequestDto dto(String status) {
@@ -60,10 +60,10 @@ class SquadLinkRequestControllerTest {
     @Test
     @DisplayName("approve/reject usam id e e-mail do token; corpo ausente é permitido")
     void approveAndReject() {
-        when(service.approveInSquad("SQ", "r1", null, "am1", "am@totvs.com.br")).thenReturn(dto("APPROVED"));
-        when(service.approveInSquad("SQ", "r2", "m9", "am1", "am@totvs.com.br")).thenReturn(dto("APPROVED"));
-        when(service.rejectInSquad("SQ", "r1", "motivo", "am1", "am@totvs.com.br")).thenReturn(dto("REJECTED"));
-        when(service.rejectInSquad("SQ", "r3", null, "am1", "am@totvs.com.br")).thenReturn(dto("REJECTED"));
+        when(service.approveInSquad("SQ", "r1", null, "am1", "am@example.com")).thenReturn(dto("APPROVED"));
+        when(service.approveInSquad("SQ", "r2", "m9", "am1", "am@example.com")).thenReturn(dto("APPROVED"));
+        when(service.rejectInSquad("SQ", "r1", "motivo", "am1", "am@example.com")).thenReturn(dto("REJECTED"));
+        when(service.rejectInSquad("SQ", "r3", null, "am1", "am@example.com")).thenReturn(dto("REJECTED"));
 
         assertEquals("APPROVED", controller.approve("SQ", "r1", null, request).getBody().status());
         assertEquals("APPROVED", controller.approve("SQ", "r2", new AdminLinkRequestController.ApproveBody("m9"), request).getBody().status());

@@ -79,7 +79,7 @@ class BrainstormingCeremonyIntegrationTest {
     // ---------- fixtures ----------
 
     private String token(String id, String role) {
-        return "Bearer " + jwtTokenUtil.generateToken(id, id + "@totvs.com.br", "Pessoa " + id, role, null, null, null);
+        return "Bearer " + jwtTokenUtil.generateToken(id, id + "@example.com", "Pessoa " + id, role, null, null, null);
     }
 
     private String ana() { return token("ana", "MEMBER"); }

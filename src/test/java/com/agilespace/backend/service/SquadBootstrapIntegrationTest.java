@@ -80,11 +80,11 @@ class SquadBootstrapIntegrationTest {
         }
 
         String token(String id, String role) {
-            return "Bearer " + jwtTokenUtil.generateToken(id, id + "@totvs.com.br", "Pessoa " + id, role, null, null, null);
+            return "Bearer " + jwtTokenUtil.generateToken(id, id + "@example.com", "Pessoa " + id, role, null, null, null);
         }
 
         User user(String id, String role) {
-            return userRepository.save(User.builder().id(id).email(id + "@totvs.com.br").name("Pessoa " + id).role(role).active(true).build());
+            return userRepository.save(User.builder().id(id).email(id + "@example.com").name("Pessoa " + id).role(role).active(true).build());
         }
 
         /** Gestão (config/horas por pessoa): é onde o bootstrap entra em ambiente limpo. */
@@ -163,7 +163,7 @@ class SquadBootstrapIntegrationTest {
             jdbc.update("INSERT INTO projects (id, name) VALUES ('JIRAX', 'Jira X')");
             user("am", "MEMBER");
             jdbc.update("INSERT INTO project_member_roles (id, project_id, role_name, role_key, display_name, email, user_id, is_leadership, source) "
-                    + "VALUES ('r1', 'JIRAX', 'Agile Master', 'AGILE_MASTER', 'AM', 'am@totvs.com.br', 'am', true, 'JIRA')");
+                    + "VALUES ('r1', 'JIRAX', 'Agile Master', 'AGILE_MASTER', 'AM', 'am@example.com', 'am', true, 'JIRA')");
 
             assertEquals(403, manage("JIRAX", "p2", "MEMBER"));
             assertEquals(403, manage("jirax", "p2", "MEMBER"), "chave com outra caixa também não");

@@ -25,7 +25,7 @@ export APP_ADMIN_KEY="secure_admin_key_or_empty"
 export ALLOWED_ORIGINS="https://your-frontend-domain.com"
 
 # Self-registration domain restriction (REQUIRED in prod - empty makes the backend refuse to boot)
-export ALLOWED_EMAIL_DOMAIN="totvs.com.br"
+export ALLOWED_EMAIL_DOMAIN="example.com"
 
 # Application Profile
 export SPRING_PROFILES_ACTIVE="prod"
@@ -118,7 +118,7 @@ docker run -d \
   -e DB_URL="jdbc:postgresql://postgres:5432/espacoagil" \
   -e DB_USERNAME="postgres" \
   -e DB_PASSWORD="secure_password" \
-  -e APP_ENCRYPTION_SECRET="$(openssl rand -base64 32)"   -e APP_JWT_SECRET="$(openssl rand -base64 48)"   -e ALLOWED_EMAIL_DOMAIN="totvs.com.br" \
+  -e APP_ENCRYPTION_SECRET="$(openssl rand -base64 32)"   -e APP_JWT_SECRET="$(openssl rand -base64 48)"   -e ALLOWED_EMAIL_DOMAIN="example.com" \
   -e SPRING_PROFILES_ACTIVE="prod" \
   -p 8002:8002 \
   --name agile-space-backend \
@@ -149,12 +149,12 @@ pra valer, exporte `DOMAIN` com o domínio público real, e garanta que o DNS (A
 pro IP do servidor antes de subir, senão o Let's Encrypt falha o desafio HTTP-01.
 
 ```bash
-export DOMAIN="agilespace.totvs.com.br"
+export DOMAIN="agilespace.example.com"
 export ALLOWED_ORIGINS="https://${DOMAIN}"
 export SPRING_PROFILES_ACTIVE=prod
 export APP_ENCRYPTION_SECRET="$(openssl rand -base64 32)"
 export APP_JWT_SECRET="$(openssl rand -base64 48)"
-export ALLOWED_EMAIL_DOMAIN="totvs.com.br"
+export ALLOWED_EMAIL_DOMAIN="example.com"
 export DB_URL="jdbc:postgresql://db:5432/espacoagil"
 export DB_PASSWORD="secure_password"
 # Rede do Caddy: sem isto o limite de login enxerga todo mundo com o IP do proxy (um balde só). Com isto, vale o IP
@@ -259,7 +259,7 @@ mvn spring-boot:run
 export SPRING_PROFILES_ACTIVE=prod
 export APP_ENCRYPTION_SECRET="$(openssl rand -base64 32)"
 export APP_JWT_SECRET="$(openssl rand -base64 48)"
-export ALLOWED_EMAIL_DOMAIN="totvs.com.br"
+export ALLOWED_EMAIL_DOMAIN="example.com"
 export DB_URL="jdbc:postgresql://prod-host:5432/espacoagil"
 export DB_USERNAME="prod_user"
 export DB_PASSWORD="prod_password"

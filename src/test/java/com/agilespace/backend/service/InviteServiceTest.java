@@ -34,22 +34,22 @@ class InviteServiceTest {
     @InjectMocks private InviteService service;
 
     private User user() {
-        return User.builder().id("u1").email("ana@totvs.com.br").name("Ana").build();
+        return User.builder().id("u1").email("ana@example.com").name("Ana").build();
     }
 
     private Invite pending(String email, LocalDateTime expires) {
         return Invite.builder().id("i1").token("tok").squadId("SQ").roleName("Developer")
-                .email(email).invitedBy("lead@totvs.com.br").status("PENDING").expiresAt(expires).build();
+                .email(email).invitedBy("lead@example.com").status("PENDING").expiresAt(expires).build();
     }
 
     @Test
     @DisplayName("Token é opaco (32 hex), expira em 7 dias e papel é obrigatório")
     void createInviteBuildsOpaqueToken() {
         when(inviteRepository.save(any(Invite.class))).thenAnswer(i -> i.getArgument(0));
-        Invite invite = service.createInvite("SQ", " Developer ", "ANA@TOTVS.COM.BR", "lead");
+        Invite invite = service.createInvite("SQ", " Developer ", "ANA@EXAMPLE.COM", "lead");
         assertTrue(invite.getToken().matches("[0-9a-f]{32}"));
         assertEquals("Developer", invite.getRoleName());
-        assertEquals("ana@totvs.com.br", invite.getEmail());
+        assertEquals("ana@example.com", invite.getEmail());
         assertTrue(invite.getExpiresAt().isAfter(LocalDateTime.now().plusDays(6)));
 
         assertThrows(ResponseStatusException.class, () -> service.createInvite("SQ", "  ", null, "lead"));
@@ -96,7 +96,7 @@ class InviteServiceTest {
         when(inviteRepository.findByTokenForUpdate("old")).thenReturn(Optional.of(pending(null, LocalDateTime.now().minusMinutes(1))));
         assertEquals(400, assertThrows(ResponseStatusException.class, () -> service.acceptInvite("old", user())).getStatusCode().value());
 
-        when(inviteRepository.findByTokenForUpdate("other")).thenReturn(Optional.of(pending("outra@totvs.com.br", LocalDateTime.now().plusDays(1))));
+        when(inviteRepository.findByTokenForUpdate("other")).thenReturn(Optional.of(pending("outra@example.com", LocalDateTime.now().plusDays(1))));
         assertEquals(403, assertThrows(ResponseStatusException.class, () -> service.acceptInvite("other", user())).getStatusCode().value());
 
         verify(squadService, never()).saveMember(anyString(), anyString(), any());
@@ -116,7 +116,7 @@ class InviteServiceTest {
         var log = cap.getValue();
         assertEquals("INVITE_ACCEPTED", log.getAction());
         assertEquals("u1", log.getPerformedBy());
-        for (String parte : new String[]{"userId=u1", "email=ana@totvs.com.br", "squad=SQ", "papel=Developer", "conviteId=i1", "origem=INVITE"}) {
+        for (String parte : new String[]{"userId=u1", "email=ana@example.com", "squad=SQ", "papel=Developer", "conviteId=i1", "origem=INVITE"}) {
             assertTrue(log.getDetails().contains(parte), parte);
         }
         assertFalse(log.getDetails().contains("tok-secreto"));
@@ -193,20 +193,20 @@ class InviteServiceTest {
     @Test
     @DisplayName("Convite com e-mail: outro logado (nem membro) recebe 404; destinatário e membro veem completo")
     void displayHidesEmailBoundInviteFromStrangers() {
-        Invite invite = pending("ana@totvs.com.br", LocalDateTime.now().plusDays(1));
+        Invite invite = pending("ana@example.com", LocalDateTime.now().plusDays(1));
         when(inviteRepository.findByToken("t")).thenReturn(Optional.of(invite));
         lenient().when(projectMemberRoleRepository.findByProjectId("SQ")).thenReturn(java.util.List.of());
-        User stranger = User.builder().id("x").email("intruso@totvs.com.br").build();
+        User stranger = User.builder().id("x").email("intruso@example.com").build();
         ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> service.getForDisplay("t", stranger));
         assertEquals(org.springframework.http.HttpStatus.NOT_FOUND, ex.getStatusCode());
         assertThrows(ResponseStatusException.class, () -> service.getForDisplay("t", null));
 
         Invite seen = service.getForDisplay("t", user());
-        assertEquals("ana@totvs.com.br", seen.getEmail());
-        assertEquals("lead@totvs.com.br", seen.getInvitedBy());
+        assertEquals("ana@example.com", seen.getEmail());
+        assertEquals("lead@example.com", seen.getInvitedBy());
 
-        User member = User.builder().id("m").email("m@totvs.com.br").defaultProjectId("SQ").build();
-        assertEquals("lead@totvs.com.br", service.getForDisplay("t", member).getInvitedBy());
+        User member = User.builder().id("m").email("m@example.com").defaultProjectId("SQ").build();
+        assertEquals("lead@example.com", service.getForDisplay("t", member).getInvitedBy());
     }
 
     @Test
@@ -215,7 +215,7 @@ class InviteServiceTest {
         Invite invite = pending(null, LocalDateTime.now().plusDays(1));
         when(inviteRepository.findByToken("t")).thenReturn(Optional.of(invite));
         when(projectMemberRoleRepository.findByProjectId("SQ")).thenReturn(java.util.List.of());
-        Invite seen = service.getForDisplay("t", User.builder().id("x").email("x@totvs.com.br").build());
+        Invite seen = service.getForDisplay("t", User.builder().id("x").email("x@example.com").build());
         assertEquals("Developer", seen.getRoleName());
         assertEquals("SQ", seen.getSquadId());
         assertNull(seen.getInvitedBy());
@@ -225,7 +225,7 @@ class InviteServiceTest {
     @Test
     @DisplayName("Pré-visualização pública: squad e papel, sem quem convidou; e-mail só mascarado")
     void publicPreviewShowsSquadWithoutInviterAndMaskedEmail() {
-        when(inviteRepository.findByToken("tok")).thenReturn(Optional.of(pending("ana@totvs.com.br", LocalDateTime.now().plusDays(1))));
+        when(inviteRepository.findByToken("tok")).thenReturn(Optional.of(pending("ana@example.com", LocalDateTime.now().plusDays(1))));
         when(projectConfigRepository.findById("SQ")).thenReturn(Optional.of(
                 com.agilespace.backend.domain.ProjectConfig.builder().id("SQ").name("Squad Alfa").build()));
 
@@ -235,7 +235,7 @@ class InviteServiceTest {
         assertFalse(view.containsKey("invitedByName"));
         assertEquals("Developer", view.get("roleName"));
         assertEquals("PENDING", view.get("status"));
-        assertEquals("a••••@totvs.com.br", view.get("emailMasked"));
+        assertEquals("a••••@example.com", view.get("emailMasked"));
         assertFalse(view.containsKey("email"));
         assertFalse(view.containsKey("token"));
     }
@@ -271,8 +271,8 @@ class InviteServiceTest {
     @Test
     @DisplayName("Quem já é da squad pelo e-mail: convite endereçado fica aceito, papel mantido e a linha ganha a conta")
     void linkedByEmailAcceptsAddressedInvite() {
-        when(inviteRepository.findByTokenForUpdate("tok")).thenReturn(Optional.of(pending("ana@totvs.com.br", LocalDateTime.now().plusDays(1))));
-        var row = com.agilespace.backend.domain.ProjectMemberRole.builder().projectId("SQ").email("ANA@totvs.com.br").roleName("QA").build();
+        when(inviteRepository.findByTokenForUpdate("tok")).thenReturn(Optional.of(pending("ana@example.com", LocalDateTime.now().plusDays(1))));
+        var row = com.agilespace.backend.domain.ProjectMemberRole.builder().projectId("SQ").email("ANA@example.com").roleName("QA").build();
         alreadyLinked(row);
 
         service.acceptInvite("tok", user());

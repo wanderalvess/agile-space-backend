@@ -22,7 +22,7 @@ class JwtTokenUtilTest {
     @DisplayName("Valida token assinado com o mesmo segredo")
     void roundTrip() {
         JwtTokenUtil util = new JwtTokenUtil(SECRET, 3600);
-        String token = util.generateToken("u1", "a@totvs.com.br", "A", "MEMBER", null, null, null);
+        String token = util.generateToken("u1", "a@example.com", "A", "MEMBER", null, null, null);
 
         JsonNode claims = util.validateAndExtractClaims(token);
 
@@ -34,7 +34,7 @@ class JwtTokenUtilTest {
     @DisplayName("Rejeita token assinado com outro segredo (ex.: o antigo default público)")
     void rejectsTokenFromOtherSecret() {
         String forged = new JwtTokenUtil("another-secret-with-at-least-32-bytes-111", 3600)
-                .generateToken("u1", "a@totvs.com.br", "A", "ADMIN", null, null, null);
+                .generateToken("u1", "a@example.com", "A", "ADMIN", null, null, null);
 
         assertNull(new JwtTokenUtil(SECRET, 3600).validateAndExtractClaims(forged));
     }
@@ -46,9 +46,9 @@ class JwtTokenUtilTest {
         long original = java.time.Instant.now().getEpochSecond() - 7200;
 
         JsonNode renewed = util.validateAndExtractClaims(
-                util.generateToken("u1", "a@totvs.com.br", "A", "MEMBER", null, null, null, original));
+                util.generateToken("u1", "a@example.com", "A", "MEMBER", null, null, null, original));
         JsonNode fresh = util.validateAndExtractClaims(
-                util.generateToken("u1", "a@totvs.com.br", "A", "MEMBER", null, null, null));
+                util.generateToken("u1", "a@example.com", "A", "MEMBER", null, null, null));
 
         assertEquals(original, util.authAtOf(renewed));
         assertEquals(renewed.get("iat").asLong() - 7200, util.authAtOf(renewed));
@@ -63,7 +63,7 @@ class JwtTokenUtilTest {
         long start = now - util.getMaxSessionSeconds() + 600;
 
         JsonNode claims = util.validateAndExtractClaims(
-                util.generateToken("u1", "a@totvs.com.br", "A", "MEMBER", null, null, null, start));
+                util.generateToken("u1", "a@example.com", "A", "MEMBER", null, null, null, start));
 
         assertEquals(start + util.getMaxSessionSeconds(), claims.get("exp").asLong());
     }

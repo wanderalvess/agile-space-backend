@@ -250,7 +250,7 @@ public class AuthServiceTest {
 
     @Test
     public void testRegisterRejectsEmailOutsideAllowedDomain() {
-        ReflectionTestUtils.setField(service, "allowedEmailDomain", "totvs.com.br");
+        ReflectionTestUtils.setField(service, "allowedEmailDomain", "example.com");
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> service.register(
                 RegisterRequestDto.builder().email("novo@empresa.com.br").name("Novo").password(RAW_PASSWORD).build()));
@@ -261,35 +261,35 @@ public class AuthServiceTest {
 
     @Test
     public void testRegisterAllowsEmailInsideAllowedDomain() {
-        ReflectionTestUtils.setField(service, "allowedEmailDomain", "totvs.com.br");
+        ReflectionTestUtils.setField(service, "allowedEmailDomain", "example.com");
         when(userRepository.findByEmail(anyString())).thenReturn(Optional.empty());
         when(projectMemberRoleRepository.findByEmailIgnoreCase(anyString())).thenReturn(List.of());
         when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
         when(userProjectResolverService.resolveUserAccess(any(User.class))).thenReturn(accessWith());
 
         assertDoesNotThrow(() -> service.register(RegisterRequestDto.builder()
-                .email("novo@totvs.com.br").name("Novo").password(RAW_PASSWORD).build()));
+                .email("novo@example.com").name("Novo").password(RAW_PASSWORD).build()));
     }
 
     @Test
     public void testRegisterAcceptsBothCorporateDomainsAndRejectsLookalikes() {
-        ReflectionTestUtils.setField(service, "allowedEmailDomain", "totvs.com.br, ext.totvs.com.br");
+        ReflectionTestUtils.setField(service, "allowedEmailDomain", "example.com, ext.example.com");
         when(userRepository.findByEmail(anyString())).thenReturn(Optional.empty());
         when(projectMemberRoleRepository.findByEmailIgnoreCase(anyString())).thenReturn(List.of());
         when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
         when(userProjectResolverService.resolveUserAccess(any(User.class))).thenReturn(accessWith());
 
         assertDoesNotThrow(() -> service.register(RegisterRequestDto.builder()
-                .email("novo@totvs.com.br").name("Novo").password(RAW_PASSWORD).build()));
+                .email("novo@example.com").name("Novo").password(RAW_PASSWORD).build()));
         assertDoesNotThrow(() -> service.register(RegisterRequestDto.builder()
-                .email("Terceiro@EXT.Totvs.com.br").name("Ext").password(RAW_PASSWORD).build()));
+                .email("Terceiro@EXT.Example.com").name("Ext").password(RAW_PASSWORD).build()));
 
-        for (String bad : new String[] {"alguem@gmail.com", "a@evil-totvs.com.br", "a@totvs.com.br.evil.com",
-                "a@sub.totvs.com.br", "a.b@x.com@totvs.com.br", "@totvs.com.br", "semarroba", "a@ext.totvs.com"}) {
+        for (String bad : new String[] {"alguem@gmail.com", "a@evil-example.com", "a@example.com.evil.com",
+                "a@sub.example.com", "a.b@x.com@example.com", "@example.com", "semarroba", "a@ext.example.org"}) {
             ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> service.register(
                     RegisterRequestDto.builder().email(bad).name("X").password(RAW_PASSWORD).build()), bad);
             assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode(), bad);
-            assertTrue(ex.getReason().contains("@totvs.com.br") && ex.getReason().contains("@ext.totvs.com.br"));
+            assertTrue(ex.getReason().contains("@example.com") && ex.getReason().contains("@ext.example.com"));
         }
     }
 

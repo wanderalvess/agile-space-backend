@@ -33,7 +33,7 @@ class OnboardingServiceTest {
     @InjectMocks private OnboardingService service;
 
     private User user() {
-        return User.builder().id("u1").name("Ana Paula Nogueira").email("ana@totvs.com.br").build();
+        return User.builder().id("u1").name("Ana Paula Nogueira").email("ana@example.com").build();
     }
 
     private ProjectMemberRole row(String id, String email, String account, String name) {
@@ -49,7 +49,7 @@ class OnboardingServiceTest {
     @Test
     @DisplayName("Claim com e-mail igual (sem caixa) é aceito e grava o vínculo")
     void claimByMatchingEmail() {
-        ProjectMemberRole r = row("r1", "ANA@totvs.com.br", "acc1", "Outro Nome");
+        ProjectMemberRole r = row("r1", "ANA@example.com", "acc1", "Outro Nome");
         stubClaim(r, List.of(r));
         assertEquals("P1", service.claim("r1", user()));
         assertEquals("u1", r.getUserId());
@@ -81,7 +81,7 @@ class OnboardingServiceTest {
     @Test
     @DisplayName("Linha com e-mail de outra pessoa é recusada (403), mesmo com nome igual")
     void claimRejectsDifferentEmail() {
-        ProjectMemberRole r = row("r1", "outra@totvs.com.br", null, "Ana Paula Nogueira");
+        ProjectMemberRole r = row("r1", "outra@example.com", null, "Ana Paula Nogueira");
         stubClaim(r, List.of(r));
         ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> service.claim("r1", user()));
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
@@ -103,7 +103,7 @@ class OnboardingServiceTest {
     @DisplayName("Linha só com nome: nome completo igual + já aprovado (vínculo/convite) no projeto é aceita")
     void claimNameOnlyWhenApprovedInProject() {
         ProjectMemberRole r = row("r1", null, null, "ana  PAULA nogueira");
-        ProjectMemberRole mine = row("r0", "ana@totvs.com.br", null, "Ana");
+        ProjectMemberRole mine = row("r0", "ana@example.com", null, "Ana");
         mine.setUserId("u1");
         stubClaim(r, List.of(r, mine));
         assertEquals("P1", service.claim("r1", user()));
@@ -114,7 +114,7 @@ class OnboardingServiceTest {
     @DisplayName("Aprovado no projeto mas só primeiro+último nome parecidos: recusa (exige nome completo)")
     void claimNameOnlyRequiresFullName() {
         ProjectMemberRole r = row("r1", null, null, "Ana Nogueira");
-        ProjectMemberRole mine = row("r0", "ana@totvs.com.br", null, "Ana");
+        ProjectMemberRole mine = row("r0", "ana@example.com", null, "Ana");
         mine.setUserId("u1");
         stubClaim(r, List.of(r, mine));
         assertThrows(ResponseStatusException.class, () -> service.claim("r1", user()));
@@ -123,12 +123,12 @@ class OnboardingServiceTest {
     @Test
     @DisplayName("Linha de outra conta continua 409 e liderança continua 403")
     void claimStillRejectsTakenAndLeadership() {
-        ProjectMemberRole taken = row("r1", "ana@totvs.com.br", null, "Ana");
+        ProjectMemberRole taken = row("r1", "ana@example.com", null, "Ana");
         taken.setUserId("outro");
         stubClaim(taken, List.of(taken));
         assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class, () -> service.claim("r1", user())).getStatusCode());
 
-        ProjectMemberRole lead = row("r2", "ana@totvs.com.br", null, "Ana");
+        ProjectMemberRole lead = row("r2", "ana@example.com", null, "Ana");
         lead.setLeadership(true);
         when(projectMemberRoleRepository.findById("r2")).thenReturn(Optional.of(lead));
         assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () -> service.claim("r2", user())).getStatusCode());
@@ -137,7 +137,7 @@ class OnboardingServiceTest {
     @Test
     @DisplayName("Sugestão de 1 clique só aparece quando o claim seria aceito")
     void suggestionsOnlyClaimable() {
-        ProjectMemberRole ok = row("r1", "ana@totvs.com.br", null, "Ana Paula Nogueira");
+        ProjectMemberRole ok = row("r1", "ana@example.com", null, "Ana Paula Nogueira");
         ProjectMemberRole nope = row("r2", "outra@x.com", null, "Ana Paula Nogueira");
         nope.setProjectId("P2");
         when(projectMemberRoleRepository.findAll()).thenReturn(List.of(ok, nope));
@@ -154,7 +154,7 @@ class OnboardingServiceTest {
     @Test
     @DisplayName("linkApproved (admin): vincula sem checar identidade, aceita liderança e herda o accountId")
     void linkApprovedSkipsIdentityAndAllowsLeadership() {
-        ProjectMemberRole lead = row("r1", "outra.pessoa@totvs.com.br", "acc-lead", "Fulana");
+        ProjectMemberRole lead = row("r1", "outra.pessoa@example.com", "acc-lead", "Fulana");
         lead.setLeadership(true);
         User u = user();
 

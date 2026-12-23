@@ -56,7 +56,7 @@ public class OnboardingRosterDto {
         /** Pode ser reivindicada com um clique ("sou eu"). */
         private boolean claimable;
 
-        /** E-mail mascarado (ex: "w****n@totvs.com.br"), ou vazio se a pessoa não tem e-mail no Jira. */
+        /** E-mail mascarado (ex: "w****n@example.com"), ou vazio se a pessoa não tem e-mail no Jira. */
         private String emailHint;
     }
 }

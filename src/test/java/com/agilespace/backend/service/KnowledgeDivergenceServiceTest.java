@@ -154,7 +154,7 @@ class KnowledgeDivergenceServiceTest {
     @DisplayName("caminho de arquivo não é rota")
     void filePathsAreNotRoutes() {
         assertTrue(KnowledgeDivergenceService.isFilePath("/src/main/java/a/B"));
-        assertTrue(KnowledgeDivergenceService.isFilePath("/com/totvs/Foo"));
+        assertTrue(KnowledgeDivergenceService.isFilePath("/com/empresa/Foo"));
         assertTrue(KnowledgeDivergenceService.isFilePath("/x/Foo.java"));
         assertFalse(KnowledgeDivergenceService.isFilePath("/produto/atualizar/{}"));
     }

@@ -106,7 +106,7 @@ class AccessControlsHardeningTest {
     void registrationCanBeClosedByConfig() {
         AuthService service = new AuthService(mock(UserRepository.class), null, null, null, null, null, null);
         ReflectionTestUtils.setField(service, "registrationEnabled", false);
-        RegisterRequestDto dto = RegisterRequestDto.builder().email("a@totvs.com.br").name("A").password("12345678").build();
+        RegisterRequestDto dto = RegisterRequestDto.builder().email("a@example.com").name("A").password("12345678").build();
         ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> service.register(dto));
         assertEquals(403, ex.getStatusCode().value());
     }
@@ -116,21 +116,21 @@ class AccessControlsHardeningTest {
     void loginDoesNotRevealAccountState() {
         UserRepository users = mock(UserRepository.class);
         AuthService service = new AuthService(users, null, null, null, null, null, null);
-        User inactive = User.builder().id("u1").email("a@totvs.com.br").name("A").active(false)
+        User inactive = User.builder().id("u1").email("a@example.com").name("A").active(false)
                 .passwordHash(PasswordUtil.hashPassword("SenhaCerta123")).build();
-        when(users.findByEmail("a@totvs.com.br")).thenReturn(Optional.of(inactive));
-        when(users.findByEmail("b@totvs.com.br")).thenReturn(Optional.empty());
+        when(users.findByEmail("a@example.com")).thenReturn(Optional.of(inactive));
+        when(users.findByEmail("b@example.com")).thenReturn(Optional.empty());
 
         ResponseStatusException unknown = assertThrows(ResponseStatusException.class,
-                () -> service.login(LoginRequestDto.builder().email("b@totvs.com.br").password("qualquer").build()));
+                () -> service.login(LoginRequestDto.builder().email("b@example.com").password("qualquer").build()));
         ResponseStatusException wrongPassword = assertThrows(ResponseStatusException.class,
-                () -> service.login(LoginRequestDto.builder().email("a@totvs.com.br").password("errada").build()));
+                () -> service.login(LoginRequestDto.builder().email("a@example.com").password("errada").build()));
         assertEquals(401, unknown.getStatusCode().value());
         assertEquals(401, wrongPassword.getStatusCode().value());
         assertEquals(unknown.getReason(), wrongPassword.getReason());
 
         ResponseStatusException inactiveRight = assertThrows(ResponseStatusException.class,
-                () -> service.login(LoginRequestDto.builder().email("a@totvs.com.br").password("SenhaCerta123").build()));
+                () -> service.login(LoginRequestDto.builder().email("a@example.com").password("SenhaCerta123").build()));
         assertEquals(403, inactiveRight.getStatusCode().value());
     }
 
@@ -154,11 +154,11 @@ class AccessControlsHardeningTest {
         AdminController controller = new AdminController();
         ReflectionTestUtils.setField(controller, "service", service);
         MockHttpServletRequest request = new MockHttpServletRequest();
-        request.setAttribute(JwtAuthenticationFilter.ATTR_USER_EMAIL, "adm@totvs.com.br");
+        request.setAttribute(JwtAuthenticationFilter.ATTR_USER_EMAIL, "adm@example.com");
 
-        controller.logAction("ACAO", "outra.pessoa@totvs.com.br", "detalhe", request);
+        controller.logAction("ACAO", "outra.pessoa@example.com", "detalhe", request);
 
-        verify(service).logAction(eq("ACAO"), eq("adm@totvs.com.br"), eq("detalhe"));
+        verify(service).logAction(eq("ACAO"), eq("adm@example.com"), eq("detalhe"));
     }
 
     @Test

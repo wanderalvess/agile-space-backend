@@ -54,11 +54,11 @@ class InviteTeamServiceTest {
     }
 
     private User user(String id) {
-        return User.builder().id(id).email(id + "@totvs.com.br").name("Pessoa " + id).build();
+        return User.builder().id(id).email(id + "@example.com").name("Pessoa " + id).build();
     }
 
     private Invite team(Integer max, int used, LocalDateTime expires) {
-        return Invite.builder().id("t1").token("tok").squadId("SQ").roleName("Developer").invitedBy("lead@totvs.com.br")
+        return Invite.builder().id("t1").token("tok").squadId("SQ").roleName("Developer").invitedBy("lead@example.com")
                 .status("PENDING").multiUse(true).maxUses(max).usesCount(used).expiresAt(expires).build();
     }
 
@@ -141,7 +141,7 @@ class InviteTeamServiceTest {
         verify(auditLogRepository).save(cap.capture());
         assertEquals("INVITE_ACCEPTED", cap.getValue().getAction());
         assertEquals("u1", cap.getValue().getPerformedBy());
-        for (String parte : new String[]{"userId=u1", "email=u1@totvs.com.br", "squad=SQ", "papel=Developer", "conviteId=t1", "origem=INVITE"}) {
+        for (String parte : new String[]{"userId=u1", "email=u1@example.com", "squad=SQ", "papel=Developer", "conviteId=t1", "origem=INVITE"}) {
             assertTrue(cap.getValue().getDetails().contains(parte), parte);
         }
         assertFalse(cap.getValue().getDetails().contains("tok;"));

@@ -78,12 +78,12 @@ class LeadDemotionServiceTest {
             return backupIds.contains(id) ? List.of(id) : List.<String>of();
         });
 
-        user("admin", "ADMIN", "adm@totvs.com.br");
-        user("a-ana", "LEAD", "ana@totvs.com.br");
-        user("b-bia", "LEAD", "bia@totvs.com.br");
-        user("c-caio", "LEAD", "caio@totvs.com.br");
-        user("d-dora", "LEAD", "dora@totvs.com.br");
-        user("m-maria", "MEMBER", "maria@totvs.com.br");
+        user("admin", "ADMIN", "adm@example.com");
+        user("a-ana", "LEAD", "ana@example.com");
+        user("b-bia", "LEAD", "bia@example.com");
+        user("c-caio", "LEAD", "caio@example.com");
+        user("d-dora", "LEAD", "dora@example.com");
+        user("m-maria", "MEMBER", "maria@example.com");
         leadershipRows.add(new String[] {"a-ana", "SQ1"});
         leadershipRows.add(new String[] {"a-ana", "SQ2"});
         leadershipRows.add(new String[] {"a-ana", "SQ1"});
@@ -157,7 +157,7 @@ class LeadDemotionServiceTest {
         verify(jdbc, times(2)).update(contains("users_role_lead_backup"), any(Object[].class));
         ArgumentCaptor<AuditLog> logs = ArgumentCaptor.forClass(AuditLog.class);
         verify(audit, times(2)).save(logs.capture());
-        assertTrue(logs.getAllValues().stream().allMatch(l -> "LEAD_DEMOTED".equals(l.getAction()) && "adm@totvs.com.br".equals(l.getPerformedBy())));
+        assertTrue(logs.getAllValues().stream().allMatch(l -> "LEAD_DEMOTED".equals(l.getAction()) && "adm@example.com".equals(l.getPerformedBy())));
         assertTrue(logs.getAllValues().get(0).getDetails().contains("LEAD -> MEMBER"));
         verify(guard).evict("a-ana");
         verify(guard).evict("c-caio");
@@ -279,7 +279,7 @@ class LeadDemotionServiceTest {
     void restoreAll() {
         service.demote(true, 20, null, false, "admin"); // ana e caio -> MEMBER
         backupIds.addAll(List.of("a-ana", "c-caio", "b-bia", "fantasma"));
-        user("x-xuxa", "ADMIN", "xuxa@totvs.com.br");
+        user("x-xuxa", "ADMIN", "xuxa@example.com");
         backupIds.add("x-xuxa");
         reset(audit, guard);
 

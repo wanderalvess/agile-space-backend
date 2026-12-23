@@ -59,14 +59,14 @@ class CargoDoJiraFluxosTest {
     }
 
     private ProjectMemberRole linha(String role, String source) {
-        return ProjectMemberRole.builder().id("r1").projectId("P1").roleName(role).roleKey("X").email("ana@totvs.com.br")
+        return ProjectMemberRole.builder().id("r1").projectId("P1").roleName(role).roleKey("X").email("ana@example.com")
                 .jiraAccountId("acc1").displayName("Ana").source(source).isLeadership(false).build();
     }
 
     @Test
     @DisplayName("claim preenche o cargo vazio com a role canônica da linha do Jira e audita")
     void claimPreencheVazio() {
-        User ana = User.builder().id("u1").name("Ana").email("ana@totvs.com.br").role("MEMBER").build();
+        User ana = User.builder().id("u1").name("Ana").email("ana@example.com").role("MEMBER").build();
         onboarding(linha("Developer", null)).claim("r1", ana);
 
         assertEquals("Desenvolvedor(a)", ana.getJobTitle());
@@ -77,11 +77,11 @@ class CargoDoJiraFluxosTest {
     @Test
     @DisplayName("claim não sobrescreve cargo existente nem usa linha de decisão humana (MANUAL/INVITE)")
     void claimNaoSobrescreve() {
-        User comCargo = User.builder().id("u1").name("Ana").email("ana@totvs.com.br").jobTitle("Analista de QA").build();
+        User comCargo = User.builder().id("u1").name("Ana").email("ana@example.com").jobTitle("Analista de QA").build();
         onboarding(linha("Developer", "JIRA")).claim("r1", comCargo);
         assertEquals("Analista de QA", comCargo.getJobTitle());
 
-        User semCargo = User.builder().id("u2").name("Ana").email("ana@totvs.com.br").build();
+        User semCargo = User.builder().id("u2").name("Ana").email("ana@example.com").build();
         onboarding(linha("Developer", "MANUAL")).claim("r1", semCargo);
         assertNull(semCargo.getJobTitle());
         verify(audit, never()).save(any(AuditLog.class));
@@ -95,7 +95,7 @@ class CargoDoJiraFluxosTest {
         UserService service = new UserService();
         ReflectionTestUtils.setField(service, "userRepository", users);
         ReflectionTestUtils.setField(service, "auditLogRepository", audit);
-        User alvo = User.builder().id("m1").email("m@totvs.com.br").role("MEMBER").active(true).build();
+        User alvo = User.builder().id("m1").email("m@example.com").role("MEMBER").active(true).build();
         when(users.findById("m1")).thenReturn(Optional.of(alvo));
         ObjectMapper om = new ObjectMapper();
 

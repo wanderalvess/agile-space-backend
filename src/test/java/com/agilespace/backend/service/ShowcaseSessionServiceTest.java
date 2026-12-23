@@ -164,16 +164,16 @@ class ShowcaseSessionServiceTest {
             ShowcaseSession newSession = ShowcaseSession.builder()
                     .name("Review com fundo TOTVS")
                     .status("planning")
-                    .presentationBackground("/showcase/fundo-totvs.webp")
+                    .presentationBackground("/showcase/fundo-sede.webp")
                     .presentationTheme("glass")
                     .build();
             when(repository.save(any(ShowcaseSession.class))).thenAnswer(i -> i.getArgument(0));
 
             ShowcaseSession saved = service.saveSession(newSession, "user-author");
 
-            assertEquals("/showcase/fundo-totvs.webp", saved.getPresentationBackground());
+            assertEquals("/showcase/fundo-sede.webp", saved.getPresentationBackground());
             assertEquals("glass", saved.getPresentationTheme());
-            verify(repository).save(argThat(s -> "/showcase/fundo-totvs.webp".equals(s.getPresentationBackground())));
+            verify(repository).save(argThat(s -> "/showcase/fundo-sede.webp".equals(s.getPresentationBackground())));
         }
 
         @Test

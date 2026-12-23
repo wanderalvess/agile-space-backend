@@ -5,7 +5,7 @@ import lombok.*;
 import java.time.LocalDateTime;
 
 /**
- * Representa um Projeto / Squad com os metadados de Governança corporativa do Jira Profields (TOTVS).
+ * Representa um Projeto / Squad com os metadados de Governança corporativa do Jira Profields da empresa.
  */
 @Entity
 @Table(name = "projects")
@@ -25,7 +25,7 @@ public class ProjectConfig {
     private String name; // Nome do Projeto
 
     @Column(name = "segment_name")
-    private String segmentName; // Ex: "Distribuição TOTVS Goiânia"
+    private String segmentName; // Ex: "Distribuição Goiânia"
 
     @Column(name = "tribe_name")
     private String tribeName; // Ex: "Distribuição"

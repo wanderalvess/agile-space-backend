@@ -42,7 +42,7 @@ class LinkRequestApprovalPolicyTest {
     }
 
     private static User user(String id, String role) {
-        return User.builder().id(id).email(id + "@totvs.com.br").name("Pessoa " + id).role(role).build();
+        return User.builder().id(id).email(id + "@example.com").name("Pessoa " + id).role(role).build();
     }
 
     private static RoleDto role(String key, boolean leadership) {
@@ -231,14 +231,14 @@ class LinkRequestApprovalPolicyTest {
                 ProjectConfig.builder().id("SQ").build(), ProjectConfig.builder().id("IRMA").build()));
         when(projectMemberRoleRepository.findByProjectIdsUpper(any())).thenReturn(List.of(
                 pmr("SQ", "AGILE_MASTER", true, "am", null, null),
-                pmr("SQ", "PRODUCT_OWNER", true, null, "po@totvs.com.br", null),
+                pmr("SQ", "PRODUCT_OWNER", true, null, "po@example.com", null),
                 pmr("SQ", "DEVELOPER", false, "dev", null, null),
                 pmr("SQ", "SCRUM_MASTER", false, "falso", null, null),
                 pmr("SQ", "AGILE_COACH", true, "coach", null, null),
                 pmr("IRMA", "PEOPLE_LEAD", true, null, null, "jira-pl"),
                 pmr("IRMA", "AGILE_MASTER", true, "am-irma", null, null)));
         when(userRepository.findActiveByIds(Set.of("am"))).thenReturn(List.of(user("am", "MEMBER")));
-        when(userRepository.findActiveByEmails(Set.of("po@totvs.com.br"))).thenReturn(List.of(user("po", "MEMBER")));
+        when(userRepository.findActiveByEmails(Set.of("po@example.com"))).thenReturn(List.of(user("po", "MEMBER")));
         when(userRepository.findActiveByJiraAccountIds(Set.of("jira-pl"))).thenReturn(List.of(user("pl", "MEMBER")));
 
         assertEquals(Set.of("am", "po", "pl"), policy.approverUserIds("sq", LinkRequest.KIND_CONTRIBUTOR));

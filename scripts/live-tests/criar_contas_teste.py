@@ -5,7 +5,7 @@ Uso:
     python criar_contas_teste.py --qtd 30
     python criar_contas_teste.py --base https://app.espacoagil.com.br/api --qtd 30 --sim
 
-- E-mails: <prefixo>.<NN>@<dominio>, ex.: carga.01@totvs.com.br. Use um domínio aceito pelo ALLOWED_EMAIL_DOMAIN.
+- E-mails: <prefixo>.<NN>@<dominio>, ex.: carga.01@example.com. Use um domínio aceito pelo ALLOWED_EMAIL_DOMAIN.
 - Senha: lida de CARGA_SENHA ou perguntada na hora (nunca vai na linha de comando nem no arquivo de saída).
   É a mesma para todas as contas; só use senha de teste.
 - Conta que já existe: entra com a senha e só atualiza o token (rodar de novo é seguro).
@@ -14,7 +14,7 @@ Uso:
 - Servidor que não é local exige --sim, para ninguém criar contas no lugar errado sem querer.
 
 Para apagar as contas depois, rode no servidor (ajuste o prefixo e o domínio):
-    docker exec agile-space-db psql -U <usuario> -d <banco> -c "delete from users where email like 'carga.%@totvs.com.br'"
+    docker exec agile-space-db psql -U <usuario> -d <banco> -c "delete from users where email like 'carga.%@example.com'"
 Se alguma conta entrou em sala ou squad, apague antes os vínculos (poker_participants, project_member_roles,
 squad_members) dessas contas, ou use o painel de administração.
 """
@@ -67,7 +67,7 @@ def main():
                     help='URL da API, terminando em /api (padrão: API_BASE ou http://localhost:8002/api)')
     ap.add_argument('--qtd', type=int, default=20, help='quantas contas (padrão 20, máximo 200)')
     ap.add_argument('--prefixo', default='carga', help='início do e-mail (padrão "carga")')
-    ap.add_argument('--dominio', default='totvs.com.br', help='domínio do e-mail (padrão totvs.com.br)')
+    ap.add_argument('--dominio', default='example.com', help='domínio do e-mail (padrão example.com)')
     ap.add_argument('--inicio', type=int, default=1, help='número da primeira conta (padrão 1)')
     ap.add_argument('--saida', default=os.path.join(HERE, 'contas-teste.json'), help='arquivo de saída')
     ap.add_argument('--sim', action='store_true', help='confirma criar contas num servidor que não é local')

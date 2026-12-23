@@ -23,7 +23,7 @@ class SquadAccessServiceNameMatchTest {
 
     private SquadMember rosterEntry() {
         return SquadMember.builder().squadId("TIMEA").jiraAccountId("ana.n").displayName("Ana Paula Nogueira")
-                .email("ana.paula@totvs.com.br").build();
+                .email("ana.paula@example.com").build();
     }
 
     private User user(String id, String name, String email, String jiraId) {
@@ -35,7 +35,7 @@ class SquadAccessServiceNameMatchTest {
     @Test
     @DisplayName("Homônimo (mesmo nome, outro e-mail e outra conta) NÃO entra na squad")
     void namesakeIsRejected() {
-        user("u-homonimo", "Ana Paula Nogueira", "outra.ana@totvs.com.br", "outra.ana");
+        user("u-homonimo", "Ana Paula Nogueira", "outra.ana@example.com", "outra.ana");
         when(squads.getMembers("TIMEA")).thenReturn(List.of(rosterEntry()));
 
         assertFalse(service.matchesSquad("TIMEA", "u-homonimo", "MEMBER"));
@@ -44,7 +44,7 @@ class SquadAccessServiceNameMatchTest {
     @Test
     @DisplayName("Quem tem o mesmo e-mail do roster entra")
     void sameEmailMatches() {
-        user("u-ana", "Ana", "ANA.PAULA@totvs.com.br", null);
+        user("u-ana", "Ana", "ANA.PAULA@example.com", null);
         when(squads.getMembers("TIMEA")).thenReturn(List.of(rosterEntry()));
 
         assertTrue(service.matchesSquad("TIMEA", "u-ana", "MEMBER"));
@@ -62,7 +62,7 @@ class SquadAccessServiceNameMatchTest {
     @Test
     @DisplayName("Quem reivindicou a vaga (\"Sou eu\") entra, mesmo com nome e e-mail diferentes")
     void claimedSeatMatches() {
-        user("u-claim", "Apelido", "pessoal@totvs.com.br", null);
+        user("u-claim", "Apelido", "pessoal@example.com", null);
         SquadMember claimed = rosterEntry();
         claimed.setClaimedByUid("u-claim");
         when(squads.getMembers("TIMEA")).thenReturn(List.of(claimed));

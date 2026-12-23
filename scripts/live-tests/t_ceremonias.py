@@ -12,8 +12,8 @@ except Exception:
 BASE = os.environ.get('API_BASE', 'http://localhost:8002/api')
 HERE = os.path.dirname(os.path.abspath(__file__))
 tokens = json.load(open(os.path.join(HERE, 'tokens.json')))
-T = lambda e: tokens[e + '@totvs.com.br']['token']
-ID = lambda e: tokens[e + '@totvs.com.br']['id']
+T = lambda e: tokens[e + '@example.com']['token']
+ID = lambda e: tokens[e + '@example.com']['id']
 ana, bruno, carla, dani, adm = 'ana.master', 'bruno.dev', 'carla.qa', 'dani.fora', 'adm.root'
 results = []
 

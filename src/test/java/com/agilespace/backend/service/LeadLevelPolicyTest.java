@@ -356,7 +356,7 @@ class LeadLevelPolicyTest {
 
         controller.setLeadPolicy(LeadPolicy.OFF);
         assertThrows(ResponseStatusException.class, () -> controller.getSquadMembersForUser("qualquer@x.com", as("lead", "LEAD")));
-        assertEquals(200, controller.getSquadMembersForUser("lead@totvs.com.br", as("lead", "LEAD")).getStatusCode().value(), "o próprio");
+        assertEquals(200, controller.getSquadMembersForUser("lead@example.com", as("lead", "LEAD")).getStatusCode().value(), "o próprio");
         assertEquals(200, controller.getSquadMembersForUser("qualquer@x.com", as("admin", "ADMIN")).getStatusCode().value());
     }
 

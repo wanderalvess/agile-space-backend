@@ -69,11 +69,11 @@ class AuthzDiffIntegrationTest {
     // ---------- fixtures ----------
 
     private String token(String id, String role) {
-        return "Bearer " + jwtTokenUtil.generateToken(id, id + "@totvs.com.br", "Pessoa " + id, role, null, null, null);
+        return "Bearer " + jwtTokenUtil.generateToken(id, id + "@example.com", "Pessoa " + id, role, null, null, null);
     }
 
     private User user(String id, String role, String squadId, String jobTitle) {
-        return userRepository.save(User.builder().id(id).email(id + "@totvs.com.br").name("Pessoa " + id).role(role).active(true)
+        return userRepository.save(User.builder().id(id).email(id + "@example.com").name("Pessoa " + id).role(role).active(true)
                 .defaultProjectId(squadId).jobTitle(jobTitle).build());
     }
 
@@ -83,12 +83,12 @@ class AuthzDiffIntegrationTest {
 
     private void pmr(String id, String project, String key, String roleName, boolean lead, String userId) {
         jdbc.update("INSERT INTO project_member_roles (id, project_id, role_name, role_key, display_name, email, user_id, is_leadership, source) "
-                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'MANUAL')", id, project, roleName, key, "Nome " + id, userId + "@totvs.com.br", userId, lead);
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'MANUAL')", id, project, roleName, key, "Nome " + id, userId + "@example.com", userId, lead);
     }
 
     private void roster(String squad, String userId) {
         squadMemberRepository.save(SquadMember.builder().dbId(squad + "_" + userId).squadId(squad).jiraAccountId("jira-" + userId)
-                .displayName("Pessoa " + userId).email(userId + "@totvs.com.br").role("Developer").build());
+                .displayName("Pessoa " + userId).email(userId + "@example.com").role("Developer").build());
     }
 
     /** SQ1 com liderança (am), um dev por vínculo e quatro pessoas que só existem pelo modelo antigo; SQ2 sem liderança. */
@@ -155,7 +155,7 @@ class AuthzDiffIntegrationTest {
                 .andExpect(jsonPath("$.truncated").value(false))
                 .andReturn().getResponse().getContentAsString();
 
-        assertFalse(body.contains("@totvs.com.br"), "sem e-mail no authz-diff");
+        assertFalse(body.contains("@example.com"), "sem e-mail no authz-diff");
         JsonNode first = mapper.readTree(body).get("sample").get(0);
         assertTrue(first.has("userId") && first.has("squad") && first.has("check") && first.has("reason"));
 

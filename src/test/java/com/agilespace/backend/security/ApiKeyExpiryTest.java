@@ -50,7 +50,7 @@ class ApiKeyExpiryTest {
     }
 
     private User user(String id, String role, boolean active, String squad) {
-        return User.builder().id(id).email(id + "@totvs.com.br").name(id).role(role).active(active).defaultProjectId(squad).build();
+        return User.builder().id(id).email(id + "@example.com").name(id).role(role).active(active).defaultProjectId(squad).build();
     }
 
     @Test
@@ -174,7 +174,7 @@ class ApiKeyExpiryTest {
         UserService service = mock(UserService.class);
         UserJiraConfig cfg = new UserJiraConfig();
         cfg.setUserId("u2");
-        cfg.setDomain("jira.totvs.com.br");
+        cfg.setDomain("jira.example.com");
         cfg.setToken("SEGREDO-PAT");
         when(service.getJiraConfig("u2")).thenReturn(cfg);
         UserController controller = controllerWith(service);
@@ -185,7 +185,7 @@ class ApiKeyExpiryTest {
         assertEquals(200, adminView.getStatusCode().value());
         Map<?, ?> body = (Map<?, ?>) adminView.getBody();
         assertEquals(true, body.get("configured"));
-        assertEquals("jira.totvs.com.br", body.get("domain"));
+        assertEquals("jira.example.com", body.get("domain"));
         assertFalse(body.containsKey("token"));
         assertFalse(adminView.getBody().toString().contains("SEGREDO-PAT"));
 
@@ -198,7 +198,7 @@ class ApiKeyExpiryTest {
         UserService service = mock(UserService.class);
         UserTdnConfig cfg = new UserTdnConfig();
         cfg.setUserId("u2");
-        cfg.setBaseUrl("https://tdn.totvs.com");
+        cfg.setBaseUrl("https://tdn.example.com");
         cfg.setToken("SEGREDO-TDN");
         when(service.getTdnConfig("u2")).thenReturn(cfg);
         UserController controller = controllerWith(service);

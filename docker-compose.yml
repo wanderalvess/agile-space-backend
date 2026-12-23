@@ -128,6 +128,9 @@ services:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8002/api}
         NEXT_PUBLIC_SPRING_API_URL: ${NEXT_PUBLIC_SPRING_API_URL:-http://localhost:8002/api}
         NEXT_PUBLIC_GOOGLE_CLIENT_ID: ${NEXT_PUBLIC_GOOGLE_CLIENT_ID:-}
+        # Endereços da empresa: repositório de layouts do Jolt (usuário/repositório) e o domínio do TDN.
+        NEXT_PUBLIC_JOLT_LAYOUTS_REPO: ${NEXT_PUBLIC_JOLT_LAYOUTS_REPO:-}
+        NEXT_PUBLIC_TDN_HOST: ${NEXT_PUBLIC_TDN_HOST:-}
         # Pré-baixa o modelo de embedding (~470MB) na imagem: a busca semântica funciona sem depender de saída
         # para huggingface.co no runtime. 0 desliga (a imagem fica menor e o modelo baixa na 1a chamada).
         PRELOAD_EMBEDDING_MODEL: ${PRELOAD_EMBEDDING_MODEL:-1}

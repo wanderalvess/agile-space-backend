@@ -83,11 +83,11 @@ class ActionPlanOriginIntegrationTest {
 
     private void user(String id, String role, String squadId) {
         jdbc.update("INSERT INTO users (id, email, name, role, is_active, is_guest, default_project_id) VALUES (?, ?, ?, ?, TRUE, FALSE, ?)",
-                id, id + "@totvs.com.br", "Pessoa " + id, role, squadId);
+                id, id + "@example.com", "Pessoa " + id, role, squadId);
     }
 
     private String token(String id, String role) {
-        return "Bearer " + jwtTokenUtil.generateToken(id, id + "@totvs.com.br", "Pessoa " + id, role, null, null, null);
+        return "Bearer " + jwtTokenUtil.generateToken(id, id + "@example.com", "Pessoa " + id, role, null, null, null);
     }
 
     private String admin() { return token("adm", "ADMIN"); }

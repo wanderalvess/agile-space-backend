@@ -77,7 +77,7 @@ class SprintPlanReviewServiceTest {
         plan = SprintPlan.builder().id("P1").squadId("SQ1").jiraSprintId("S3").sprintName("Sprint 3")
                 .startDate(d(2)).endDate(d(13)).status(SprintPlan.STATUS_REVISAO).goal("Entregar X")
                 .reserveMode(SprintPlan.RESERVE_HORAS).version(1L).build();
-        squad = Squad.builder().jiraDomain("totvs.atlassian.net").build();
+        squad = Squad.builder().jiraDomain("empresa.atlassian.net").build();
         tasks.add(new DistTask("I1", "A-1", "Pai A-1", h("8"), h("4"), List.of(
                 sub("A-1-1", "DEV", "acc-ana", 2, 4), sub("A-1-2", "QA", "acc-diego", 5, 6))));
         items.add(item("I1", "A-1", false, false));
@@ -222,7 +222,7 @@ class SprintPlanReviewServiceTest {
     @DisplayName("nome real dos campos vem do resolvedor (cache) quando conhecido")
     void previewFieldNamesFromResolver() {
         squad.setJiraStartField("customfield_1");
-        when(resolver.peek("totvs.atlassian.net")).thenReturn(new JiraDateFieldResolver.Resolution(
+        when(resolver.peek("empresa.atlassian.net")).thenReturn(new JiraDateFieldResolver.Resolution(
                 List.of(new FieldRef("customfield_1", "Data e Hora de Início")),
                 List.of(new FieldRef("customfield_2", "Data e Hora de Fim")),
                 Map.of("customfield_1", "Data e Hora de Início", "customfield_2", "Data e Hora de Fim")));
@@ -292,7 +292,7 @@ class SprintPlanReviewServiceTest {
     @Test
     @DisplayName("link do Jira da squad; null sem domínio")
     void jiraUrl() {
-        assertEquals("https://totvs.atlassian.net/secure/RapidBoard.jspa", review().jiraSprintUrl());
+        assertEquals("https://empresa.atlassian.net/secure/RapidBoard.jspa", review().jiraSprintUrl());
         squad.setJiraDomain(null);
         assertNull(review().jiraSprintUrl());
     }
@@ -301,13 +301,13 @@ class SprintPlanReviewServiceTest {
     @DisplayName("link do Jira com board e sprint do plano; sem sprint omite o parametro; sem board usa o link generico")
     void jiraUrlBoardAndSprint() {
         squad.setRapidViewId("123");
-        assertEquals("https://totvs.atlassian.net/secure/RapidBoard.jspa?rapidView=123&view=planning&selectedIssue=&sprint=S3".replace("S3", "3"),
+        assertEquals("https://empresa.atlassian.net/secure/RapidBoard.jspa?rapidView=123&view=planning&selectedIssue=&sprint=S3".replace("S3", "3"),
                 withSprint("3").jiraSprintUrl());
         plan.setJiraSprintId(null);
-        assertEquals("https://totvs.atlassian.net/secure/RapidBoard.jspa?rapidView=123&view=planning&selectedIssue=",
+        assertEquals("https://empresa.atlassian.net/secure/RapidBoard.jspa?rapidView=123&view=planning&selectedIssue=",
                 review().jiraSprintUrl());
         squad.setRapidViewId("");
-        assertEquals("https://totvs.atlassian.net/secure/RapidBoard.jspa", review().jiraSprintUrl());
+        assertEquals("https://empresa.atlassian.net/secure/RapidBoard.jspa", review().jiraSprintUrl());
     }
 
     private ReviewView withSprint(String id) {

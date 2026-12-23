@@ -74,13 +74,13 @@ class PrimeiroUsuarioInstalacaoLimpaTest {
     }
 
     private JsonNode register(String who) throws Exception {
-        String body = "{\"email\":\"" + who + "@totvs.com.br\",\"name\":\"Pessoa " + who + "\",\"password\":\"senha-forte-123\"}";
+        String body = "{\"email\":\"" + who + "@example.com\",\"name\":\"Pessoa " + who + "\",\"password\":\"senha-forte-123\"}";
         return mapper.readTree(mockMvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON).content(body))
                 .andReturn().getResponse().getContentAsString());
     }
 
     private JsonNode login(String who) throws Exception {
-        String body = "{\"email\":\"" + who + "@totvs.com.br\",\"password\":\"senha-forte-123\"}";
+        String body = "{\"email\":\"" + who + "@example.com\",\"password\":\"senha-forte-123\"}";
         return mapper.readTree(mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content(body))
                 .andReturn().getResponse().getContentAsString());
     }
@@ -120,7 +120,7 @@ class PrimeiroUsuarioInstalacaoLimpaTest {
 
         // O primeiro ADMIN (SQL, README) cria a equipe e entra como liderança (Agile Master).
         register("root");
-        jdbc.update("UPDATE users SET role = 'ADMIN' WHERE email = 'root@totvs.com.br'");
+        jdbc.update("UPDATE users SET role = 'ADMIN' WHERE email = 'root@example.com'");
         String root = bearer(login("root"));
         assertEquals(200, status(post("/api/projects").header("Authorization", root).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"id\":\"TIMEB\",\"name\":\"Time B\"}")));
@@ -162,7 +162,7 @@ class PrimeiroUsuarioInstalacaoLimpaTest {
     void primeiroAdmin_criaAEquipePeloProjeto_eNaoPrecisaDeRosterNemSquadIdNemCargo() throws Exception {
         register("root");
         // README: o primeiro ADMIN é promovido por SQL (não há bootstrap de admin no código). O token novo traz o papel.
-        jdbc.update("UPDATE users SET role = 'ADMIN' WHERE email = 'root@totvs.com.br'");
+        jdbc.update("UPDATE users SET role = 'ADMIN' WHERE email = 'root@example.com'");
         String auth = bearer(login("root"));
 
         assertEquals(200, status(post("/api/projects").header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)

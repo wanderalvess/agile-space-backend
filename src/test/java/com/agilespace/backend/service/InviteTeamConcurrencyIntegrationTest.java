@@ -60,11 +60,11 @@ class InviteTeamConcurrencyIntegrationTest {
     }
 
     private User newUser(String id) {
-        return userRepository.save(User.builder().id(id).email(id + "@totvs.com.br").name("Pessoa " + id).build());
+        return userRepository.save(User.builder().id(id).email(id + "@example.com").name("Pessoa " + id).build());
     }
 
     private Invite teamInvite(Integer max) {
-        return service.createTeamInvite("SQ", "Developer", max, 7, "lead@totvs.com.br", true);
+        return service.createTeamInvite("SQ", "Developer", max, 7, "lead@example.com", true);
     }
 
     @Test
@@ -144,7 +144,7 @@ class InviteTeamConcurrencyIntegrationTest {
     void revogadoNaoAceitaMaisMasQuemEntrouContinua() {
         Invite invite = teamInvite(5);
         service.acceptInvite(invite.getToken(), newUser("ana"));
-        service.revoke(invite.getId(), "SQ", "lead@totvs.com.br");
+        service.revoke(invite.getId(), "SQ", "lead@example.com");
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> service.acceptInvite(invite.getToken(), newUser("bia")));
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());

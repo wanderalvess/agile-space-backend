@@ -99,8 +99,8 @@ public class AuthService {
     }
 
     // Vazio (default em application.yml) = autocadastro liberado pra qualquer e-mail — usado em
-    // dev/teste, onde os fixtures usam @empresa.com.br. Em produção (application-prod.yml) tem
-    // default "totvs.com.br", já que essa ferramenta é interna à TOTVS.
+    // dev/teste, onde os fixtures usam @empresa.com.br. Em produção (application-prod.yml) é
+    // obrigatório informar os domínios no ambiente (ALLOWED_EMAIL_DOMAIN).
     @Value("${app.security.allowed-email-domain:}")
     private String allowedEmailDomain;
 
@@ -123,7 +123,7 @@ public class AuthService {
 
     /**
      * Casamento exato do domínio: exatamente um "@" e o que vem depois dele igual a um domínio da lista.
-     * Evita "evil-totvs.com.br" (endsWith frouxo) e "a@x.com@totvs.com.br".
+     * Evita "evil-empresa.com.br" (endsWith frouxo) e "a@x.com@empresa.com.br".
      */
     boolean isEmailDomainAllowed(String email) {
         List<String> domains = allowedDomains();

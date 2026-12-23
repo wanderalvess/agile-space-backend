@@ -119,7 +119,7 @@ public class JoltJavaEngineService {
 
         List<Map<String, Object>> operations = readOperations(normalizedSpec);
 
-        // As operações rodam na ordem em que foram escritas. O Chainr não conhece as da TOTVS, então cada uma delas
+        // As operações rodam na ordem em que foram escritas. O Chainr não conhece as do Smart Hub, então cada uma delas
         // fecha o trecho anterior, decodifica o resultado até ali e abre o próximo.
         Object current = normalizedInput;
         List<Object> pending = new ArrayList<>();
@@ -219,7 +219,7 @@ public class JoltJavaEngineService {
             parsed = objectMapper.readValue(trimmed, Object.class);
         }
 
-        // Se for um envelope completo de layout TOTVS SmartHub
+        // Se for um envelope completo de layout Smart Hub
         if (parsed instanceof Map<?, ?> map) {
             Object candidate = null;
             if (map.containsKey("tabela")) {
@@ -271,7 +271,7 @@ public class JoltJavaEngineService {
     /** Operações nativas do Jolt 0.1.8 que a Sandbox executa. */
     public static final List<String> NATIVE_OPS = List.of("shift", "default", "remove", "sort", "cardinality",
             "modify-overwrite-beta", "modify-default-beta", "modify-define-beta");
-    /** Operações do Smart Hub da TOTVS, executadas aqui. */
+    /** Operações do Smart Hub, executadas aqui. */
     public static final List<String> TOTVS_OPS = List.of("custom-decode", "custom-totvs");
 
     /**
@@ -304,7 +304,7 @@ public class JoltJavaEngineService {
     }
 
     /**
-     * Operação TOTVS {@code custom-decode}/{@code custom-totvs}: decodifica campos Base64 (JSON vira objeto, texto fica
+     * Operação empresa {@code custom-decode}/{@code custom-totvs}: decodifica campos Base64 (JSON vira objeto, texto fica
      * texto), já que o Chainr não conhece a operação. A regra segue o mesmo formato das outras specs: chaves com o
      * nome do campo, {@code "*"} (ou {@code "[*]"}) para cada item de lista ou valor de objeto, e na folha uma ação que
      * começa com {@code =base64ToObject}. O motor JS do navegador (jolt-lite) foi removido: a Sandbox executa só aqui.

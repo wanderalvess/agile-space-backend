@@ -118,11 +118,11 @@ Só calcula para o **próprio chamador** (nunca para outra pessoa). Sempre 200 p
 [
   {
     "id": "7d1c…",
-    "requester": { "id": "u-123", "name": "Ana Paula", "email": "ana@totvs.com.br" },
+    "requester": { "id": "u-123", "name": "Ana Paula", "email": "ana@example.com" },
     "projectKey": "DDWMISSI",
     "memberId": null,
     "memberName": null,
-    "emailInJira": "ana.nogueira@totvs.com.br",
+    "emailInJira": "ana.nogueira@example.com",
     "message": "Entrei no time esta semana",
     "status": "PENDING",
     "createdAt": "2026-10-17T12:00:00Z",
@@ -185,7 +185,7 @@ O solicitante desiste de um pedido **ainda pendente**. Sem corpo. O solicitante 
   "projectKey": "DDWMISSI",
   "memberId": "m1",
   "memberName": "Ana Paula Nogueira",
-  "emailInJira": "ana.nogueira@totvs.com.br",
+  "emailInJira": "ana.nogueira@example.com",
   "message": "Sou o AM",
   "status": "CANCELLED",
   "createdAt": "2026-10-17T12:00:00Z",

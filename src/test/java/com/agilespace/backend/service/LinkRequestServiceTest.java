@@ -68,7 +68,7 @@ class LinkRequestServiceTest {
     private static ProjectMemberRole row(String id, String userId, boolean leadership) {
         return ProjectMemberRole.builder().id(id).projectId("DDWMISSI").roleName(leadership ? "Agile Master" : "Developer")
                 .roleKey(leadership ? "AGILE_MASTER" : "DEVELOPER").displayName("Ana Paula Nogueira")
-                .email("ana.nogueira@totvs.com.br").jiraAccountId("acc-ana").userId(userId).isLeadership(leadership).build();
+                .email("ana.nogueira@example.com").jiraAccountId("acc-ana").userId(userId).isLeadership(leadership).build();
     }
 
     private static LinkRequestCreateRequest body(String project, String memberId, String email, String message) {
@@ -77,7 +77,7 @@ class LinkRequestServiceTest {
 
     private static LinkRequest pending(String id, String memberId) {
         return LinkRequest.builder().id(id).requesterUserId("u1").projectKey("DDWMISSI").memberId(memberId)
-                .emailInJira("ana.nogueira@totvs.com.br").status(LinkRequest.PENDING).createdAt(LocalDateTime.now()).build();
+                .emailInJira("ana.nogueira@example.com").status(LinkRequest.PENDING).createdAt(LocalDateTime.now()).build();
     }
 
     /** A decisão grava 2 linhas de auditoria (a da V74 com e-mail e a _BY só com ids): pega a da ação pedida. */
@@ -101,7 +101,7 @@ class LinkRequestServiceTest {
         when(projectConfigRepository.existsById("DDWMISSI")).thenReturn(true);
         when(projectMemberRoleRepository.findById("m1")).thenReturn(Optional.of(row("m1", null, true)));
 
-        LinkRequestCreatedDto created = service.create(ana(), body(" ddwmissi ", " m1 ", " Ana.Nogueira@totvs.com.br ", "  sou o AM  "));
+        LinkRequestCreatedDto created = service.create(ana(), body(" ddwmissi ", " m1 ", " Ana.Nogueira@example.com ", "  sou o AM  "));
 
         assertEquals("PENDING", created.status());
         assertNotNull(created.id());
@@ -112,7 +112,7 @@ class LinkRequestServiceTest {
         assertEquals("u1", r.getRequesterUserId());
         assertEquals("DDWMISSI", r.getProjectKey());
         assertEquals("m1", r.getMemberId());
-        assertEquals("Ana.Nogueira@totvs.com.br", r.getEmailInJira());
+        assertEquals("Ana.Nogueira@example.com", r.getEmailInJira());
         assertEquals("sou o AM", r.getMessage());
 
         ArgumentCaptor<AuditLog> audit = ArgumentCaptor.forClass(AuditLog.class);
@@ -315,7 +315,7 @@ class LinkRequestServiceTest {
         ProjectMemberRole row = row("m1", null, false);
         LinkRequest request = stubApproval(pending("p1", "m1"), row, requester);
 
-        AdminLinkRequestDto out = service.approve("p1", null, "adm", "adm@totvs.com.br");
+        AdminLinkRequestDto out = service.approve("p1", null, "adm", "adm@example.com");
 
         assertEquals("u1", row.getUserId());
         assertEquals("acc-ana", requester.getJiraAccountId());
@@ -323,13 +323,13 @@ class LinkRequestServiceTest {
         verifyNoInteractions(squadMemberRepository);
         assertEquals("APPROVED", request.getStatus());
         assertEquals("APPROVED", out.status());
-        assertEquals("adm@totvs.com.br", out.decidedBy());
+        assertEquals("adm@example.com", out.decidedBy());
         assertNotNull(out.decidedAt());
         assertEquals("m1", out.memberId());
         verify(linkRequestRepository).save(request);
 
         AuditLog audit = savedAudit("LINK_REQUEST_APPROVED");
-        assertEquals("adm@totvs.com.br", audit.getPerformedBy());
+        assertEquals("adm@example.com", audit.getPerformedBy());
         AuditLog by = savedAudit("LINK_REQUEST_APPROVED_BY");
         assertEquals("adm", by.getPerformedBy());
         assertTrue(by.getDetails().contains("via=ADMIN") && by.getDetails().contains("squad=DDWMISSI"));
@@ -345,7 +345,7 @@ class LinkRequestServiceTest {
         ProjectMemberRole row = row("m1", null, true);
         stubApproval(pending("p1", "m1"), row, requester);
 
-        service.approve("p1", null, "adm", "adm@totvs.com.br");
+        service.approve("p1", null, "adm", "adm@example.com");
 
         assertEquals("u1", row.getUserId());
         assertTrue(row.isLeadership());
@@ -362,7 +362,7 @@ class LinkRequestServiceTest {
         ProjectMemberRole chosen = row("m2", null, false);
         LinkRequest request = stubApproval(pending("p1", "m1"), chosen, requester);
 
-        AdminLinkRequestDto out = service.approve("p1", " m2 ", "adm", "adm@totvs.com.br");
+        AdminLinkRequestDto out = service.approve("p1", " m2 ", "adm", "adm@example.com");
 
         assertEquals("m2", request.getMemberId());
         assertEquals("m2", out.memberId());
@@ -376,7 +376,7 @@ class LinkRequestServiceTest {
         ProjectMemberRole row = row("m1", "outra", false);
         LinkRequest request = stubApproval(pending("p1", "m1"), row, ana());
 
-        assertStatus(HttpStatus.CONFLICT, () -> service.approve("p1", null, "adm", "adm@totvs.com.br"));
+        assertStatus(HttpStatus.CONFLICT, () -> service.approve("p1", null, "adm", "adm@example.com"));
 
         assertEquals("outra", row.getUserId());
         assertEquals("PENDING", request.getStatus());
@@ -440,11 +440,11 @@ class LinkRequestServiceTest {
         when(linkRequestRepository.findByIdForUpdate("p1")).thenReturn(Optional.of(request));
         when(userRepository.findAllById(any())).thenReturn(List.of(ana()));
 
-        AdminLinkRequestDto out = service.reject("p1", " e-mail não confere ", "adm", "adm@totvs.com.br");
+        AdminLinkRequestDto out = service.reject("p1", " e-mail não confere ", "adm", "adm@example.com");
 
         assertEquals("REJECTED", out.status());
         assertEquals("e-mail não confere", out.decisionNote());
-        assertEquals("adm@totvs.com.br", out.decidedBy());
+        assertEquals("adm@example.com", out.decidedBy());
         assertNotNull(out.decidedAt());
         verify(linkRequestRepository).save(request);
         verify(projectMemberRoleRepository, never()).save(any());

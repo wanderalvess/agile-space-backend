@@ -56,14 +56,14 @@ class SquadDiscrepanciasServiceTest {
         notifRepo = mock(DiscrepanciaNotificacaoRepository.class);
         service = new SquadDiscrepanciasService(squadService, cockpit, access, jira, cfgRepo, notifRepo);
         Squad squad = new Squad();
-        squad.setJiraDomain("totvs.atlassian.net");
+        squad.setJiraDomain("empresa.atlassian.net");
         when(squadService.getSquad("SQ1")).thenReturn(Optional.of(squad));
         when(access.isSquadLeadership("SQ1", "lider", "USER")).thenReturn(true);
         when(access.isSquadLeadership("SQ1", "dev", "USER")).thenReturn(false);
         UserJiraConfig cfg = new UserJiraConfig();
         cfg.setUserId("lider");
         cfg.setToken("tok");
-        cfg.setDomain("totvs.atlassian.net");
+        cfg.setDomain("empresa.atlassian.net");
         when(cfgRepo.findById("lider")).thenReturn(Optional.of(cfg));
         when(notifRepo.findBySquadIdAndJiraKeyInAndCreatedAtAfter(anyString(), any(), any())).thenReturn(List.of());
     }

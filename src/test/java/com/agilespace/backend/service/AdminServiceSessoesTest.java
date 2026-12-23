@@ -74,7 +74,7 @@ class AdminServiceSessoesTest {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         ReflectionTestUtils.setField(service, "jdbcTemplate", jdbc);
         UnifiedSessionDto porId = UnifiedSessionDto.builder().id("1").type("poker").creatorId("u-1").createdAt("2026-12-10 10:00").build();
-        UnifiedSessionDto porEmail = UnifiedSessionDto.builder().id("2").type("retro").creatorId("Helen@Totvs.com.br").createdAt("2026-12-09 10:00").build();
+        UnifiedSessionDto porEmail = UnifiedSessionDto.builder().id("2").type("retro").creatorId("Helen@Example.com").createdAt("2026-12-09 10:00").build();
         UnifiedSessionDto desconhecido = UnifiedSessionDto.builder().id("3").type("health").creatorId("ninguem").createdAt("2026-12-08 10:00").build();
         when(jdbc.query(contains("FROM poker_rooms"), any(RowMapper.class), any())).thenReturn(List.of(porId));
         when(jdbc.query(contains("FROM retro_boards"), any(RowMapper.class), any())).thenReturn(List.of(porEmail));
@@ -84,7 +84,7 @@ class AdminServiceSessoesTest {
         when(jdbc.query(contains("FROM sprint_plannings"), any(RowMapper.class), any())).thenReturn(List.of());
         doAnswer(inv -> {
             org.springframework.jdbc.core.RowCallbackHandler h = inv.getArgument(2);
-            for (String[] u : new String[][]{{"u-1", "ana@totvs.com.br", "Ana Souza"}, {"u-2", "helen@totvs.com.br", "Helen Amorim"}}) {
+            for (String[] u : new String[][]{{"u-1", "ana@example.com", "Ana Souza"}, {"u-2", "helen@example.com", "Helen Amorim"}}) {
                 java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
                 when(rs.getString("id")).thenReturn(u[0]);
                 when(rs.getString("email")).thenReturn(u[1]);

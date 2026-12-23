@@ -19,14 +19,14 @@ O contêiner do Postgres precisa se chamar `agile-space-db` (é o nome do `docke
 
 ## Várias contas de teste (carga, muitos usuários)
 
-`criar_contas_teste.py` cria N contas `carga.NN@totvs.com.br` e grava e-mail, id e token em `contas-teste.json` (fora do git; tokens valem 24 h). A senha vem de `CARGA_SENHA` ou é perguntada na hora; nunca vai para a linha de comando nem para o arquivo. Rodar de novo só renova os tokens. Respeita o limite de 10 cadastros/logins por minuto por IP (30 contas ≈ 3 min). Servidor que não é local exige `--sim`.
+`criar_contas_teste.py` cria N contas `carga.NN@example.com` e grava e-mail, id e token em `contas-teste.json` (fora do git; tokens valem 24 h). A senha vem de `CARGA_SENHA` ou é perguntada na hora; nunca vai para a linha de comando nem para o arquivo. Rodar de novo só renova os tokens. Respeita o limite de 10 cadastros/logins por minuto por IP (30 contas ≈ 3 min). Servidor que não é local exige `--sim`.
 
 ```bash
 python criar_contas_teste.py --qtd 30                                                 # backend local (API_BASE)
 python criar_contas_teste.py --base https://app.espacoagil.com.br/api --qtd 30 --sim   # homologação
 ```
 
-Para apagar depois: `delete from users where email like 'carga.%@totvs.com.br'` no banco (veja o cabeçalho do script).
+Para apagar depois: `delete from users where email like 'carga.%@example.com'` no banco (veja o cabeçalho do script).
 
 Carga numa sala do Poker com essas contas: `node t_carga_poker.js` (precisa de `npm install ws`). A primeira conta cria a sala, revela e abre a rodada seguinte; as outras entram aos poucos, abrem o WebSocket, mandam heartbeat a cada 25 s como a tela e votam em toda rodada. No fim mostra p50/p95 por chamada, quanto o voto e a revelação levam para chegar aos outros e quantos WebSocket caíram; exclui a sala (use `--manter` para guardar). Opções: `--pessoas`, `--duracao` (s), `--rodada` (s), `--rampa` (s), `--squad`, `--contas`. De uma só máquina o servidor aceita 300 chamadas/min por IP; o script alonga a rodada para caber e avisa se não couber.
 

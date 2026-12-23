@@ -9,7 +9,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 /**
- * DTO que consolida todas as informações do Projeto / Governança (Profields TOTVS).
+ * DTO que consolida todas as informações do Projeto / Governança (Profields).
  */
 @Data
 @Builder
@@ -21,7 +21,7 @@ public class ProjectDetailDto {
     private String name;
 
     // ----- 1. Informações Gerais -----
-    private String segmentName; // Ex: "Distribuição TOTVS Goiânia"
+    private String segmentName; // Ex: "Distribuição Goiânia"
     private String tribeName;   // Ex: "Distribuição"
     private String locality;    // Ex: "Goiânia"
     private String vicePresident; // Ex: "Marcelo Eduardo Sant'anna Cosentino"

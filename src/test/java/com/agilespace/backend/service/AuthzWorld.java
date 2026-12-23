@@ -152,19 +152,19 @@ public final class AuthzWorld {
         return this;
     }
 
-    /** Usuário ativo com e-mail {@code <id>@totvs.com.br}. */
+    /** Usuário ativo com e-mail {@code <id>@example.com}. */
     public User user(String id, String role, String squadId) {
-        User u = User.builder().id(id).email(id + "@totvs.com.br").name("Pessoa " + id).role(role).active(true).defaultProjectId(squadId).build();
+        User u = User.builder().id(id).email(id + "@example.com").name("Pessoa " + id).role(role).active(true).defaultProjectId(squadId).build();
         users.add(u);
         return u;
     }
 
-    /** Linha de vínculo ligada à conta pelo e-mail {@code <userId>@totvs.com.br}. */
+    /** Linha de vínculo ligada à conta pelo e-mail {@code <userId>@example.com}. */
     public AuthzWorld link(String rowId, String userId, String project, String roleKey, String roleName, boolean leadership) {
         ProjectMemberRole r = new ProjectMemberRole();
         r.setId(rowId);
         r.setProjectId(project);
-        r.setEmail(userId + "@totvs.com.br");
+        r.setEmail(userId + "@example.com");
         r.setRoleKey(roleKey);
         r.setRoleName(roleName);
         r.setDisplayName("Nome " + rowId);
@@ -187,10 +187,10 @@ public final class AuthzWorld {
         return this;
     }
 
-    /** Vaga do roster (squad_members) casando com a conta pelo e-mail {@code <userId>@totvs.com.br}. */
+    /** Vaga do roster (squad_members) casando com a conta pelo e-mail {@code <userId>@example.com}. */
     public AuthzWorld rosterOf(String userId, String squad) {
         roster.add(SquadMember.builder().dbId(squad + "_" + userId).squadId(squad).jiraAccountId("jira-" + userId)
-                .displayName("Pessoa " + userId + " (roster)").email(userId + "@totvs.com.br").role("Developer").build());
+                .displayName("Pessoa " + userId + " (roster)").email(userId + "@example.com").role("Developer").build());
         return this;
     }
 

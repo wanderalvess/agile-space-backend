@@ -75,7 +75,7 @@ class LinkRequestSquadApprovalTest {
     // ---------- fixtures ----------
 
     private static User person(String id, String role) {
-        return User.builder().id(id).name("Pessoa " + id).email(id + "@totvs.com.br").role(role).build();
+        return User.builder().id(id).name("Pessoa " + id).email(id + "@example.com").role(role).build();
     }
 
     private static MembershipDto direct(String squad, String tribe, String key, boolean leadership) {
@@ -409,7 +409,7 @@ class LinkRequestSquadApprovalTest {
         assertStatus(HttpStatus.NOT_FOUND, () -> off.rejectInSquad("SQ", "r1", null, am.getId(), "x"));
         verify(linkRequestRepository, never()).save(any());
 
-        assertEquals("APPROVED", off.approve("r1", null, "adm", "adm@totvs.com.br").status());
+        assertEquals("APPROVED", off.approve("r1", null, "adm", "adm@example.com").status());
     }
 
     // ---------- criação do pedido ----------
@@ -492,12 +492,12 @@ class LinkRequestSquadApprovalTest {
     void approveCreatesPmrForContributorWithoutRow() {
         squadExists("SQ", "Tribo A");
         User am = caller("am", "MEMBER", direct("SQ", "Tribo A", "AGILE_MASTER", true));
-        User dev = User.builder().id("dev1").name("Dev Um").email("dev1@totvs.com.br").jiraAccountId("acc-dev").role("MEMBER").build();
+        User dev = User.builder().id("dev1").name("Dev Um").email("dev1@example.com").jiraAccountId("acc-dev").role("MEMBER").build();
         when(userRepository.findById("dev1")).thenReturn(Optional.of(dev));
         when(userRepository.findAllById(any())).thenReturn(List.of(dev));
         LinkRequest req = pendingRequest("r1", "dev1", "SQ", null, "CONTRIBUTOR", "Analista de QA");
 
-        AdminLinkRequestDto out = service.approveInSquad("SQ", "r1", null, am.getId(), "am@totvs.com.br");
+        AdminLinkRequestDto out = service.approveInSquad("SQ", "r1", null, am.getId(), "am@example.com");
 
         ArgumentCaptor<ProjectMemberRole> saved = ArgumentCaptor.forClass(ProjectMemberRole.class);
         verify(projectMemberRoleRepository, atLeastOnce()).save(saved.capture());
@@ -509,7 +509,7 @@ class LinkRequestSquadApprovalTest {
         assertEquals("QA", created.getRoleName());
         assertEquals("QA", created.getRoleKey());
         assertEquals("Dev Um", created.getDisplayName());
-        assertEquals("dev1@totvs.com.br", created.getEmail());
+        assertEquals("dev1@example.com", created.getEmail());
         assertEquals("acc-dev", created.getJiraAccountId());
         assertEquals("APPROVED", out.status());
         assertEquals("APPROVED", req.getStatus());
@@ -583,7 +583,7 @@ class LinkRequestSquadApprovalTest {
         requesterExists("dev1");
         LinkRequest req = pendingRequest("r1", "dev1", "SQ", null, "CONTRIBUTOR", "QA");
 
-        AdminLinkRequestDto out = service.rejectInSquad("SQ", "r1", " fora do time ", po.getId(), "po@totvs.com.br");
+        AdminLinkRequestDto out = service.rejectInSquad("SQ", "r1", " fora do time ", po.getId(), "po@example.com");
 
         assertEquals("REJECTED", out.status());
         assertEquals("fora do time", req.getDecisionNote());

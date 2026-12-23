@@ -592,8 +592,8 @@ class JiraProfieldsServiceTest {
         @DisplayName("Mesma pessoa por e-mail (sem caixa) vira uma só, com o cargo de maior prioridade")
         void mergesByEmailKeepingHighestRole() {
             List<ProjectMemberRole> out = JiraProfieldsService.dedupeMembers(List.of(
-                    m("a1", "Marielen Leite", "marielen.leite@totvs.com.br", "Agile Master", true),
-                    m("a2", "Marielen Cristine de Almeida Leite", "MARIELEN.LEITE@TOTVS.COM.BR", "Developer", false)));
+                    m("a1", "Marielen Leite", "marielen.leite@example.com", "Agile Master", true),
+                    m("a2", "Marielen Cristine de Almeida Leite", "MARIELEN.LEITE@EXAMPLE.COM", "Developer", false)));
             assertEquals(1, out.size());
             assertEquals("Agile Master", out.get(0).getRoleName());
             assertTrue(out.get(0).isLeadership());
@@ -604,12 +604,12 @@ class JiraProfieldsServiceTest {
         void mergesByNameAndKeepsDistinctPeople() {
             List<ProjectMemberRole> out = JiraProfieldsService.dedupeMembers(List.of(
                     m("a1", "Bruna de Brito Alves", null, "Developer", false),
-                    m("a2", "BRUNA DE BRITO ALVES", "bruna@totvs.com.br", "QA", false),
-                    m("a3", "Charly Ribeiro", "charly@totvs.com.br", "Developer", false)));
+                    m("a2", "BRUNA DE BRITO ALVES", "bruna@example.com", "QA", false),
+                    m("a3", "Charly Ribeiro", "charly@example.com", "Developer", false)));
             assertEquals(2, out.size());
             ProjectMemberRole bruna = out.stream().filter(p -> p.getDisplayName().toLowerCase().contains("bruna")).findFirst().orElseThrow();
             assertEquals("QA", bruna.getRoleName());                 // cargo específico vence Developer
-            assertEquals("bruna@totvs.com.br", bruna.getEmail());    // completa o e-mail que faltava
+            assertEquals("bruna@example.com", bruna.getEmail());    // completa o e-mail que faltava
         }
     }
 

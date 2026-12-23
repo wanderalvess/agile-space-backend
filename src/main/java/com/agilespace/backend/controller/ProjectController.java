@@ -104,7 +104,7 @@ public class ProjectController {
     }
 
     /**
-     * Sincroniza um projeto diretamente com a API Profields do Jira TOTVS.
+     * Sincroniza um projeto diretamente com a API Profields do Jira da empresa.
      */
     @PostMapping("/sync/{projectKey}")
     public ResponseEntity<ProjectDetailDto> syncProject(
