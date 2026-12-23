@@ -173,6 +173,39 @@ public class SquadCapacityServiceTest {
         assertEquals("SPRINT-1", resolved.horasProdutivasSource());
     }
 
+    @Test
+    public void resolve_pastSprintDoesNotInheritFromANewerOne() {
+        stubSprintHistory("SQ1", "SPRINT-1", "SPRINT-2", "SPRINT-3");
+        when(repository.findBySquadIdAndSprintIdAndJiraAccountId("SQ1", "SPRINT-1", "acc-1"))
+                .thenReturn(Optional.of(config("DEV", 4, 0, 6.0)));
+        when(repository.findBySquadIdAndSprintIdAndJiraAccountId("SQ1", "SPRINT-3", "acc-1"))
+                .thenReturn(Optional.of(config("QA", 9, 0, 8.0)));
+
+        SquadCapacityService.ResolvedPersonConfig resolved = service.resolve("SQ1", "SPRINT-2", "acc-1");
+
+        assertEquals("DEV", resolved.papel());
+        assertEquals("SPRINT-1", resolved.papelSource());
+    }
+
+    @Test
+    public void resolveAll_givesTheSameAsOneByOne() {
+        stubSprintHistory("SQ1", "SPRINT-1");
+        SquadPersonConfig c = config("DEV", 5, 1, null);
+        c.setSprintId("SPRINT-1");
+        c.setJiraAccountId("acc-1");
+        when(repository.findBySquadId("SQ1")).thenReturn(java.util.List.of(c));
+        var ana = com.agilespace.backend.domain.SquadMember.builder().jiraAccountId("acc-1").capacityHoursPerDay(6.0).build();
+        var bia = com.agilespace.backend.domain.SquadMember.builder().jiraAccountId("acc-2").build();
+
+        var all = service.resolveAll("SQ1", "SPRINT-2", java.util.List.of(ana, bia));
+
+        assertEquals("DEV", all.get("acc-1").papel());
+        assertTrue(all.get("acc-1").papelInherited());
+        assertEquals(6.0, all.get("acc-1").horasProdutivas());
+        assertEquals("", all.get("acc-2").papel());
+        assertEquals(8.0, all.get("acc-2").horasProdutivas());
+    }
+
     // ---------- fim da herança: Equipe, padrão da squad, 8h ----------
 
     private void withTeamRepo(Double teamHours, Double squadDefault) {

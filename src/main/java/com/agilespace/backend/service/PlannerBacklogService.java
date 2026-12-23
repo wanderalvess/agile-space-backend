@@ -52,6 +52,16 @@ public class PlannerBacklogService {
 
     @Transactional(readOnly = true)
     public BacklogView view(String squadId, String sprintKey, String query, boolean onlyWithHours) {
+        return build(squadId, sprintKey, query, onlyWithHours, true);
+    }
+
+    /** O que a liderança pode escolher: sem as já concluídas, que só estão no snapshot por fazerem parte de um plano. */
+    @Transactional(readOnly = true)
+    public BacklogView candidates(String squadId, String sprintKey, String query, boolean onlyWithHours) {
+        return build(squadId, sprintKey, query, onlyWithHours, false);
+    }
+
+    private BacklogView build(String squadId, String sprintKey, String query, boolean onlyWithHours, boolean includeDone) {
         String key = SubtaskTypeMappingService.normalizeSprintKey(sprintKey);
         List<SquadIssueSnapshot> rows = snapshotRepository.findBySquadIdAndInPlannerBacklogTrue(squadId);
         Map<String, SquadIssueSnapshot> parents = new LinkedHashMap<>();
@@ -78,6 +88,7 @@ public class PlannerBacklogService {
         Map<String, UnclassifiedType> unclassified = new LinkedHashMap<>();
         String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
         for (SquadIssueSnapshot p : parents.values()) {
+            if (!includeDone && "done".equalsIgnoreCase(p.getStatusCategory())) continue;
             if (!q.isEmpty() && !(p.getJiraKey().toLowerCase(Locale.ROOT).contains(q)
                     || (p.getTitle() != null && p.getTitle().toLowerCase(Locale.ROOT).contains(q)))) continue;
             List<SquadIssueSnapshot> subs = new ArrayList<>(subsByParent.getOrDefault(p.getJiraKey(), List.of()));

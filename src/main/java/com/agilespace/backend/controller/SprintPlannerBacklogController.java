@@ -65,7 +65,7 @@ public class SprintPlannerBacklogController {
             @RequestParam(required = false, defaultValue = "false") boolean onlyWithHours,
             HttpServletRequest request) {
         squadAccessService.requireSquadReadAccess(squadId, request);
-        return ResponseEntity.ok(backlogService.view(squadId, sprintKey, q, onlyWithHours));
+        return ResponseEntity.ok(backlogService.candidates(squadId, sprintKey, q, onlyWithHours));
     }
 
     @GetMapping("/subtask-types")

@@ -247,7 +247,8 @@ public class SprintPlanDistributionService {
                     Node node = nodeByKey.get(s.key());
                     boolean owned = ownerId != null;
                     if (cls != null && owned) allocated.merge(ownerId, countedH, BigDecimal::add);
-                    boolean canClaim = distributionStage && cls != null && !owned
+                    boolean done = "done".equalsIgnoreCase(s.statusCategory());
+                    boolean canClaim = distributionStage && cls != null && !owned && !done
                             && (caller.leadership() || (myRow != null && myRow.included() && cls.equals(myRow.papel())));
                     boolean canEditDates = distributionStage && cls != null && owned
                             && (caller.leadership() || ownerId.equals(me));
@@ -258,7 +259,7 @@ public class SprintPlanDistributionService {
                             row == null ? null : row.getStartDate(), row == null ? null : row.getEndDate(),
                             cls == null || node == null ? null : SprintPlanChain.startsAfterKey(node, nodes),
                             cls == null || node == null ? null : SprintPlanChain.minStart(node, nodes),
-                            canClaim, canEditDates, s.status()));
+                            canClaim, canEditDates, s.status(), done));
                 }
             }
             tasks.add(new DistTask(item.getId(), item.getParentKey(), iv.title(), iv.devHours(), iv.qaHours(), subs));
@@ -289,6 +290,10 @@ public class SprintPlanDistributionService {
                 new SprintInfo(plan.getStartDate(), plan.getEndDate(), hol), tasks, people, warnings);
     }
 
+    private static boolean covers(AbsenceEntry a, LocalDate d) {
+        return !d.isBefore(a.startDate()) && !d.isAfter(a.endDate());
+    }
+
     /** Alertas (nunca bloqueiam). */
     static List<DistWarning> warnings(SprintPlan plan, List<DistTask> tasks, List<DistPerson> people, Set<LocalDate> holidays) {
         List<DistWarning> w = new ArrayList<>();
@@ -302,11 +307,19 @@ public class SprintPlanDistributionService {
         }
         for (DistTask t : tasks) {
             for (DistSubtask s : t.subtasks()) {
-                if (!"DEV".equals(s.cls()) && !"QA".equals(s.cls())) continue;
+                // Concluída no Jira (comum na sobra da sprint anterior): não há o que distribuir nem datar.
+                if ((!"DEV".equals(s.cls()) && !"QA".equals(s.cls())) || s.done()) continue;
                 if (s.assigneeId() == null) {
                     w.add(new DistWarning("SUBTASK_UNASSIGNED", s.key() + " (" + s.typeName() + ") ainda não tem responsável.",
                             s.key(), null));
                     continue;
+                }
+                DistPerson owner = people.stream().filter(p -> p.accountId().equals(s.assigneeId())).findFirst().orElse(null);
+                if (owner == null || !s.cls().equals(owner.role())) {
+                    w.add(new DistWarning("ASSIGNEE_OUT_OF_CAPACITY", s.key() + " (" + s.cls() + ") está com "
+                            + (s.assigneeName() == null ? "alguém que saiu da squad" : s.assigneeName())
+                            + ", que não conta mais como " + s.cls() + " neste plano. Troque a pessoa ou ajuste a capacidade.",
+                            s.key(), s.assigneeId()));
                 }
                 if (s.startDate() == null || s.endDate() == null) {
                     w.add(new DistWarning("SUBTASK_NO_DATES", s.key() + " (" + s.typeName() + ") está sem datas.",
@@ -318,6 +331,14 @@ public class SprintPlanDistributionService {
                 }
                 if (holidays.contains(s.startDate()) || holidays.contains(s.endDate())) {
                     w.add(new DistWarning("TASK_ON_HOLIDAY", s.key() + " começa ou termina em feriado.", s.key(), s.assigneeId()));
+                }
+                if (!SprintPlanCalculator.isWeekday(s.startDate()) || !SprintPlanCalculator.isWeekday(s.endDate())) {
+                    w.add(new DistWarning("TASK_ON_WEEKEND", s.key() + " começa ou termina no fim de semana.", s.key(), s.assigneeId()));
+                }
+                if (owner != null && owner.absences() != null && owner.absences().stream().filter(a -> a.hours() == null)
+                        .anyMatch(a -> covers(a, s.startDate()) || covers(a, s.endDate()))) {
+                    w.add(new DistWarning("TASK_ON_ABSENCE", s.key() + " começa ou termina em dia de ausência de " + owner.name() + ".",
+                            s.key(), s.assigneeId()));
                 }
                 if (s.minStartDate() != null && s.startDate().isBefore(s.minStartDate())) {
                     boolean qa = "QA".equals(s.cls());

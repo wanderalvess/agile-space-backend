@@ -33,6 +33,18 @@ public class SprintPlanController {
     private final SprintPlanDistributionService distributionService;
     private final SprintPlanReviewService reviewService;
     private final SquadAccessService squadAccessService;
+    /** Opcional: avisa quem está com o plano aberto. O serviço já confirmou a transação quando o controller chama. */
+    private com.agilespace.backend.websocket.SprintPlanWebSocketHandler webSocketHandler;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setWebSocketHandler(com.agilespace.backend.websocket.SprintPlanWebSocketHandler webSocketHandler) {
+        this.webSocketHandler = webSocketHandler;
+    }
+
+    private <T> T changed(String planId, T result) {
+        if (webSocketHandler != null) webSocketHandler.broadcastRefresh(planId);
+        return result;
+    }
 
     @GetMapping
     public List<PlanSummary> list(@PathVariable String squadId, HttpServletRequest request) {
@@ -57,7 +69,7 @@ public class SprintPlanController {
     public PlanView patch(@PathVariable String squadId, @PathVariable String planId,
                           @RequestBody(required = false) PatchPlanRequest body, HttpServletRequest request) {
         requireLeadership(squadId, request);
-        return service.patch(squadId, planId, body, userId(request));
+        return changed(planId, service.patch(squadId, planId, body, userId(request)));
     }
 
     @PostMapping("/{planId}/status")
@@ -65,7 +77,7 @@ public class SprintPlanController {
                            @RequestBody(required = false) StatusRequest body, HttpServletRequest request) {
         requireLeadership(squadId, request);
         String before = body != null && SprintPlan.STATUS_REVISAO.equals(body.to()) ? service.currentStatus(squadId, planId) : null;
-        PlanView view = service.changeStatus(squadId, planId, body, userId(request));
+        PlanView view = changed(planId, service.changeStatus(squadId, planId, body, userId(request)));
         // DISTRIBUICAO -> REVISAO só avisa (subtarefa sem dono/sem datas, pessoa acima da capacidade...), nunca bloqueia.
         if (SprintPlan.STATUS_DISTRIBUICAO.equals(before)) {
             view = view.withWarnings(distributionService.warningsFor(squadId, planId));
@@ -90,14 +102,14 @@ public class SprintPlanController {
     public CapacityRow updatePerson(@PathVariable String squadId, @PathVariable String planId, @PathVariable String accountId,
                                     @RequestBody(required = false) CapacityUpdateRequest body, HttpServletRequest request) {
         requireLeadership(squadId, request);
-        return service.updatePerson(squadId, planId, accountId, body);
+        return changed(planId, service.updatePerson(squadId, planId, accountId, body));
     }
 
     @PostMapping("/{planId}/absences")
     public ResponseEntity<AbsenceView> addAbsence(@PathVariable String squadId, @PathVariable String planId,
                                                   @RequestBody(required = false) AbsenceRequest body, HttpServletRequest request) {
         requireLeadership(squadId, request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(service.addAbsence(squadId, planId, body, userId(request)));
+        return ResponseEntity.status(HttpStatus.CREATED).body(changed(planId, service.addAbsence(squadId, planId, body, userId(request))));
     }
 
     @DeleteMapping("/{planId}/absences/{absenceId}")
@@ -105,6 +117,7 @@ public class SprintPlanController {
                                               @PathVariable String absenceId, HttpServletRequest request) {
         requireLeadership(squadId, request);
         service.deleteAbsence(squadId, planId, absenceId);
+        changed(planId, null);
         return ResponseEntity.noContent().build();
     }
 
@@ -112,7 +125,7 @@ public class SprintPlanController {
     public List<HolidayDto> holidays(@PathVariable String squadId, @PathVariable String planId,
                                      @RequestBody(required = false) List<HolidayDto> body, HttpServletRequest request) {
         requireLeadership(squadId, request);
-        return service.replaceHolidays(squadId, planId, body);
+        return changed(planId, service.replaceHolidays(squadId, planId, body));
     }
 
     @PutMapping("/{planId}/reserve-types")
@@ -120,7 +133,7 @@ public class SprintPlanController {
                                               @RequestBody(required = false) List<ReserveTypeRequest> body,
                                               HttpServletRequest request) {
         requireLeadership(squadId, request);
-        return service.replaceReserveTypes(squadId, planId, body);
+        return changed(planId, service.replaceReserveTypes(squadId, planId, body));
     }
 
     // ---- Escopo (E3) ----
@@ -135,7 +148,7 @@ public class SprintPlanController {
     public ResponseEntity<ScopeView> addItems(@PathVariable String squadId, @PathVariable String planId,
                                               @RequestBody(required = false) AddItemsRequest body, HttpServletRequest request) {
         requireLeadership(squadId, request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(scopeService.addItems(squadId, planId, body, userId(request), true));
+        return ResponseEntity.status(HttpStatus.CREATED).body(changed(planId, scopeService.addItems(squadId, planId, body, userId(request), true)));
     }
 
     @DeleteMapping("/{planId}/items/{itemId}")
@@ -143,6 +156,7 @@ public class SprintPlanController {
                                            @PathVariable String itemId, HttpServletRequest request) {
         requireLeadership(squadId, request);
         scopeService.removeItem(squadId, planId, itemId);
+        changed(planId, null);
         return ResponseEntity.noContent().build();
     }
 
@@ -150,7 +164,7 @@ public class SprintPlanController {
     public ScopeView reorderItems(@PathVariable String squadId, @PathVariable String planId,
                                   @RequestBody(required = false) ReorderItemsRequest body, HttpServletRequest request) {
         requireLeadership(squadId, request);
-        return scopeService.reorder(squadId, planId, body, true);
+        return changed(planId, scopeService.reorder(squadId, planId, body, true));
     }
 
     /** Revisão (E5): resumo, pendências e prévia do que iria ao Jira. Somente leitura. */

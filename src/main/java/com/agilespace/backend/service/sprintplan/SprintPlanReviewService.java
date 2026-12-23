@@ -99,6 +99,11 @@ public class SprintPlanReviewService {
                     w.subtaskKey() == null ? null : itemBySub.get(w.subtaskKey())));
         }
         for (ItemView it : scope.items()) {
+            if (!it.inBacklog()) {
+                out.add(new Pending("ITEM_NOT_IN_JIRA", "WARNING", it.parentKey() + " não veio na última sincronização do Jira, "
+                        + "então as subtarefas dela não aparecem aqui. Sincronize o backlog no Escopo; se continuar assim, "
+                        + "confira se ela ainda existe no Jira.", null, null, it.id()));
+            }
             if (it.divergent()) {
                 out.add(new Pending("TITLE_DIVERGENCE", "WARNING", it.parentKey()
                         + ": as horas do título diferem da soma das subtarefas.", null, null, it.id()));

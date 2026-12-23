@@ -60,9 +60,11 @@ public class SprintPlanCapacityService {
 
         List<CapacityRow> rows = new ArrayList<>();
         double dev = 0, qa = 0;
-        for (SquadMember m : squadMemberRepository.findBySquadIdOrderByDisplayNameAsc(plan.getSquadId())) {
+        List<SquadMember> members = squadMemberRepository.findBySquadIdOrderByDisplayNameAsc(plan.getSquadId());
+        Map<String, ResolvedPersonConfig> configs = squadCapacityService.resolveAll(plan.getSquadId(), plan.sprintKey(), members);
+        for (SquadMember m : members) {
             String acc = m.getJiraAccountId();
-            ResolvedPersonConfig cfg = squadCapacityService.resolve(plan.getSquadId(), plan.sprintKey(), acc);
+            ResolvedPersonConfig cfg = configs.get(acc);
             SprintPlanPerson ov = overrides.get(acc);
             boolean included = ov == null || ov.isIncluded();
             BigDecimal personFocus = ov == null ? null : ov.getFocusFactorPct();

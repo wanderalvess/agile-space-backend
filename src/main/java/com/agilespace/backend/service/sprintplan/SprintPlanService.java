@@ -140,6 +140,7 @@ public class SprintPlanService {
         plan.setStartDate(start);
         plan.setEndDate(end);
         if (req.goal() != null) plan.setGoal(trimToNull(req.goal()));
+        linkJiraSprint(plan, trimToNull(req.jiraSprintId()), req.jiraGoal());
         if (req.reserveMode() != null) {
             if (!SprintPlan.RESERVE_HORAS.equals(req.reserveMode()) && !SprintPlan.RESERVE_FOCO.equals(req.reserveMode())) {
                 throw unprocessable("Modo de reserva inválido: use HORAS ou FOCO.");
@@ -155,6 +156,25 @@ public class SprintPlanService {
         plan.setUpdatedAt(Instant.now());
         plan = planRepository.saveAndFlush(plan);
         return toView(plan, true, userId);
+    }
+
+    /**
+     * Liga à sprint do Jira um plano que nasceu preenchido à mão. A chave do plano passa a ser a da sprint, então o que
+     * a liderança definiu por pessoa vai junto. Plano já ligado não troca de sprint.
+     */
+    private void linkJiraSprint(SprintPlan plan, String jiraSprintId, String jiraGoal) {
+        if (jiraSprintId == null || jiraSprintId.equals(plan.getJiraSprintId())) return;
+        if (!jiraSprintId.matches("[0-9]{1,18}")) throw unprocessable("Sprint do Jira inválida.");
+        if (plan.getJiraSprintId() != null && !plan.getJiraSprintId().isBlank()) {
+            throw conflict("Este plano já está ligado a uma sprint do Jira.");
+        }
+        if (planRepository.existsBySquadIdAndJiraSprintId(plan.getSquadId(), jiraSprintId)) {
+            throw conflict("Já existe um plano desta squad para essa sprint.");
+        }
+        String before = plan.sprintKey();
+        plan.setJiraSprintId(jiraSprintId);
+        plan.setJiraGoal(trimToNull(jiraGoal));
+        squadCapacityService.copySprint(plan.getSquadId(), before, plan.sprintKey());
     }
 
     /**
@@ -347,7 +367,7 @@ public class SprintPlanService {
         return new PlanView(p.getId(), p.getSquadId(), p.getVersion(), p.getStatus(),
                 new SprintView(p.getJiraSprintId(), p.getSprintName(), p.getStartDate(), p.getEndDate(), p.sprintKey()),
                 p.getGoal(), new ReserveView(p.getReserveMode(), p.getReservePct(), p.getFocusFactorPct(), types),
-                null, cap, absences, holidays, scope.items(), scope.totals(), assignments,
+                scope.syncedAt(), cap, absences, holidays, scope.items(), scope.totals(), assignments,
                 capacityService.thermometer(p, cap, alloc), perms,
                 SprintPlan.STATUS_ENVIADO.equals(p.getStatus()), p.getUpdatedAt(), null, p.getJiraGoal());
     }

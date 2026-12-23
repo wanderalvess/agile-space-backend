@@ -20,6 +20,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Clock;
@@ -179,6 +180,50 @@ class PlannerBacklogSyncServiceTest {
         ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> service.sync("SQ", "u1"));
         assertEquals(502, ex.getStatusCode().value());
         assertTrue(ex.getReason().contains("429"));
+    }
+
+    private static HttpClientErrorException badRequest() {
+        return HttpClientErrorException.create(org.springframework.http.HttpStatus.BAD_REQUEST, "x", null, null, null);
+    }
+
+    @Test
+    @DisplayName("tarefa já escolhida num plano continua no snapshot em qualquer status; chave apagada no Jira só fica de fora")
+    @SuppressWarnings("unchecked")
+    void keepsPlannedParents() {
+        var plans = mock(com.agilespace.backend.repository.SprintPlanRepository.class);
+        var items = mock(com.agilespace.backend.repository.SprintPlanItemRepository.class);
+        service.setPlanRepositories(plans, items);
+        when(plans.findBySquadIdOrderByStartDateDesc("SQ")).thenReturn(List.of(
+                com.agilespace.backend.domain.SprintPlan.builder().id("P1").squadId("SQ").endDate(java.time.LocalDate.of(2026, 10, 30)).build(),
+                com.agilespace.backend.domain.SprintPlan.builder().id("VELHO").squadId("SQ").endDate(java.time.LocalDate.of(2026, 1, 1)).build()));
+        when(items.findByPlanIdOrderBySortOrderAsc("P1")).thenReturn(List.of(
+                com.agilespace.backend.domain.SprintPlanItem.builder().parentKey("DDWX-9").build(),
+                com.agilespace.backend.domain.SprintPlanItem.builder().parentKey("DDWX-404").build()));
+        when(jiraService.searchIssues(any())).thenAnswer(i -> {
+            String jql = ((JiraSearchRequest) i.getArgument(0)).getJql();
+            if (jql.contains("DDWX-404")) throw badRequest();
+            if (jql.equals("key in (DDWX-9)")) return page(1, issue("DDWX-9", null, "1", "Em desenvolvimento", null, null));
+            if (jql.equals("parent in (DDWX-9)")) return page(1, issue("DDWX-10", "DDWX-9", "10036", "A fazer", 3600L, 3600L));
+            return page(0);
+        });
+
+        service.sync("SQ", "u1");
+
+        ArgumentCaptor<List<SquadIssueSnapshot>> saved = ArgumentCaptor.forClass(List.class);
+        verify(snapshotRepository).saveAll(saved.capture());
+        assertEquals(List.of("DDWX-9", "DDWX-10"), saved.getValue().stream().map(SquadIssueSnapshot::getJiraKey).toList());
+        verify(items, never()).findByPlanIdOrderBySortOrderAsc("VELHO");
+    }
+
+    @Test
+    @DisplayName("falha do Jira não queima a janela de 5 min, e token recusado vira mensagem clara")
+    void jiraFailureDoesNotBurnWindow() {
+        when(jiraService.searchIssues(any())).thenReturn(ResponseEntity.status(401).build());
+        for (int i = 0; i < 2; i++) {
+            ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> service.sync("SQ", "u1"));
+            assertEquals(502, ex.getStatusCode().value());
+            assertTrue(ex.getReason().contains("recusou o seu token"));
+        }
     }
 
     @Test

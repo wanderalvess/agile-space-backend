@@ -27,7 +27,16 @@ public final class SprintPlanDistributionDtos {
                               BigDecimal estimateH, BigDecimal remainingH, BigDecimal countedH,
                               String assigneeId, String assigneeName, LocalDate startDate, LocalDate endDate,
                               String startsAfterKey, LocalDate minStartDate, boolean canClaim, boolean canEditDates,
-                              String status) {}
+                              String status, boolean done) {
+        public DistSubtask(String key, String title, String typeId, String typeName, String cls, boolean codeReview,
+                           BigDecimal estimateH, BigDecimal remainingH, BigDecimal countedH,
+                           String assigneeId, String assigneeName, LocalDate startDate, LocalDate endDate,
+                           String startsAfterKey, LocalDate minStartDate, boolean canClaim, boolean canEditDates,
+                           String status) {
+            this(key, title, typeId, typeName, cls, codeReview, estimateH, remainingH, countedH, assigneeId, assigneeName,
+                    startDate, endDate, startsAfterKey, minStartDate, canClaim, canEditDates, status, false);
+        }
+    }
 
     public record DistTask(String itemId, String parentKey, String title, BigDecimal devHours, BigDecimal qaHours,
                            List<DistSubtask> subtasks) {}

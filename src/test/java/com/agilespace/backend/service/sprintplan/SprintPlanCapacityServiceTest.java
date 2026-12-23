@@ -41,6 +41,7 @@ class SprintPlanCapacityServiceTest {
 
     SprintPlanCapacityService service;
     SprintPlan plan;
+    private final List<SquadPersonConfig> configs = new java.util.ArrayList<>();
 
     @BeforeEach
     void setUp() {
@@ -54,8 +55,7 @@ class SprintPlanCapacityServiceTest {
         history.addObject().put("sprintId", "S1").put("sprintStart", "2026-10-05");
         history.addObject().put("sprintId", "S2").put("sprintStart", "2026-10-19");
         lenient().when(squadRepository.findById("SQ1")).thenReturn(Optional.of(Squad.builder().id("SQ1").sprintHistory(history).build()));
-        lenient().when(configRepository.findBySquadIdAndSprintIdAndJiraAccountId(anyString(), anyString(), anyString()))
-                .thenReturn(Optional.empty());
+        lenient().when(configRepository.findBySquadId("SQ1")).thenReturn(configs);
         lenient().when(memberRepository.findBySquadIdOrderByDisplayNameAsc("SQ1")).thenReturn(List.of(
                 SquadMember.builder().squadId("SQ1").jiraAccountId("ana").displayName("Ana").build(),
                 SquadMember.builder().squadId("SQ1").jiraAccountId("bia").displayName("Bia").build()));
@@ -65,9 +65,9 @@ class SprintPlanCapacityServiceTest {
     }
 
     private void config(String sprint, String acc, String papel, Integer cod, Integer reg, Double h) {
-        when(configRepository.findBySquadIdAndSprintIdAndJiraAccountId("SQ1", sprint, acc)).thenReturn(Optional.of(
+        configs.add(
                 SquadPersonConfig.builder().squadId("SQ1").sprintId(sprint).jiraAccountId(acc)
-                        .papel(papel).diasCodificacaoTeste(cod).diasRegressivo(reg).horasProdutivas(h).build()));
+                        .papel(papel).diasCodificacaoTeste(cod).diasRegressivo(reg).horasProdutivas(h).build());
     }
 
     private CapacityRow row(CapacityView v, String acc) {

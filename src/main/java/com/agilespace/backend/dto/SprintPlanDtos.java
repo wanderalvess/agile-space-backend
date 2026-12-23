@@ -19,7 +19,13 @@ public final class SprintPlanDtos {
                                     String goal, String jiraGoal) {}
 
     public record PatchPlanRequest(Long version, String sprintName, LocalDate startDate, LocalDate endDate,
-                                   String goal, String reserveMode, BigDecimal reservePct, BigDecimal focusFactorPct) {}
+                                   String goal, String reserveMode, BigDecimal reservePct, BigDecimal focusFactorPct,
+                                   String jiraSprintId, String jiraGoal) {
+        public PatchPlanRequest(Long version, String sprintName, LocalDate startDate, LocalDate endDate, String goal,
+                                String reserveMode, BigDecimal reservePct, BigDecimal focusFactorPct) {
+            this(version, sprintName, startDate, endDate, goal, reserveMode, reservePct, focusFactorPct, null, null);
+        }
+    }
 
     public record StatusRequest(Long version, String to) {}
 

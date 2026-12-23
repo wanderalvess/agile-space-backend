@@ -22,12 +22,24 @@ public class SprintPlanJiraController {
     private final SprintPlanCopyService copyService;
     private final SprintPlanJiraService jiraService;
     private final SquadAccessService squadAccessService;
+    /** Opcional: avisa quem está com o plano aberto. O serviço já confirmou a transação quando o controller chama. */
+    private com.agilespace.backend.websocket.SprintPlanWebSocketHandler webSocketHandler;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setWebSocketHandler(com.agilespace.backend.websocket.SprintPlanWebSocketHandler webSocketHandler) {
+        this.webSocketHandler = webSocketHandler;
+    }
+
+    private <T> T changed(String planId, T result) {
+        if (webSocketHandler != null) webSocketHandler.broadcastRefresh(planId);
+        return result;
+    }
 
     @PostMapping("/{planId}/copy-from-previous")
     public PlanView copyFromPrevious(@PathVariable String squadId, @PathVariable String planId,
                                      @RequestBody(required = false) CopyFromPreviousRequest body, HttpServletRequest request) {
         requireLeadership(squadId, request);
-        return copyService.copyFromPrevious(squadId, planId, body == null ? null : body.sourcePlanId(), userId(request));
+        return changed(planId, copyService.copyFromPrevious(squadId, planId, body == null ? null : body.sourcePlanId(), userId(request)));
     }
 
     @GetMapping("/next-sprint")

@@ -35,6 +35,7 @@ import java.util.regex.Pattern;
  * <ol>
  *   <li>Pais "Refinamento Concluído" do projeto da squad (status por id, quando configurado, ou pelo nome);</li>
  *   <li>Sobra: pais não concluídas da sprint ativa;</li>
+ *   <li>Pais que já estão no escopo de um planejamento em andamento, em qualquer status;</li>
  *   <li>Subtarefas: {@code parent in (...)} em lotes de 50 chaves.</li>
  * </ol>
  * Campos próprios (sem aggregate*), paginação por startAt e nova tentativa em 429 (além da que o JiraService já faz).
@@ -46,6 +47,9 @@ import java.util.regex.Pattern;
 @Slf4j
 public class PlannerBacklogSyncService {
 
+    static final String JIRA_THROTTLED = "O Jira limitou as consultas (429). Tente sincronizar o backlog de novo em alguns minutos.";
+    /** Plano que terminou há mais que isto não segura mais as suas tarefas no snapshot. */
+    static final int PLAN_KEEP_DAYS = 30;
     static final int SUBTASK_PARENT_BATCH = 50;
     static final int PAGE_SIZE = 100;
     static final int MAX_PAGES = 20;
@@ -114,6 +118,17 @@ public class PlannerBacklogSyncService {
         this.goalRefresher = goalRefresher;
     }
 
+    /** Opcionais (fora do construtor): planos em andamento, para não perder do snapshot as tarefas já escolhidas. */
+    private com.agilespace.backend.repository.SprintPlanRepository planRepository;
+    private com.agilespace.backend.repository.SprintPlanItemRepository planItemRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlanRepositories(com.agilespace.backend.repository.SprintPlanRepository planRepository,
+                             com.agilespace.backend.repository.SprintPlanItemRepository planItemRepository) {
+        this.planRepository = planRepository;
+        this.planItemRepository = planItemRepository;
+    }
+
     void setClock(Clock clock) { this.clock = clock; }
     void setSleeper(LongConsumer sleeper) { this.sleeper = sleeper; }
 
@@ -148,8 +163,9 @@ public class PlannerBacklogSyncService {
         try {
             return doSync(squadId, callerUserId);
         } catch (ResponseStatusException e) {
-            // Erro de configuração (sem token/projeto) não queima a janela de 5 min: a pessoa corrige e tenta de novo.
-            if (e.getStatusCode().value() == 400) lastSyncBySquad.remove(squadId);
+            // Falha não queima a janela de 5 min: a pessoa corrige (ou o Jira volta) e tenta de novo. A exceção é o
+            // próprio Jira pedindo para esperar.
+            if (!JIRA_THROTTLED.equals(e.getReason())) lastSyncBySquad.remove(squadId);
             throw e;
         }
     }
@@ -182,6 +198,12 @@ public class PlannerBacklogSyncService {
                 capped.put(i.key(), i);
             }
             parents = capped;
+        }
+
+        // Tarefa já escolhida muda de status ou de sprint no Jira; sem isto ela saía do snapshot e o plano perdia as
+        // subtarefas, os responsáveis e as datas dela.
+        for (List<String> batch : chunk(plannedKeys(squadId, parents.keySet()), SUBTASK_PARENT_BATCH)) {
+            fetchByKeys(domain, token, batch, truncated, parents);
         }
 
         List<String> parentKeys = parents.keySet().stream().filter(k -> ISSUE_KEY.matcher(k).matches()).toList();
@@ -279,7 +301,7 @@ public class PlannerBacklogSyncService {
                 resp = jiraService.searchIssues(req);
             } catch (HttpStatusCodeException e) {
                 if (e.getStatusCode().value() != 429) {
-                    throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Erro ao consultar o Jira: " + e.getStatusCode());
+                    throw jiraError(e.getStatusCode().value());
                 }
                 resp = ResponseEntity.status(429).build();
                 if (e.getResponseHeaders() != null) retryAfter = e.getResponseHeaders().getFirst("Retry-After");
@@ -289,7 +311,7 @@ public class PlannerBacklogSyncService {
                 if (retryAfter == null) retryAfter = resp.getHeaders().getFirst("Retry-After");
                 if (attempt >= MAX_429_RETRIES) {
                     throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
-                            "O Jira limitou as consultas (429). Tente sincronizar o backlog de novo em alguns minutos.");
+                            JIRA_THROTTLED);
                 }
                 long waitMs = retryAfterMillis(retryAfter, attempt);
                 log.warn("Backlog do planner: Jira respondeu 429, nova tentativa {}/{} em {} ms", attempt + 1, MAX_429_RETRIES, waitMs);
@@ -297,13 +319,56 @@ public class PlannerBacklogSyncService {
                 continue;
             }
             if (!resp.getStatusCode().is2xxSuccessful()) {
-                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Erro ao consultar o Jira: " + resp.getStatusCode());
+                throw jiraError(status);
             }
             try {
                 return objectMapper.readTree(resp.getBody() == null ? "{}" : resp.getBody());
             } catch (Exception e) {
                 throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Resposta inválida do Jira ao buscar o backlog.");
             }
+        }
+    }
+
+    private static ResponseStatusException jiraError(int status) {
+        if (status == 401 || status == 403) {
+            return new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                    "O Jira recusou o seu token (" + status + "). Confira o Token de Acesso em Conexão Jira.");
+        }
+        return new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Erro ao consultar o Jira: " + status);
+    }
+
+    /** Chaves do escopo dos planos em andamento da squad que as buscas de refinadas e de sobra não trouxeram. */
+    private List<String> plannedKeys(String squadId, Set<String> already) {
+        if (planRepository == null || planItemRepository == null) return List.of();
+        java.time.LocalDate limit = java.time.LocalDate.ofInstant(clock.instant(), java.time.ZoneOffset.UTC).minusDays(PLAN_KEEP_DAYS);
+        Set<String> keys = new LinkedHashSet<>();
+        for (var plan : planRepository.findBySquadIdOrderByStartDateDesc(squadId)) {
+            if (plan.getEndDate() == null || plan.getEndDate().isBefore(limit)) continue;
+            for (var item : planItemRepository.findByPlanIdOrderBySortOrderAsc(plan.getId())) {
+                String k = item.getParentKey();
+                if (k != null && ISSUE_KEY.matcher(k).matches() && !already.contains(k)) keys.add(k);
+            }
+        }
+        return new ArrayList<>(keys);
+    }
+
+    /**
+     * {@code key in (...)}: o Jira responde 400 para o lote inteiro se uma chave foi apagada ou movida, então o lote
+     * recusado é dividido até isolar a chave ruim, que fica de fora.
+     */
+    private void fetchByKeys(String domain, String token, List<String> keys, boolean[] truncated, Map<String, JiraIssue> into) {
+        if (keys.isEmpty()) return;
+        try {
+            for (JiraIssue i : fetchAll(domain, token, "key in (" + String.join(",", keys) + ")", truncated)) into.putIfAbsent(i.key(), i);
+        } catch (ResponseStatusException e) {
+            if (e.getReason() == null || !e.getReason().endsWith(": 400")) throw e;
+            if (keys.size() == 1) {
+                log.warn("Backlog do planner: {} não existe mais no Jira; segue fora do snapshot.", keys.get(0));
+                return;
+            }
+            int half = keys.size() / 2;
+            fetchByKeys(domain, token, keys.subList(0, half), truncated, into);
+            fetchByKeys(domain, token, keys.subList(half, keys.size()), truncated, into);
         }
     }
 

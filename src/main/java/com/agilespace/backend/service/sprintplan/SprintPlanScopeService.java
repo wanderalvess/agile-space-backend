@@ -47,7 +47,11 @@ public class SprintPlanScopeService {
     private final SprintPlanCapacityService capacityService;
 
     /** Itens + totais calculados. */
-    public record Computed(List<ItemView> items, ScopeTotals totals) {}
+    public record Computed(List<ItemView> items, ScopeTotals totals, String syncedAt) {
+        public Computed(List<ItemView> items, ScopeTotals totals) {
+            this(items, totals, null);
+        }
+    }
 
     // ---------------- Leitura ----------------
 
@@ -70,7 +74,8 @@ public class SprintPlanScopeService {
     @Transactional(readOnly = true)
     public Computed compute(SprintPlan plan) {
         PlannerBacklogService.BacklogView backlog = backlogService.view(plan.getSquadId(), plan.sprintKey(), null, false);
-        return compute(itemRepository.findByPlanIdOrderBySortOrderAsc(plan.getId()), index(backlog));
+        Computed c = compute(itemRepository.findByPlanIdOrderBySortOrderAsc(plan.getId()), index(backlog));
+        return new Computed(c.items(), c.totals(), backlog.syncedAt());
     }
 
     private static Map<String, ParentView> index(PlannerBacklogService.BacklogView backlog) {

@@ -16,9 +16,12 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import static com.agilespace.backend.domain.SquadPersonConfig.GLOBAL_SPRINT_ID;
 
@@ -112,15 +115,50 @@ public class SquadCapacityService {
 
     @Transactional(readOnly = true)
     public ResolvedPersonConfig resolve(String squadId, String currentSprintId, String jiraAccountId) {
-        List<String> priorSprintIds = priorSprintIdsMostRecentFirst(squadId, currentSprintId);
+        return resolveWith(squadRepository.findById(squadId).orElse(null), currentSprintId, jiraAccountId,
+                sprint -> loadOrEmpty(squadId, sprint, jiraAccountId), () -> teamHours(squadId, jiraAccountId));
+    }
 
-        FieldResolution<String> papel = resolveField(squadId, currentSprintId, priorSprintIds, jiraAccountId, SquadPersonConfig::getPapel);
-        FieldResolution<Integer> diasCodTeste = resolveField(squadId, currentSprintId, priorSprintIds, jiraAccountId, SquadPersonConfig::getDiasCodificacaoTeste);
-        FieldResolution<Integer> diasRegressivo = resolveField(squadId, currentSprintId, priorSprintIds, jiraAccountId, SquadPersonConfig::getDiasRegressivo);
-        FieldResolution<Double> horas = resolveField(squadId, currentSprintId, priorSprintIds, jiraAccountId, SquadPersonConfig::getHorasProdutivas);
+    /**
+     * O mesmo que {@link #resolve}, para o time inteiro, lendo as configurações da squad uma vez só. Pessoa a pessoa eram
+     * quatro campos vezes o número de sprints em consultas, e a lista de planejamentos repetia isso por plano.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, ResolvedPersonConfig> resolveAll(String squadId, String currentSprintId, List<SquadMember> members) {
+        Map<String, SquadPersonConfig> byKey = new HashMap<>();
+        for (SquadPersonConfig c : repository.findBySquadId(squadId)) byKey.put(c.getSprintId() + "|" + c.getJiraAccountId(), c);
+        Squad squad = squadRepository.findById(squadId).orElse(null);
+        Map<String, ResolvedPersonConfig> out = new HashMap<>();
+        for (SquadMember m : members) {
+            String acc = m.getJiraAccountId();
+            out.put(acc, resolveWith(squad, currentSprintId, acc,
+                    sprint -> byKey.getOrDefault(sprint + "|" + acc, new SquadPersonConfig()), m::getCapacityHoursPerDay));
+        }
+        return out;
+    }
+
+    /**
+     * Copia o que foi definido em {@code fromSprintId} para {@code toSprintId} (planejamento feito à mão que depois é
+     * ligado à sprint do Jira). Campo definido na origem prevalece; o que ela não define fica como está no destino.
+     */
+    @Transactional
+    public void copySprint(String squadId, String fromSprintId, String toSprintId) {
+        for (SquadPersonConfig c : repository.findBySquadIdAndSprintId(squadId, fromSprintId)) {
+            save(squadId, c.getJiraAccountId(), toSprintId, c);
+        }
+    }
+
+    private ResolvedPersonConfig resolveWith(Squad squad, String currentSprintId, String jiraAccountId,
+                                             Function<String, SquadPersonConfig> lookup, Supplier<Double> teamHours) {
+        List<String> priorSprintIds = priorSprintIdsMostRecentFirst(squad, currentSprintId);
+
+        FieldResolution<String> papel = resolveField(currentSprintId, priorSprintIds, lookup, SquadPersonConfig::getPapel);
+        FieldResolution<Integer> diasCodTeste = resolveField(currentSprintId, priorSprintIds, lookup, SquadPersonConfig::getDiasCodificacaoTeste);
+        FieldResolution<Integer> diasRegressivo = resolveField(currentSprintId, priorSprintIds, lookup, SquadPersonConfig::getDiasRegressivo);
+        FieldResolution<Double> horas = resolveField(currentSprintId, priorSprintIds, lookup, SquadPersonConfig::getHorasProdutivas);
 
         // Sem valor por sprint nem global: a hora padrão da pessoa é a da Equipe, depois a do padrão da squad, depois 8h.
-        if (horas.value() == null) horas = defaultHours(squadId, jiraAccountId);
+        if (horas.value() == null) horas = defaultHours(squad, teamHours.get());
 
         return new ResolvedPersonConfig(
                 jiraAccountId,
@@ -137,29 +175,30 @@ public class SquadCapacityService {
      * Horas por dia da pessoa quando o planner não tem valor próprio: a linha dela na Equipe é a fonte (é o que o
      * acompanhamento e o aviso diário usam), depois o padrão da squad. Sem nenhum dos dois, as 8h fixas.
      */
-    private FieldResolution<Double> defaultHours(String squadId, String jiraAccountId) {
-        if (memberRepository != null && jiraAccountId != null) {
-            SquadMember member = memberRepository.findBySquadIdAndJiraAccountId(squadId, jiraAccountId).orElse(null);
-            Double fromTeam = member != null ? member.getCapacityHoursPerDay() : null;
-            if (fromTeam != null && fromTeam > 0) return new FieldResolution<>(fromTeam, true, SOURCE_EQUIPE);
-        }
-        Squad squad = squadRepository.findById(squadId).orElse(null);
+    private static FieldResolution<Double> defaultHours(Squad squad, Double fromTeam) {
+        if (fromTeam != null && fromTeam > 0) return new FieldResolution<>(fromTeam, true, SOURCE_EQUIPE);
         Double squadDefault = squad != null ? squad.getDefaultDailyCapacityHours() : null;
         if (squadDefault != null && squadDefault > 0) return new FieldResolution<>(squadDefault, true, SOURCE_SQUAD);
         return FieldResolution.empty();
     }
 
-    private <T> FieldResolution<T> resolveField(String squadId, String currentSprintId, List<String> priorSprintIds,
-                                                 String jiraAccountId, Function<SquadPersonConfig, T> extractor) {
+    private Double teamHours(String squadId, String jiraAccountId) {
+        if (memberRepository == null || jiraAccountId == null) return null;
+        return memberRepository.findBySquadIdAndJiraAccountId(squadId, jiraAccountId)
+                .map(SquadMember::getCapacityHoursPerDay).orElse(null);
+    }
+
+    private <T> FieldResolution<T> resolveField(String currentSprintId, List<String> priorSprintIds,
+                                                 Function<String, SquadPersonConfig> lookup, Function<SquadPersonConfig, T> extractor) {
         if (currentSprintId != null && !currentSprintId.isBlank()) {
-            T value = extractor.apply(loadOrEmpty(squadId, currentSprintId, jiraAccountId));
+            T value = extractor.apply(lookup.apply(currentSprintId));
             if (value != null) return new FieldResolution<>(value, false, null);
         }
         for (String priorSprintId : priorSprintIds) {
-            T value = extractor.apply(loadOrEmpty(squadId, priorSprintId, jiraAccountId));
+            T value = extractor.apply(lookup.apply(priorSprintId));
             if (value != null) return new FieldResolution<>(value, true, priorSprintId);
         }
-        T globalValue = extractor.apply(loadOrEmpty(squadId, GLOBAL_SPRINT_ID, jiraAccountId));
+        T globalValue = extractor.apply(lookup.apply(GLOBAL_SPRINT_ID));
         if (globalValue != null) {
             return new FieldResolution<>(globalValue, currentSprintId != null && !currentSprintId.isBlank(), GLOBAL_SPRINT_ID);
         }
@@ -173,17 +212,22 @@ public class SquadCapacityService {
     // Lista de sprints anteriores do squad, mais recente primeiro — equivalente ao
     // "priorSprintIdsSameBoard" do painel anterior: aqui "mesmo board" já é implícito (um squad =
     // um board/projeto Jira), então basta olhar o próprio sprintHistory que o sync já mantém.
-    private List<String> priorSprintIdsMostRecentFirst(String squadId, String currentSprintId) {
-        Squad squad = squadRepository.findById(squadId).orElse(null);
+    // Sprint que já está no histórico só herda das que começaram antes dela: sem isso, abrir uma sprint passada
+    // mostrava a capacidade herdada de uma sprint mais nova.
+    private static List<String> priorSprintIdsMostRecentFirst(Squad squad, String currentSprintId) {
         if (squad == null || squad.getSprintHistory() == null || !squad.getSprintHistory().isArray()) {
             return List.of();
         }
         List<JsonNode> entries = new ArrayList<>();
         squad.getSprintHistory().forEach(entries::add);
+        String currentStart = entries.stream()
+                .filter(e -> e.path("sprintId").asText("").equals(currentSprintId))
+                .map(e -> e.path("sprintStart").asText("")).findFirst().orElse("");
         return entries.stream()
                 .filter(e -> {
                     String id = e.path("sprintId").asText("");
-                    return !id.isBlank() && !id.equals(currentSprintId);
+                    return !id.isBlank() && !id.equals(currentSprintId)
+                            && (currentStart.isBlank() || e.path("sprintStart").asText("").compareTo(currentStart) < 0);
                 })
                 .sorted((a, b) -> b.path("sprintStart").asText("").compareTo(a.path("sprintStart").asText("")))
                 .map(e -> e.path("sprintId").asText(""))

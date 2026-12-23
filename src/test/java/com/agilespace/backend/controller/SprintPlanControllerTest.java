@@ -281,4 +281,17 @@ class SprintPlanControllerTest {
         mvc.perform(as(post("/api/squads/SQ1/sprint-plans/P1/status"), "pl").content("{\"version\":3,\"to\":\"DISTRIBUICAO\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DISTRIBUICAO"));
     }
+
+    @Test
+    @DisplayName("plano criado à mão liga à sprint do Jira uma vez, levando a capacidade; já ligado responde 409")
+    void linksManualPlanToJiraSprint() throws Exception {
+        leader("pl");
+        String base = "/api/squads/SQ1/sprint-plans/P1";
+        plan.setJiraSprintId(null);
+        mvc.perform(as(patch(base), "pl").content("{\"version\":3,\"jiraSprintId\":\"abc\"}")).andExpect(status().isUnprocessableEntity());
+        mvc.perform(as(patch(base), "pl").content("{\"version\":3,\"jiraSprintId\":\"4321\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.sprint.jiraSprintId").value("4321"));
+        verify(squadCapacityService).copySprint("SQ1", "plan-P1", "4321");
+        mvc.perform(as(patch(base), "pl").content("{\"version\":3,\"jiraSprintId\":\"99\"}")).andExpect(status().isConflict());
+    }
 }

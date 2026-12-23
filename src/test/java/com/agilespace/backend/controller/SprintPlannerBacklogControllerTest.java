@@ -91,7 +91,7 @@ class SprintPlannerBacklogControllerTest {
     void readAccess() {
         member();
         controller.getBacklog("SQ", null, null, false, request);
-        verify(backlogService).view("SQ", null, null, false);
+        verify(backlogService).candidates("SQ", null, null, false);
         assertEquals(false, controller.getSubtaskTypes("SQ", null, request).getBody().get("canEdit"));
 
         doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN)).when(access).requireSquadReadAccess("OUTRA", request);

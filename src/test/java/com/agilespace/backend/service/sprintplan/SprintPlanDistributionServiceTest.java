@@ -535,4 +535,48 @@ class SprintPlanDistributionServiceTest {
         List<DistWarning> w = service.warningsFor("SQ1", "P1");
         assertEquals(4, w.stream().filter(x -> x.code().equals("SUBTASK_UNASSIGNED")).count());
     }
+
+    private void assigned(String key, String acc, String cls, LocalDate start, LocalDate end) {
+        store.put(key, SprintPlanAssignment.builder().id("as-" + key).planId("P1").itemId("I1").subtaskKey(key)
+                .jiraAccountId(acc).assignmentClass(cls).startDate(start).endDate(end).build());
+    }
+
+    private List<String> codes(String key) {
+        return service.warningsFor("SQ1", "P1").stream().filter(w -> key.equals(w.subtaskKey())).map(DistWarning::code).toList();
+    }
+
+    @Test
+    @DisplayName("avisa quando o dono saiu da capacidade ou mudou de papel, em vez de as horas sumirem caladas")
+    void warnsAboutOwnerOutOfCapacity() {
+        assigned("A-1-1", "acc-diego", "DEV", d(3), d(4)); // agora é QA
+        assigned("A-1-2", "acc-saiu", "DEV", d(4), d(5));
+        assigned("A-1-3", "acc-diego", "QA", d(5), d(6));
+        assertEquals(List.of("ASSIGNEE_OUT_OF_CAPACITY"), codes("A-1-1"));
+        assertEquals(List.of("ASSIGNEE_OUT_OF_CAPACITY"), codes("A-1-2"));
+        assertEquals(List.of(), codes("A-1-3"));
+    }
+
+    @Test
+    @DisplayName("avisa data em fim de semana e em ausência de dia inteiro do dono")
+    void warnsAboutWeekendAndAbsence() {
+        assigned("A-1-1", "acc-ana", "DEV", d(5), d(7)); // termina no sábado
+        assigned("A-1-2", "acc-bruno", "DEV", d(9), d(10));
+        when(absenceRepository.findByPlanIdOrderByStartDateAsc("P1")).thenReturn(List.of(
+                SprintPlanAbsence.builder().id("x").planId("P1").jiraAccountId("acc-bruno").startDate(d(10)).endDate(d(11)).build(),
+                SprintPlanAbsence.builder().id("y").planId("P1").jiraAccountId("acc-ana").startDate(d(5)).endDate(d(5)).hoursPerDay(h("2")).build()));
+        assertEquals(List.of("TASK_ON_WEEKEND"), codes("A-1-1"));
+        assertEquals(List.of("TASK_ON_ABSENCE"), codes("A-1-2"));
+    }
+
+    @Test
+    @DisplayName("subtarefa concluída no Jira não pede dono nem datas e não pode ser pega")
+    void doneSubtaskNeedsNothing() {
+        subtasks.set(0, new SubtaskView("A-1-1", "Sub", "t", "Codificação", SubtaskClass.DEV, h("8"), h("0"), h("0"), false,
+                "Concluído", "done", null, null, false));
+        backlog();
+        assertEquals(List.of(), codes("A-1-1"));
+        DistSubtask s = service.view("SQ1", "P1", LEAD).tasks().get(0).subtasks().get(0);
+        assertTrue(s.done());
+        assertFalse(s.canClaim());
+    }
 }
