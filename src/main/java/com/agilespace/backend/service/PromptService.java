@@ -190,9 +190,8 @@ public class PromptService {
         // Reset counters for new prompt
         prompt.setUseCount(0);
         prompt.setForkCount(0);
-        // API key e MCP: sem visibilidade informada o item nasce público (contrato da API); valor estranho vira privado.
-        prompt.setVisibility(prompt.getVisibility() == null || prompt.getVisibility().isBlank()
-                ? PUBLIC : normalizeVisibility(prompt.getVisibility()));
+        // Sem visibilidade informada nasce privado, como pela tela. Para publicar pela API ou MCP, mande visibility=public.
+        prompt.setVisibility(normalizeVisibility(prompt.getVisibility()));
         Prompt saved = promptRepository.save(prompt);
         recordVersion(saved, saved == null ? null : saved.getAuthorId(), saved == null ? null : saved.getAuthorName());
         return saved;

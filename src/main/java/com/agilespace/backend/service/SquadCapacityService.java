@@ -37,13 +37,13 @@ import static com.agilespace.backend.domain.SquadPersonConfig.GLOBAL_SPRINT_ID;
 @RequiredArgsConstructor
 public class SquadCapacityService {
 
-    private static final double DEFAULT_HORAS_PRODUTIVAS = 8.0;
+    private static final double DEFAULT_HORAS_PRODUTIVAS = 6.0; // o mesmo padrão do Resumo e da Próxima sprint
     private static final List<String> VALID_PAPEIS = List.of("", "DEV", "QA");
 
     private final SquadPersonConfigRepository repository;
     private final SquadRepository squadRepository;
 
-    /** Opcional (testes unitários antigos não o passam): sem ele, o fim da herança volta a ser as 8h fixas. */
+    /** Opcional (testes unitários antigos não o passam): sem ele, o fim da herança volta a ser as 6h fixas. */
     @Autowired(required = false)
     private SquadMemberRepository memberRepository;
 
@@ -157,7 +157,7 @@ public class SquadCapacityService {
         FieldResolution<Integer> diasRegressivo = resolveField(currentSprintId, priorSprintIds, lookup, SquadPersonConfig::getDiasRegressivo);
         FieldResolution<Double> horas = resolveField(currentSprintId, priorSprintIds, lookup, SquadPersonConfig::getHorasProdutivas);
 
-        // Sem valor por sprint nem global: a hora padrão da pessoa é a da Equipe, depois a do padrão da squad, depois 8h.
+        // Sem valor por sprint nem global: a hora padrão da pessoa é a da Equipe, depois a do padrão da squad, depois 6h.
         if (horas.value() == null) horas = defaultHours(squad, teamHours.get());
 
         return new ResolvedPersonConfig(

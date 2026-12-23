@@ -84,6 +84,20 @@ public class KnowledgeChunkService {
         return toSave.size();
     }
 
+    /** Refaz os trechos só se eles não descrevem mais o texto atual (artigo editado antes da v4.58). */
+    @Transactional
+    public boolean refreshIfStale(UUID documentId) {
+        KnowledgeDocument doc = knowledgeRepository.findById(documentId).orElse(null);
+        if (doc == null || doc.getContent() == null) return false;
+        List<String> atual = KnowledgeChunker.chunk(KnowledgeHtml.toText(doc.getContent())).stream()
+                .map(c -> textHash(doc.getTitle(), c.headingPath(), c.text())).toList();
+        List<String> gravado = chunkRepository.findByDocumentIdOrderByOrdinalAsc(documentId).stream()
+                .map(KnowledgeChunk::getTextHash).toList();
+        if (atual.equals(gravado)) return false;
+        rebuild(doc);
+        return true;
+    }
+
     /**
      * Gera trechos dos documentos que ainda não têm (os criados pela UI antes da ingestão). Em lotes de
      * {@value #BACKFILL_BATCH} por chamada; devolve quantos processou e se ainda restam.

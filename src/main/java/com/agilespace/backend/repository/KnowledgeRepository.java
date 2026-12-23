@@ -50,4 +50,9 @@ public interface KnowledgeRepository extends JpaRepository<KnowledgeDocument, UU
     @Query("SELECT d FROM KnowledgeDocument d WHERE d.status IN ('published','indexed') AND d.content IS NOT NULL " +
            "AND NOT EXISTS (SELECT 1 FROM KnowledgeChunk c WHERE c.documentId = d.id) ORDER BY d.updatedAt")
     java.util.List<KnowledgeDocument> findWithoutChunks(Pageable pageable);
+
+    /** Documentos em busca que já têm trechos: conferidos uma vez ao subir (ver KnowledgeChunkRefresh). */
+    @Query("SELECT d.id FROM KnowledgeDocument d WHERE d.status IN ('published','indexed') AND d.content IS NOT NULL " +
+           "AND EXISTS (SELECT 1 FROM KnowledgeChunk c WHERE c.documentId = d.id)")
+    java.util.List<UUID> findIdsWithChunks();
 }

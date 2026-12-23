@@ -99,18 +99,18 @@ class SquadMetricasPessoaisServiceTest {
     }
 
     @Test
-    @DisplayName("Carga: 10 h restantes para 5 dias x 6 h = 30 h livres => 33,3% e folga; muitas horas => sobrecarga")
+    @DisplayName("Carga: 10 h restantes para 6 dias (hoje conta) x 6 h = 36 h livres => 27,8% e folga; muitas horas => sobrecarga")
     void cargaESinal() {
         var folga = SquadMetricasPessoaisService.computeMeuTrabalho(
                 inputs(List.of(issue("A-1", "indeterminate", 10, 0, 10, "acc-dev", "Task")), List.of(membro("acc-dev", 6.0)), List.of()), "acc-dev");
-        assertEquals(5, folga.diasUteisRestantes());
-        assertEquals(30.0, folga.horasLivres());
-        assertEquals(33.3, folga.cargaPercentual());
+        assertEquals(6, folga.diasUteisRestantes());
+        assertEquals(36.0, folga.horasLivres());
+        assertEquals(27.8, folga.cargaPercentual());
         assertEquals("folga", folga.sinal());
         assertTrue(folga.leitura().contains("há folga"), folga.leitura());
 
         var sobre = SquadMetricasPessoaisService.computeMeuTrabalho(
-                inputs(List.of(issue("A-1", "indeterminate", 40, 0, 40, "acc-dev", "Task")), List.of(membro("acc-dev", 6.0)), List.of()), "acc-dev");
+                inputs(List.of(issue("A-1", "indeterminate", 50, 0, 50, "acc-dev", "Task")), List.of(membro("acc-dev", 6.0)), List.of()), "acc-dev");
         assertEquals("sobrecarga", sobre.sinal());
         assertTrue(sobre.leitura().contains("não cabe"), sobre.leitura());
     }
@@ -161,7 +161,7 @@ class SquadMetricasPessoaisServiceTest {
                 List.of(membro("acc-dev", 6.0)), List.of()), "acc-dev");
         assertNull(m.cargaPercentual());
         assertNull(m.sinal());
-        assertEquals(30.0, m.horasLivres());
+        assertEquals(36.0, m.horasLivres());
     }
 
     @Test

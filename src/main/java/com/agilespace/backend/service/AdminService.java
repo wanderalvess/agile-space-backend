@@ -185,28 +185,29 @@ public class AdminService {
     static {
         SESSION_QUERIES.put("poker", "SELECT id, title, creator_id, CAST(created_at AS VARCHAR) AS created_at, " +
                 "jsonb_array_length(CASE WHEN jsonb_typeof(participant_ids) = 'array' THEN participant_ids ELSE '[]'::jsonb END) AS participant_count " +
-                "FROM poker_rooms ORDER BY created_at DESC NULLS LAST LIMIT 100");
+                "FROM poker_rooms ORDER BY created_at DESC NULLS LAST LIMIT ?");
         SESSION_QUERIES.put("retro", "SELECT id, title, creator_id, CAST(created_at AS VARCHAR) AS created_at, 0 AS participant_count " +
-                "FROM retro_boards ORDER BY created_at DESC NULLS LAST LIMIT 100");
+                "FROM retro_boards ORDER BY created_at DESC NULLS LAST LIMIT ?");
         SESSION_QUERIES.put("health", "SELECT id, sprint_name AS title, creator_id, CAST(created_at AS VARCHAR) AS created_at, " +
                 "jsonb_array_length(CASE WHEN jsonb_typeof(participant_ids) = 'array' THEN participant_ids ELSE '[]'::jsonb END) AS participant_count " +
-                "FROM health_check_boards ORDER BY created_at DESC NULLS LAST LIMIT 100");
+                "FROM health_check_boards ORDER BY created_at DESC NULLS LAST LIMIT ?");
         SESSION_QUERIES.put("brainstorm", "SELECT id, title, creator_id, CAST(created_at AS VARCHAR) AS created_at, " +
                 "jsonb_array_length(CASE WHEN jsonb_typeof(participant_ids) = 'array' THEN participant_ids ELSE '[]'::jsonb END) AS participant_count " +
-                "FROM brainstorming_boards ORDER BY created_at DESC NULLS LAST LIMIT 100");
+                "FROM brainstorming_boards ORDER BY created_at DESC NULLS LAST LIMIT ?");
         // Review (showcase): as pessoas ficam em showcase_members desde a V20.
         SESSION_QUERIES.put("showcase", "SELECT s.id, s.name AS title, s.created_by AS creator_id, CAST(s.created_at AS VARCHAR) AS created_at, " +
                 "(SELECT COUNT(*) FROM showcase_members m WHERE m.session_id = s.id) AS participant_count " +
-                "FROM showcase_sessions s ORDER BY s.created_at DESC NULLS LAST LIMIT 100");
+                "FROM showcase_sessions s ORDER BY s.created_at DESC NULLS LAST LIMIT ?");
         // Desde a V19 as pessoas do planning ficam em sprint_planning_members (a coluna members JSONB não existe mais).
         SESSION_QUERIES.put("sprint_planning", "SELECT sp.id, sp.title, sp.created_by AS creator_id, CAST(sp.created_at AS VARCHAR) AS created_at, " +
                 "(SELECT COUNT(*) FROM sprint_planning_members m WHERE m.planning_id = sp.id) AS participant_count " +
-                "FROM sprint_plannings sp ORDER BY sp.created_at DESC NULLS LAST LIMIT 100");
+                "FROM sprint_plannings sp ORDER BY sp.created_at DESC NULLS LAST LIMIT ?");
     }
 
     // Sem @Transactional de propósito: no Postgres, um erro numa transação aborta as consultas seguintes, e a ideia
     // aqui é justamente que um tipo quebrado não esconda os outros. Cada consulta roda isolada (só leitura).
-    public List<UnifiedSessionDto> getSessions() {
+    public List<UnifiedSessionDto> getSessions(int limite) {
+        int teto = Math.max(1, Math.min(limite, 5_000));
         List<UnifiedSessionDto> out = new ArrayList<>();
         for (Map.Entry<String, String> q : SESSION_QUERIES.entrySet()) {
             try {
@@ -217,7 +218,7 @@ public class AdminService {
                         .creatorId(rs.getString("creator_id"))
                         .createdAt(rs.getString("created_at"))
                         .participantCount(rs.getInt("participant_count"))
-                        .build()));
+                        .build(), teto));
             } catch (Exception e) {
                 // Antes um erro aqui esvaziava a lista inteira sem aviso (foi o que escondeu o Histórico depois da V19).
                 log.warn("[admin-sessoes] {} ficou fora do histórico: {}", q.getKey(), e.getMessage());
@@ -225,7 +226,7 @@ public class AdminService {
         }
         // Datas vêm em formatos diferentes (ISO com T, timestamp com espaço): ordena pelo começo AAAA-MM-DD HH:MM.
         out.sort(Comparator.comparing((UnifiedSessionDto d) -> ordemData(d.getCreatedAt())).reversed());
-        List<UnifiedSessionDto> recortado = out.size() > 100 ? new ArrayList<>(out.subList(0, 100)) : out;
+        List<UnifiedSessionDto> recortado = out.size() > teto ? new ArrayList<>(out.subList(0, teto)) : out;
         preencherNomes(recortado);
         return recortado;
     }

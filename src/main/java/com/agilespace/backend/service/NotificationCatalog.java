@@ -69,7 +69,10 @@ public final class NotificationCatalog {
                     List.of("DISCREPANCIA_PESSOAL:", "DISCREPANCIA_AVISO:"), false, MINHAS_SQUADS),
             new Tipo("ACOES", GRUPO_SQUAD, "Ações da sprint",
                     "Só para a liderança: o que fazer agora na sprint, quando aparece ação nova. A squad liga o aviso em Configurações › Avisos.",
-                    List.of(AcoesAvisoService.DEDUPE), false, null));
+                    List.of(AcoesAvisoService.DEDUPE), false, null),
+            new Tipo("ESCOPO", GRUPO_SQUAD, "Sprint que cresceu",
+                    "Só para a liderança: quando entram itens depois do início e as horas da sprint sobem 10% ou mais.",
+                    List.of(EscopoAvisoService.DEDUPE), false, null));
 
     public static Optional<Tipo> porChave(String chave) {
         if (chave == null) return Optional.empty();

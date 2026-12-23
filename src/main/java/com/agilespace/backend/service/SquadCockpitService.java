@@ -60,7 +60,7 @@ public class SquadCockpitService {
     static final int AGING_Y = 1, AGING_R = 3;               // itens acima do limite da squad
     static final int BLOCKER_AGE_Y = 2, BLOCKER_AGE_R = 4;   // dias úteis do impedimento mais antigo
     static final int BLOCKER_COUNT_Y = 3, BLOCKER_COUNT_R = 4;
-    static final double LOAD_HIGH = 120, LOAD_OVER = 150, LOAD_FREE = 60;
+    static final double LOAD_HIGH = 100, LOAD_OVER = 120, LOAD_FREE = 60;
 
     private final SquadService squadService;
     private final SquadCalendarService calendarService;
@@ -622,7 +622,7 @@ public class SquadCockpitService {
 
     /** Soma por papel (nome canônico) as pessoas que lançam horas: horas, itens por situação e carga do que resta. */
     static List<PapelResumo> papeis(Inputs in, List<LocalDate> days) {
-        List<LocalDate> left = days.stream().filter(d -> d.isAfter(in.today())).toList();
+        List<LocalDate> left = days.stream().filter(d -> !d.isBefore(in.today())).toList(); // hoje também conta
         Map<String, Long> estimativas = HorasUnicas.estimativa(in.issues()), restantes = HorasUnicas.restante(in.issues());
         Map<String, double[]> acc = new LinkedHashMap<>();   // 0 lançadas, 1 esperadas, 2 estimadas, 3 restantes, 4 disponíveis (h)
         Map<String, int[]> cnt = new LinkedHashMap<>();       // 0 pessoas, 1 concluídos, 2 em andamento, 3 a fazer
@@ -666,7 +666,7 @@ public class SquadCockpitService {
     static List<Pessoa> pessoas(Inputs in, List<LocalDate> days, int elapsed) {
         List<Pessoa> out = new ArrayList<>();
         Map<String, Long> estimativas = HorasUnicas.estimativa(in.issues()), restantes = HorasUnicas.restante(in.issues());
-        List<LocalDate> left = days.stream().filter(d -> d.isAfter(in.today())).toList();
+        List<LocalDate> left = days.stream().filter(d -> !d.isBefore(in.today())).toList(); // hoje também conta
         for (SquadMember m : in.roster()) {
             String acc = m.getJiraAccountId().toLowerCase(Locale.ROOT);
             boolean lidas = in.horasLidas() != null;

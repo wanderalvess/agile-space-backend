@@ -67,6 +67,11 @@ public class KnowledgeDocument {
 
     private String updatedBy;
 
+    /** Só no corpo da edição: o updatedAt que a pessoa tinha na tela. Diferente do atual = outra pessoa salvou no meio. */
+    @Transient
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)
+    private LocalDateTime expectedUpdatedAt;
+
     // Squad do autor no momento da criação (definida no servidor). Documentos antigos ficam sem squad:
     // só o autor e ADMIN editam. A liderança dessa squad também edita.
     @Column(name = "squad_id")

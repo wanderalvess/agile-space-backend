@@ -32,7 +32,7 @@ public class SquadPainelService {
 
     private static final DateTimeFormatter BR = DateTimeFormatter.ofPattern("dd/MM");
     /** Acima disto a carga é "alta" (mesmo limite do cockpit da sprint). */
-    private static final double CARGA_ALTA = SquadCockpitService.LOAD_HIGH;
+    private static final double CARGA_ALTA = SquadCockpitService.LOAD_OVER;
 
     private final SquadCockpitService cockpit;
     private final SquadService squadService;

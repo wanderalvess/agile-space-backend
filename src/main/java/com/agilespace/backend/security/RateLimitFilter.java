@@ -103,6 +103,13 @@ public class RateLimitFilter extends OncePerRequestFilter {
         this.proxies = new TrustedProxies(config);
     }
 
+    /** Abertura do canal ao vivo (/ws/**): por IP, com folga para um escritório inteiro reconectar depois de uma queda. */
+    private int wsCapacity = 600;
+
+    @Value("${app.ratelimit.ws-per-ip-per-minute:600}")
+    void setWsCapacity(int v) { this.wsCapacity = Math.max(1, v); }
+
+    private final ConcurrentMap<String, Bucket> wsBuckets = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, Bucket> authBuckets = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, Bucket> generalBuckets = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, Bucket> userBuckets = new ConcurrentHashMap<>();
@@ -116,7 +123,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
             return true;
         }
         String uri = request.getRequestURI();
-        return !uri.startsWith("/api/") && !uri.startsWith("/mcp");
+        return !uri.startsWith("/api/") && !uri.startsWith("/mcp") && !uri.startsWith("/ws/");
     }
 
     @Override
@@ -124,7 +131,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         String uri = request.getRequestURI();
         Bucket bucket;
-        if (isStrictAuthPath(uri)) {
+        if (uri.startsWith("/ws/")) {
+            bucket = bucketFor(wsBuckets, clientIp(request), wsCapacity);
+        } else if (isStrictAuthPath(uri)) {
             bucket = bucketFor(authBuckets, clientIp(request), authCapacity);
         } else if (JOLT_TRANSFORM_PATH.equals(uri) && authenticatedUserId(request) == null) {
             // Execução anônima do Jolt: custa CPU, então tem balde próprio por IP, mais apertado que o geral.

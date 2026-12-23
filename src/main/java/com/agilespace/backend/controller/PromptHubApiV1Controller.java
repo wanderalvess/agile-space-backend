@@ -130,7 +130,7 @@ public class PromptHubApiV1Controller {
         }
 
         String type = Objects.requireNonNullElse(text(payload, "type"), "skill");
-        // Ausente fica nulo: item novo nasce público e item que já existe mantém a visibilidade que tem.
+        // Ausente fica nulo: item novo nasce privado e item que já existe mantém a visibilidade que tem.
         String visibility = text(payload, "visibility");
 
         String authorId = ApiKeyAccess.ownerUserIdOrFallback(request, "mcp-agent");

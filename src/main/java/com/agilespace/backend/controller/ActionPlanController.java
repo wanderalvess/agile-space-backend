@@ -53,10 +53,32 @@ public class ActionPlanController {
         }
         boolean isCreator = caller.is(board.getCreatorId());
         boolean isParticipant = caller.isAuthenticated() && board.getParticipantIds().contains(caller.id());
-        if (!isCreator && !isParticipant) {
+        if (!isCreator && !isParticipant && !leadsSquadOf(board, caller)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Acesso restrito a participantes deste board.");
         }
         return board;
+    }
+
+    /** Liderança da squad cuida dos planos públicos dela e, quando quem criou saiu da squad, também dos privados. */
+    private boolean leadsSquadOf(ActionPlan board, CeremonyCaller caller) {
+        return board.getSquadId() != null && caller.isAuthenticated()
+                && squadAccessService.hasLeadershipLink(caller.id(), board.getSquadId())
+                && (Boolean.TRUE.equals(board.getIsPublic())
+                    || !squadAccessService.hasMembershipLink(board.getCreatorId(), board.getSquadId()));
+    }
+
+    /**
+     * Mexer nas tarefas. Plano público de uma squad continua aberto para leitura pelo link, mas só edita quem é da
+     * squad, quem criou, quem foi incluído no plano ou ADMIN. Plano público sem squad segue editável por quem tem o link.
+     */
+    private ActionPlan requireBoardEdit(UUID boardId, HttpServletRequest request) {
+        ActionPlan board = requireBoardAccess(boardId, request);
+        CeremonyCaller caller = caller(request);
+        if (board.getSquadId() == null || caller.isAdmin() || caller.is(board.getCreatorId())
+                || board.getParticipantIds().contains(caller.id()) || squadAccessService.matchesSquad(board.getSquadId(), request)) {
+            return board;
+        }
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Este plano é público só para leitura. Quem edita é a squad dona dele.");
     }
 
     @PostMapping
@@ -84,8 +106,8 @@ public class ActionPlanController {
         }
     }
 
-    private static boolean canSee(CeremonyCaller caller, ActionPlan b) {
-        return caller.isAdmin() || Boolean.TRUE.equals(b.getIsPublic()) || caller.is(b.getCreatorId())
+    private boolean canSee(CeremonyCaller caller, ActionPlan b) {
+        return leadsSquadOf(b, caller) || caller.isAdmin() || Boolean.TRUE.equals(b.getIsPublic()) || caller.is(b.getCreatorId())
                 || (caller.isAuthenticated() && b.getParticipantIds().contains(caller.id()));
     }
 
@@ -149,8 +171,8 @@ public class ActionPlanController {
     private ActionPlan requireBoardOwner(UUID boardId, HttpServletRequest request) {
         ActionPlan board = requireBoardAccess(boardId, request);
         CeremonyCaller caller = caller(request);
-        if (!caller.isAdmin() && !caller.is(board.getCreatorId())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Apenas o criador do plano ou um administrador pode alterá-lo.");
+        if (!caller.isAdmin() && !caller.is(board.getCreatorId()) && !leadsSquadOf(board, caller)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Só quem criou o plano, a liderança da squad ou um administrador pode alterá-lo.");
         }
         return board;
     }
@@ -180,10 +202,10 @@ public class ActionPlanController {
             @PathVariable("id") UUID id,
             @RequestParam(value = "participantId", required = false) String participantId,
             HttpServletRequest request) {
-        ActionPlan board = requireBoardAccess(id, request);
+        ActionPlan board = requireBoardEdit(id, request);
         CeremonyCaller caller = caller(request);
         String target = participantId == null || participantId.isBlank() ? caller.id() : participantId;
-        if (!caller.is(target) && !caller.isAdmin() && !caller.is(board.getCreatorId())) {
+        if (!caller.is(target) && !caller.isAdmin() && !caller.is(board.getCreatorId()) && !leadsSquadOf(board, caller)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Só é possível adicionar a si mesmo.");
         }
         return ResponseEntity.ok(actionPlanService.addParticipant(id, target));
@@ -201,7 +223,7 @@ public class ActionPlanController {
             @PathVariable("id") UUID id,
             @RequestBody ActionPlanTask task,
             HttpServletRequest request) {
-        requireBoardAccess(id, request);
+        requireBoardEdit(id, request);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(actionPlanService.createTask(id, task, caller(request).id()));
     }
@@ -211,13 +233,13 @@ public class ActionPlanController {
             @PathVariable("taskId") UUID taskId,
             @RequestBody ActionPlanTask task,
             HttpServletRequest request) {
-        requireBoardAccess(taskBoardId(taskId), request);
+        requireBoardEdit(taskBoardId(taskId), request);
         return ResponseEntity.ok(actionPlanService.updateTask(taskId, task, caller(request).id()));
     }
 
     @DeleteMapping("/tasks/{taskId}")
     public ResponseEntity<Void> deleteTask(@PathVariable("taskId") UUID taskId, HttpServletRequest request) {
-        requireBoardAccess(taskBoardId(taskId), request);
+        requireBoardEdit(taskBoardId(taskId), request);
         actionPlanService.deleteTask(taskId);
         return ResponseEntity.noContent().build();
     }

@@ -218,14 +218,31 @@ public class KnowledgeController {
     }
 
     @GetMapping("/ai-settings")
-    public ResponseEntity<KnowledgeUserAiSettings> getAiSettings(HttpServletRequest request) {
-        return ResponseEntity.ok(knowledgeService.getAiSettings(resolveUserId(request)));
+    public ResponseEntity<AiSettingsView> getAiSettings(HttpServletRequest request) {
+        return ResponseEntity.ok(AiSettingsView.of(knowledgeService.getAiSettings(resolveUserId(request))));
+    }
+
+    /** O que a tela recebe: diz se há chave e o final dela, nunca a chave. */
+    public record AiSettingsView(String userId, String model, boolean hasKey, String keyHint) {
+        static AiSettingsView of(KnowledgeUserAiSettings s) {
+            String k = s.getByokApiKey();
+            boolean has = k != null && !k.isBlank();
+            return new AiSettingsView(s.getUserId(), s.getModel(), has, has && k.length() >= 12 ? k.substring(k.length() - 4) : null);
+        }
+    }
+
+    /** Chave do próprio usuário, usada só pelo servidor do portal na hora da pergunta ao assistente; a tela não chama. */
+    @GetMapping("/ai-settings/chave")
+    public ResponseEntity<java.util.Map<String, String>> getAiKey(HttpServletRequest request) {
+        String k = knowledgeService.getAiSettings(resolveUserId(request)).getByokApiKey();
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(java.util.Map.of("chave", k == null ? "" : k));
     }
 
     @PutMapping("/ai-settings")
-    public ResponseEntity<KnowledgeUserAiSettings> saveAiSettings(
+    public ResponseEntity<AiSettingsView> saveAiSettings(
             @RequestBody KnowledgeUserAiSettings updates, HttpServletRequest request) {
-        return ResponseEntity.ok(knowledgeService.saveAiSettings(resolveUserId(request), updates));
+        return ResponseEntity.ok(AiSettingsView.of(knowledgeService.saveAiSettings(resolveUserId(request), updates)));
     }
 
     @GetMapping("/token-usage")

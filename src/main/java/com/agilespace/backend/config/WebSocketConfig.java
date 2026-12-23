@@ -39,6 +39,8 @@ public class WebSocketConfig implements WebSocketConfigurer {
     private final RetroBoardHandshakeInterceptor retroBoardHandshakeInterceptor;
     private final HealthCheckService healthCheckService;
     private final BrainstormingService brainstormingService;
+    private final com.agilespace.backend.service.PokerService pokerService;
+    private final com.agilespace.backend.service.ShowcaseSessionService showcaseSessionService;
 
     @Value("${app.cors.allowed-origins}")
     private List<String> allowedOrigins;
@@ -53,7 +55,7 @@ public class WebSocketConfig implements WebSocketConfigurer {
                 .addInterceptors(jwtHandshakeInterceptor, retroBoardHandshakeInterceptor)
                 .setAllowedOrigins(origins);
         registry.addHandler(pokerWebSocketHandler, "/ws/poker/*")
-                .addInterceptors(jwtHandshakeInterceptor)
+                .addInterceptors(jwtHandshakeInterceptor, new BoardExistsHandshakeInterceptor(id -> pokerService.getRoom(id).isPresent()))
                 .setAllowedOrigins(origins);
         registry.addHandler(healthCheckWebSocketHandler, "/ws/health-check/*")
                 .addInterceptors(jwtHandshakeInterceptor, new BoardExistsHandshakeInterceptor(healthCheckService::boardExists))
@@ -62,7 +64,7 @@ public class WebSocketConfig implements WebSocketConfigurer {
                 .addInterceptors(jwtHandshakeInterceptor, new BoardExistsHandshakeInterceptor(brainstormingService::boardExists))
                 .setAllowedOrigins(origins);
         registry.addHandler(showcaseWebSocketHandler, "/ws/showcase/*")
-                .addInterceptors(jwtHandshakeInterceptor)
+                .addInterceptors(jwtHandshakeInterceptor, new BoardExistsHandshakeInterceptor(showcaseSessionService::sessionExists))
                 .setAllowedOrigins(origins);
         registry.addHandler(sprintPlanWebSocketHandler, "/ws/sprint-plan/*")
                 .addInterceptors(jwtHandshakeInterceptor, sprintPlanHandshakeInterceptor)

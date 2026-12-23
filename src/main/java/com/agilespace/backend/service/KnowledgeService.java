@@ -381,6 +381,7 @@ public class KnowledgeService {
         requireReadable(existing, callerId, isAdmin);
         // Editar, mover para a lixeira e restaurar: só autor, liderança da squad do documento ou ADMIN.
         requireCanEdit(existing, callerId, isAdmin);
+        requireNotStale(existing, updatedDoc.getExpectedUpdatedAt());
         String newStatus = updatedDoc.getStatus() != null ? updatedDoc.getStatus() : existing.getStatus();
         boolean deleting = "deleted".equals(newStatus) && !"deleted".equals(existing.getStatus());
         boolean changed = contentChanged(existing, updatedDoc);
@@ -420,6 +421,15 @@ public class KnowledgeService {
             rebuildChunks(saved);
         }
         return saved;
+    }
+
+    /** Trava de edição simultânea. Quem não manda expectedUpdatedAt (API, importação) segue como antes. */
+    private static void requireNotStale(KnowledgeDocument existing, LocalDateTime expected) {
+        if (expected == null || existing.getUpdatedAt() == null) return;
+        // O banco guarda microssegundos e a tela pode ter recebido mais casas: folga de 1 ms.
+        if (java.time.Duration.between(expected, existing.getUpdatedAt()).abs().toMillis() < 1) return;
+        throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "Outra pessoa salvou este artigo enquanto você editava. Copie o seu texto, recarregue a página e junte as mudanças.");
     }
 
     // ----- Permissão de edição

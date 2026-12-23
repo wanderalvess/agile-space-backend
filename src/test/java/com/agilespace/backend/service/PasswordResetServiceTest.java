@@ -275,4 +275,14 @@ public class PasswordResetServiceTest {
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
         verify(resetRequestRepository, never()).findByTokenHash(anyString());
     }
+
+    @Test
+    public void testRejectSoVaiEmPedidoPendente() {
+        PasswordResetRequest req = PasswordResetRequest.builder().id("r1").userEmail("a@b.com").status("PENDING").build();
+        when(resetRequestRepository.findById("r1")).thenReturn(Optional.of(req));
+        assertEquals("REJECTED", service.rejectReset("r1", "adm").getStatus());
+        verify(auditLogRepository).save(any());
+        assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> service.rejectReset("r1", "adm"));
+        verifyNoInteractions(userRepository);
+    }
 }

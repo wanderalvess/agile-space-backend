@@ -35,6 +35,10 @@ public class AuthService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private TeamRosterSync teamRosterSync;
 
+    /** Freio de tentativas de senha por conta. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.agilespace.backend.security.LoginAttempts loginAttempts = new com.agilespace.backend.security.LoginAttempts();
+
 
     private final UserRepository userRepository;
     private final ProjectConfigRepository projectConfigRepository;
@@ -148,7 +152,15 @@ public class AuthService {
     public AuthResponseDto login(LoginRequestDto request) {
         String identifier = request.getEmail().trim().toLowerCase();
         User user = findUserByIdentifier(identifier).orElse(null);
+        // Conta que não existe conta erro igual: a espera não pode denunciar quem tem cadastro.
+        String conta = user != null ? user.getEmail().toLowerCase() : identifier;
+        long espera = loginAttempts.minutesBlocked(conta);
+        if (espera > 0) {
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                    "Muitas tentativas com a senha errada. Tente de novo em " + espera + " min.");
+        }
         if (user == null) {
+            loginAttempts.failed(conta);
             PasswordUtil.verifyPassword(request.getPassword(), dummyHash());
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "E-mail ou senha incorretos");
         }
@@ -157,13 +169,16 @@ public class AuthService {
         // Conta sem senha (criada pela importação do Jira) gasta o mesmo tempo de uma senha errada: a resposta rápida
         // denunciaria quais e-mails ainda podem ser reivindicados no cadastro.
         if (user.getPasswordHash() == null) {
+            loginAttempts.failed(conta);
             PasswordUtil.verifyPassword(request.getPassword(), dummyHash());
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "E-mail ou senha incorretos");
         }
         // Validação da senha antes de revelar que a conta está inativa
         if (!PasswordUtil.verifyPassword(request.getPassword(), user.getPasswordHash())) {
+            loginAttempts.failed(conta);
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "E-mail ou senha incorretos");
         }
+        loginAttempts.clear(conta);
 
         if (!user.isActive()) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Usuário inativo no sistema");

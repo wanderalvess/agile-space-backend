@@ -79,7 +79,7 @@ class SprintPlanCapacityServiceTest {
     void inheritsFromPreviousSprint() {
         config("S2", "ana", "DEV", 8, null, 6.0);
         config("GLOBAL", "ana", null, null, 2, null);
-        config("S3", "bia", "QA", 9, 1, null); // sem horas: padrão 8
+        config("S3", "bia", "QA", 9, 1, null); // sem horas: padrão 6
 
         CapacityView v = service.compute(plan);
 
@@ -89,9 +89,9 @@ class SprintPlanCapacityServiceTest {
         assertEquals("S2", ana.papelSource());
         assertEquals("GLOBAL", ana.diasRegSource());
         assertEquals((8 + 2) * 6.0, ana.capacityHours());
-        assertEquals(80.0, row(v, "bia").capacityHours());
+        assertEquals(60.0, row(v, "bia").capacityHours());
         assertEquals(60.0, v.byClass().get("DEV"));
-        assertEquals(80.0, v.byClass().get("QA"));
+        assertEquals(60.0, v.byClass().get("QA"));
         assertEquals(10, v.workingDays());
     }
 

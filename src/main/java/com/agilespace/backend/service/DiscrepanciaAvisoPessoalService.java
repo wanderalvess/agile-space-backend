@@ -148,11 +148,24 @@ public class DiscrepanciaAvisoPessoalService {
         return true;
     }
 
+    /** Feriado cadastrado pela squad: hoje não sai aviso (sai no próximo dia agendado). */
+    private boolean feriado(String squadId, LocalDate day) {
+        return calendarService != null && calendarService.forSquad(squadId, day, day).isHoliday(day);
+    }
+
+    /** Opcional: montagem manual (testes) roda sem calendário. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SquadCalendarService calendarService;
+
     void processar(DiscrepanciaAvisoPessoal p, ZonedDateTime now) {
         LocalDate today = now.toLocalDate();
         Squad squad = squadService.getSquad(p.getSquadId()).orElse(null);
         if (squad == null) {
             fechar(p, today, false, "Squad não encontrada.", now);
+            return;
+        }
+        if (feriado(p.getSquadId(), today)) {
+            fechar(p, today, false, "Feriado da squad: nada enviado.", now);
             return;
         }
         // A pessoa saiu da squad (ou perdeu a lideranca do panorama): nao avisa mais, sem erro.

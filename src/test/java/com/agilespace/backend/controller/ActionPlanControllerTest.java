@@ -289,4 +289,41 @@ public class ActionPlanControllerTest {
 
         assertEquals(1, controller.listBoards("SPRINT-1", null, mockRequest("u1", "MEMBER")).getBody().size());
     }
+
+    private ActionPlan planoDaSquad(UUID id, boolean publico) {
+        ActionPlan b = new ActionPlan();
+        b.setCreatorId("dono");
+        b.setSquadId("SQ1");
+        b.setIsPublic(publico);
+        when(service.getBoardById(id)).thenReturn(b);
+        return b;
+    }
+
+    @Test
+    public void planoPublicoDeSquad_quemEDeForaLeMasNaoEdita() {
+        UUID id = UUID.randomUUID();
+        planoDaSquad(id, true);
+        HttpServletRequest fora = mockRequest("visita", "MEMBER");
+        assertEquals(HttpStatus.OK, controller.getBoardById(id, fora).getStatusCode());
+        var e = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> controller.createTask(id, new com.agilespace.backend.domain.ActionPlanTask(), fora));
+        assertEquals(HttpStatus.FORBIDDEN, e.getStatusCode());
+
+        HttpServletRequest daSquad = mockRequest("colega", "MEMBER");
+        when(squadAccessService.matchesSquad("SQ1", daSquad)).thenReturn(true);
+        assertEquals(HttpStatus.CREATED, controller.createTask(id, new com.agilespace.backend.domain.ActionPlanTask(), daSquad).getStatusCode());
+    }
+
+    @Test
+    public void lideranca_cuidaDoPlanoPrivadoSoQuandoQuemCriouSaiu() {
+        UUID id = UUID.randomUUID();
+        planoDaSquad(id, false);
+        HttpServletRequest lider = mockRequest("lider", "MEMBER");
+        when(squadAccessService.hasLeadershipLink("lider", "SQ1")).thenReturn(true);
+        when(squadAccessService.hasMembershipLink("dono", "SQ1")).thenReturn(true);
+        assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> controller.deleteBoard(id, lider));
+
+        when(squadAccessService.hasMembershipLink("dono", "SQ1")).thenReturn(false);
+        assertEquals(HttpStatus.NO_CONTENT, controller.deleteBoard(id, lider).getStatusCode());
+    }
 }

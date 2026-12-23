@@ -435,7 +435,7 @@ class PromptHubV2ServiceTest {
     }
 
     @Test
-    @DisplayName("API/MCP sem visibilidade: skill privada continua privada, skill nova nasce pública")
+    @DisplayName("API/MCP sem visibilidade: skill privada continua privada, skill nova nasce privada")
     void apiUpsertKeepsVisibility() {
         prompt.setVisibility("private");
         when(promptRepository.save(any(Prompt.class))).thenAnswer(i -> i.getArgument(0));
@@ -444,7 +444,7 @@ class PromptHubV2ServiceTest {
         assertEquals("private", service.saveOrUpdateSkill(again).getVisibility());
 
         Prompt fresh = Prompt.builder().title("Outra").content("x").type("skill").authorId("dono").build();
-        assertEquals("public", service.saveOrUpdateSkill(fresh).getVisibility());
+        assertEquals("private", service.saveOrUpdateSkill(fresh).getVisibility());
         Prompt odd = Prompt.builder().title("Estranha").content("x").type("skill").authorId("dono").visibility("squad").build();
         assertEquals("private", service.saveOrUpdateSkill(odd).getVisibility());
     }

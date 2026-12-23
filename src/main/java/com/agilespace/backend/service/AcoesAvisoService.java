@@ -148,12 +148,25 @@ public class AcoesAvisoService {
         return SquadCockpitService.acoesDe(cockpitService.loadInputs(squad, squad.getId(), true, today));
     }
 
+    /** Feriado cadastrado pela squad: hoje não sai aviso (sai no próximo dia agendado). */
+    private boolean feriado(String squadId, LocalDate day) {
+        return calendarService != null && calendarService.forSquad(squadId, day, day).isHoliday(day);
+    }
+
+    /** Opcional: montagem manual (testes) roda sem calendário. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SquadCalendarService calendarService;
+
     void processar(AcoesAvisoConfig cfg, ZonedDateTime now) {
         LocalDate today = now.toLocalDate();
         String squadId = cfg.getSquadId();
         Squad squad = squadService.getSquad(squadId).orElse(null);
         if (squad == null) {
             fechar(cfg, today, false, "Squad não encontrada.", null, now);
+            return;
+        }
+        if (feriado(squadId, today)) {
+            fechar(cfg, today, false, "Feriado da squad: nada enviado.", cfg.getUltimasAcoes(), now);
             return;
         }
         List<Acao> acoes = acoesDaSquad(squad, today);

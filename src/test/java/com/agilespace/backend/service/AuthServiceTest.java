@@ -733,4 +733,16 @@ public class AuthServiceTest {
         }
         verify(jwtTokenUtil).generateToken(any(), any(), any(), any(), any(), any(), any(), eq(12345L));
     }
+
+    @Test
+    public void testDezSenhasErradasTravamAContaMesmoComASenhaCerta() {
+        User user = activeUser();
+        when(userRepository.findByEmail("joao.silva@empresa.com.br")).thenReturn(Optional.of(user));
+        LoginRequestDto errada = LoginRequestDto.builder().email("joao.silva@empresa.com.br").password("errada").build();
+        for (int i = 0; i < 10; i++) assertThrows(RuntimeException.class, () -> service.login(errada));
+
+        var e = assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> service.login(
+                LoginRequestDto.builder().email("joao.silva@empresa.com.br").password(RAW_PASSWORD).build()));
+        assertEquals(429, e.getStatusCode().value());
+    }
 }

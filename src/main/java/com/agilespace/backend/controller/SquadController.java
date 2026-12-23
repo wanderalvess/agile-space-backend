@@ -533,7 +533,8 @@ public class SquadController {
             @PathVariable String jiraAccountId,
             @RequestParam(required = false) String sprintId,
             HttpServletRequest request) {
-        requireSquadReadAccess(squadId, request);
+        // Horas de uma pessoa: dado nominal, só da liderança (a lista do time já esconde dos colegas).
+        requireSquadManageAccess(squadId, request);
         return ResponseEntity.ok(squadCapacityService.resolve(squadId, sprintId, jiraAccountId));
     }
 

@@ -150,7 +150,7 @@ public class SquadCapacityServiceTest {
         assertEquals("", resolved.papel());
         assertEquals(0, resolved.diasCodificacaoTeste());
         assertEquals(0, resolved.diasRegressivo());
-        assertEquals(8.0, resolved.horasProdutivas());
+        assertEquals(6.0, resolved.horasProdutivas());
         assertFalse(resolved.horasProdutivasInherited());
     }
 
@@ -203,7 +203,7 @@ public class SquadCapacityServiceTest {
         assertTrue(all.get("acc-1").papelInherited());
         assertEquals(6.0, all.get("acc-1").horasProdutivas());
         assertEquals("", all.get("acc-2").papel());
-        assertEquals(8.0, all.get("acc-2").horasProdutivas());
+        assertEquals(6.0, all.get("acc-2").horasProdutivas());
     }
 
     // ---------- fim da herança: Equipe, padrão da squad, 8h ----------
@@ -235,10 +235,10 @@ public class SquadCapacityServiceTest {
     }
 
     @Test
-    public void resolve_nothingAnywhere_keepsTheFixed8Hours() {
+    public void resolve_nothingAnywhere_keepsTheFixed6Hours() {
         withTeamRepo(null, null);
         SquadCapacityService.ResolvedPersonConfig resolved = service.resolve("SQ1", "SPRINT-1", "acc-1");
-        assertEquals(8.0, resolved.horasProdutivas());
+        assertEquals(6.0, resolved.horasProdutivas());
         assertFalse(resolved.horasProdutivasInherited());
     }
 

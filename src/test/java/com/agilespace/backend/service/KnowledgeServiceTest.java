@@ -169,4 +169,15 @@ class KnowledgeServiceTest {
             verify(repository, never()).save(any());
         }
     }
+
+    @Test
+    public void salvarPorCimaDeVersaoMaisNovaERecusado() {
+        var gravado = java.time.LocalDateTime.of(2026, 12, 23, 12, 0);
+        KnowledgeDocument atual = new KnowledgeDocument();
+        atual.setUpdatedAt(gravado);
+        var e = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> org.springframework.test.util.ReflectionTestUtils.invokeMethod(service, "requireNotStale", atual, gravado.minusMinutes(1)));
+        assertEquals(409, e.getStatusCode().value());
+        assertDoesNotThrow(() -> { org.springframework.test.util.ReflectionTestUtils.invokeMethod(service, "requireNotStale", atual, gravado); });
+    }
 }

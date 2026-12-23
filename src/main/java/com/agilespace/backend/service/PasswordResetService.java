@@ -34,6 +34,9 @@ public class PasswordResetService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.agilespace.backend.security.UserSessionGuard sessionGuard;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.agilespace.backend.security.LoginAttempts loginAttempts;
+
     private static final SecureRandom random = new SecureRandom();
 
     /**
@@ -132,6 +135,26 @@ public class PasswordResetService {
         return resetReq;
     }
 
+    /** Tira da fila um pedido errado ou desconhecido. A senha da pessoa não muda e ela pode pedir de novo. */
+    @Transactional
+    public PasswordResetRequest rejectReset(String requestId, String rejectedBy) {
+        PasswordResetRequest req = resetRequestRepository.findById(requestId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Solicitação de redefinição não encontrada"));
+        if (!"PENDING".equalsIgnoreCase(req.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Só dá para descartar um pedido que ainda está pendente.");
+        }
+        req.setStatus("REJECTED");
+        req = resetRequestRepository.save(req);
+        auditLogRepository.save(AuditLog.builder()
+                .id(UUID.randomUUID().toString())
+                .action("PASSWORD_RESET_REJECTED")
+                .performedBy(rejectedBy != null ? rejectedBy : "ADMIN")
+                .details("Pedido de nova senha descartado para " + req.getUserEmail())
+                .createdAt(LocalDateTime.now())
+                .build());
+        return req;
+    }
+
     /**
      * Conclui a redefinição com o token do link: a pessoa define a própria senha. Qualquer falha (token
      * desconhecido, vencido ou já usado) responde igual, para o endpoint público não ajudar quem adivinha.
@@ -156,6 +179,9 @@ public class PasswordResetService {
         userRepository.save(user);
         if (sessionGuard != null) {
             sessionGuard.evict(user.getId());
+        }
+        if (loginAttempts != null) {
+            loginAttempts.clear(user.getEmail().toLowerCase());
         }
         req.setUsedAt(LocalDateTime.now());
         req.setStatus("COMPLETED");

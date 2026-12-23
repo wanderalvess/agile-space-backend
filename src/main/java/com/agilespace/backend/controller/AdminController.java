@@ -111,8 +111,8 @@ public class AdminController {
     }
 
     @GetMapping("/sessions")
-    public ResponseEntity<List<UnifiedSessionDto>> getSessions() {
-        return ResponseEntity.ok(service.getSessions());
+    public ResponseEntity<List<UnifiedSessionDto>> getSessions(@RequestParam(value = "limite", defaultValue = "100") int limite) {
+        return ResponseEntity.ok(service.getSessions(limite));
     }
 
     /** Apaga de vez uma conta inativa (desativar vem antes). Ver AdminUserDeletionService. */
@@ -132,6 +132,12 @@ public class AdminController {
     @GetMapping("/password-resets")
     public ResponseEntity<List<PasswordResetRequest>> getPasswordResets() {
         return ResponseEntity.ok(passwordResetService.getAllRequests());
+    }
+
+    @PostMapping("/password-resets/{id}/reject")
+    public ResponseEntity<PasswordResetRequest> rejectPasswordReset(@PathVariable String id, HttpServletRequest request) {
+        String by = (String) request.getAttribute(com.agilespace.backend.security.JwtAuthenticationFilter.ATTR_USER_ID);
+        return ResponseEntity.ok(passwordResetService.rejectReset(id, by));
     }
 
     @PostMapping("/password-resets/{id}/approve")

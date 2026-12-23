@@ -37,7 +37,7 @@ public class SquadMetricasPessoaisService {
 
     static final ZoneId ZONE = ZoneId.of("America/Sao_Paulo");
     /** Carga acima disso (horas restantes ÷ horas livres até o fim) = sobrecarga; abaixo de LOAD_FREE = folga. */
-    static final double LOAD_OVER = 110, LOAD_HIGH = 90, LOAD_FREE = 50;
+    static final double LOAD_OVER = SquadCockpitService.LOAD_OVER, LOAD_HIGH = SquadCockpitService.LOAD_HIGH, LOAD_FREE = SquadCockpitService.LOAD_FREE;
     /** Faixa em que o lançado "bate" com o estimado: ±20%. */
     static final double FAIXA_PCT = 20;
     /** Menos itens concluídos que isso não dá base para concluir nada. */
@@ -105,7 +105,7 @@ public class SquadMetricasPessoaisService {
         }
 
         List<LocalDate> days = SquadCockpitService.sprintDays(in);
-        List<LocalDate> left = days.stream().filter(d -> d.isAfter(in.today())).toList();
+        List<LocalDate> left = days.stream().filter(d -> !d.isBefore(in.today())).toList(); // hoje também conta
         SquadMember me = in.roster().stream().filter(m -> m.getJiraAccountId() != null && acc.equals(m.getJiraAccountId().trim().toLowerCase(Locale.ROOT)))
                 .findFirst().orElse(null);
         Double lancado = null, livres = null, carga = null;
@@ -143,7 +143,7 @@ public class SquadMetricasPessoaisService {
             sb.append(" para ").append(fmt(livres)).append(" h livres até o fim da sprint (").append(diasRestantes)
                     .append(diasRestantes == 1 ? " dia útil)" : " dias úteis)");
             if ("sobrecarga".equals(sinal)) sb.append(": não cabe. Vale conversar com a liderança sobre o que sai ou o que pode ser dividido");
-            else if ("carga alta".equals(sinal)) sb.append(": cabe, mas apertado");
+            else if ("carga alta".equals(sinal)) sb.append(": passa um pouco do que cabe");
             else if ("folga".equals(sinal)) sb.append(": há folga para ajudar outro item");
             else sb.append(": no ritmo");
         }
