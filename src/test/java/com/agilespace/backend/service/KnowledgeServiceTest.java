@@ -160,11 +160,13 @@ class KnowledgeServiceTest {
             KnowledgeDocument existing = KnowledgeDocument.builder().id(docId).views(10).build();
 
             when(repository.findById(docId)).thenReturn(Optional.of(existing));
-            when(repository.save(any(KnowledgeDocument.class))).thenAnswer(i -> i.getArgument(0));
 
             KnowledgeDocument result = service.incrementViews(docId);
 
             assertEquals(11, result.getViews());
+            // Só o contador: gravar o documento mudaria o "atualizado em" a cada leitura.
+            verify(repository).incrementViews(docId);
+            verify(repository, never()).save(any());
         }
     }
 }

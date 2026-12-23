@@ -220,7 +220,6 @@ class KnowledgeDraftArchivedTest {
     void archivedReadableById() {
         KnowledgeDocument d = doc("antigo", "ana", "archived", "SQ1", 1);
         stubFind(d);
-        when(repository.save(any(KnowledgeDocument.class))).thenAnswer(i -> i.getArgument(0));
 
         assertSame(d, service.getReadableDocument(d.getId(), "colega", false));
         assertSame(d, service.incrementViews(d.getId(), "colega", false));

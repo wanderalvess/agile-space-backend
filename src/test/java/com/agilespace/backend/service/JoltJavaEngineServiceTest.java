@@ -314,6 +314,42 @@ class JoltJavaEngineServiceTest {
         assertEquals(6, ((Number) out.get("t")).intValue());
     }
 
+    private String errorOf(String spec) throws Exception {
+        JoltTransformResponseDto r = joltService.transform(new JoltTransformRequestDto(Map.of("a", 1), objectMapper.readValue(spec, Object.class), null));
+        assertFalse(r.isSuccess());
+        return r.getError();
+    }
+
+    @Test
+    @DisplayName("Operação desconhecida, sem nome ou com nome de classe é erro que diz qual é, em vez de ser pulada")
+    void unknownOperationIsAnError() throws Exception {
+        String typo = errorOf("[{\"operation\":\"shift\",\"spec\":{\"a\":\"b\"}},{\"operation\":\"modify-overwrite\",\"spec\":{}}]");
+        assertTrue(typo.contains("Operação 2") && typo.contains("modify-overwrite"), typo);
+        assertTrue(errorOf("[{\"spec\":{\"a\":\"b\"}}]").contains("falta o campo"));
+        assertTrue(errorOf("[\"shift\"]").contains("deve ser um objeto"));
+        assertTrue(errorOf("[{\"operation\":\"com.bazaarvoice.jolt.Shiftr\",\"spec\":{\"a\":\"b\"}}]").contains("não existe"));
+    }
+
+    @Test
+    @DisplayName("modify-define-beta (nativa) executa")
+    void modifyDefineRuns() throws Exception {
+        assertEquals(Map.of("a", 1, "b", "x"),
+                run(Map.of("a", 1), "[{\"operation\":\"modify-define-beta\",\"spec\":{\"a\":9,\"b\":\"x\"}}]"));
+    }
+
+    @Test
+    @DisplayName("custom-decode roda na posição em que foi escrita e também sozinha; texto comum não é decodificado")
+    void decodeRespectsOrder() throws Exception {
+        String b64 = java.util.Base64.getEncoder().encodeToString("{\"x\":1}".getBytes());
+        assertEquals(Map.of("novo", Map.of("x", 1)), run(Map.of("velho", b64), """
+                [{"operation":"shift","spec":{"velho":"novo"}},
+                 {"operation":"custom-decode","spec":{"novo":"=base64ToObject"}}]"""));
+        assertEquals(Map.of("c", Map.of("x", 1)), run(Map.of("c", b64),
+                "[{\"operation\":\"custom-totvs\",\"spec\":{\"c\":\"=base64ToObject\"}}]"));
+        assertEquals(Map.of("c", "Pedido 123, aprovado"), run(Map.of("c", "Pedido 123, aprovado"),
+                "[{\"operation\":\"custom-totvs\",\"spec\":{\"c\":\"=base64ToObject\"}}]"));
+    }
+
     @Test
     @DisplayName("Funções que NÃO existem no Jolt oficial (replace, multiply, padLeft) não fazem nada: a tela mostra o que o servidor de produção faria")
     @SuppressWarnings("unchecked")

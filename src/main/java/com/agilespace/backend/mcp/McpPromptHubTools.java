@@ -127,7 +127,7 @@ public class McpPromptHubTools {
             @ToolParam(description = "Conteúdo Markdown completo da skill, preferencialmente com frontmatter YAML delimitado por ---") String content,
             @ToolParam(description = "Descrição resumida da skill (opcional, extrai do frontmatter)", required = false) String description,
             @ToolParam(description = "Tags separadas por vírgula (ex: java, spring, testes)", required = false) String tags,
-            @ToolParam(description = "Visibilidade: 'public' (padrão) ou 'private'", required = false) String visibility,
+            @ToolParam(description = "Visibilidade: 'public' ou 'private'. Sem informar, skill nova nasce pública e a que já existe mantém a atual", required = false) String visibility,
             ToolContext toolContext) {
         ApiKeyContext ctx = ApiKeyContext.from(toolContext);
         ctx.requireScope(ApiKeyScope.PROMPTHUB_WRITE);
@@ -193,7 +193,8 @@ public class McpPromptHubTools {
                 .description(resolvedDesc)
                 .content(content)
                 .type("skill")
-                .visibility((visibility != null && !visibility.isBlank()) ? visibility : "public")
+                // Ausente fica nulo: skill nova nasce pública e a que já existe mantém a visibilidade que tem.
+                .visibility(visibility)
                 .status("producao")
                 .impact("medio")
                 .authorId(authorId)

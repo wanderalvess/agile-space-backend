@@ -65,7 +65,7 @@ public class KnowledgeChunkService {
      */
     @Transactional
     public int rebuild(KnowledgeDocument doc) {
-        List<KnowledgeChunker.Chunk> fresh = KnowledgeChunker.chunk(doc.getContent());
+        List<KnowledgeChunker.Chunk> fresh = KnowledgeChunker.chunk(KnowledgeHtml.toText(doc.getContent()));
         Map<String, float[]> reusable = new HashMap<>();
         for (KnowledgeChunk old : chunkRepository.findByDocumentIdOrderByOrdinalAsc(doc.getId())) {
             if (old.getEmbedding() != null) {

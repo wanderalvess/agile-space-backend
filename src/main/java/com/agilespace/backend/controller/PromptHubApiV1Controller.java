@@ -8,6 +8,8 @@ import com.agilespace.backend.security.ApiKeyAccess;
 import com.agilespace.backend.security.ApiKeyAuthenticationFilter;
 import com.agilespace.backend.service.PromptService;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.Validator;
 import lombok.RequiredArgsConstructor;
 import org.hibernate.Hibernate;
 import org.springframework.data.domain.Page;
@@ -17,6 +19,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.*;
 import java.util.regex.Matcher;
@@ -38,6 +41,7 @@ public class PromptHubApiV1Controller {
     private final PromptService promptService;
     private final UserRepository userRepository;
     private final com.agilespace.backend.service.SquadAccessService squadAccessService;
+    private final Validator validator;
 
     @GetMapping("/items")
     public ResponseEntity<Page<Prompt>> listItems(
@@ -110,9 +114,9 @@ public class PromptHubApiV1Controller {
     public ResponseEntity<Prompt> createOrUpdateItem(@RequestBody Map<String, Object> payload, HttpServletRequest request) {
         ApiKeyAccess.requireScope(request, ApiKeyScope.PROMPTHUB_WRITE);
 
-        String content = payload.get("content") != null ? (String) payload.get("content") : "";
-        String title = (String) payload.get("title");
-        String description = (String) payload.get("description");
+        String content = Objects.requireNonNullElse(text(payload, "content"), "");
+        String title = text(payload, "title");
+        String description = text(payload, "description");
 
         if ((title == null || title.isBlank()) && !content.isBlank()) {
             title = extractFrontmatterField(content, "name");
@@ -125,8 +129,9 @@ public class PromptHubApiV1Controller {
             return ResponseEntity.badRequest().build();
         }
 
-        String type = payload.get("type") != null ? (String) payload.get("type") : "skill";
-        String visibility = payload.get("visibility") != null ? (String) payload.get("visibility") : "public";
+        String type = Objects.requireNonNullElse(text(payload, "type"), "skill");
+        // Ausente fica nulo: item novo nasce público e item que já existe mantém a visibilidade que tem.
+        String visibility = text(payload, "visibility");
 
         String authorId = ApiKeyAccess.ownerUserIdOrFallback(request, "mcp-agent");
         String authorName = "Agente MCP";
@@ -181,11 +186,23 @@ public class PromptHubApiV1Controller {
                 .tags(tagSet)
                 .build();
 
+        Set<ConstraintViolation<Prompt>> violations = validator.validate(prompt);
+        if (!violations.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, violations.iterator().next().getMessage());
+        }
+
         Prompt saved = "skill".equalsIgnoreCase(type)
                 ? promptService.saveOrUpdateSkill(prompt)
                 : promptService.createPrompt(prompt);
 
         return ResponseEntity.status(HttpStatus.CREATED).body(saved);
+    }
+
+    /** Campo de texto do corpo; outro tipo (número, lista) é erro de quem chamou (400), não falha do servidor. */
+    private static String text(Map<String, Object> payload, String field) {
+        Object value = payload.get(field);
+        if (value == null || value instanceof String) return (String) value;
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "O campo '" + field + "' deve ser um texto.");
     }
 
     private static final Pattern FRONTMATTER_PATTERN = Pattern.compile("^\\s*---\\r?\\n([\\s\\S]*?)\\r?\\n---", Pattern.MULTILINE);
