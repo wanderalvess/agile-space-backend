@@ -38,7 +38,6 @@ public class AdminUserDeletionService {
             new String[]{"user_quick_links", "user_id"},
             new String[]{"user_snippets", "user_id"},
             new String[]{"user_sticky_notes", "user_id"},
-            new String[]{"user_focus_sessions", "user_id"},
             new String[]{"user_ui_preferences", "user_id"},
             new String[]{"user_acompanhamento_pref", "user_id"},
             new String[]{"user_acompanhamento_setting", "user_id"},

@@ -60,7 +60,7 @@ class NotificationPreferenceServiceTest {
     @DisplayName("Os 4 tipos de sala/portal e as ações da sprint são opcionais; essenciais e gerenciados em outra tela não se desligam aqui")
     void naturezas() {
         List<String> opcionais = NotificationCatalog.TIPOS.stream().filter(NotificationCatalog.Tipo::opcional).map(NotificationCatalog.Tipo::chave).toList();
-        assertEquals(List.of("POKER", "RETRO_ACAO", "PLANO_TAREFA", "ANUNCIO", "RETROSPECTIVA_ANO", "ACOES"), opcionais);
+        assertEquals(List.of("POKER", "RETRO_ACAO", "PLANO_TAREFA", "ANUNCIO", "NOTA_LEMBRETE", "RETROSPECTIVA_ANO", "ACOES"), opcionais);
         assertEquals("ACOES", NotificationCatalog.porDedupeKey("ACOES_AVISO:SQ1:2026-12-09").orElseThrow().chave());
         assertTrue(NotificationCatalog.TIPOS.stream().filter(NotificationCatalog.Tipo::essencial).allMatch(t -> t.gerenciadoEm() == null));
         assertEquals(NotificationCatalog.TIPOS.size(), NotificationCatalog.TIPOS.stream().map(NotificationCatalog.Tipo::chave).distinct().count());

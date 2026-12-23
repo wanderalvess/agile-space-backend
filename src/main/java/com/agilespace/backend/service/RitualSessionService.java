@@ -277,7 +277,7 @@ public class RitualSessionService {
             r.participants = participants.getOrDefault(b.getId(), 0);
             r.startedAt = created;
             r.updatedAt = SessionStatusResolver.latest(updated, created);
-            r.status = resolver.retro(r.updatedAt, now);
+            r.status = b.isFinished() ? SessionStatus.FINISHED : resolver.retro(r.updatedAt, now);
             r.date = created;
             int[] c = cards.get(b.getId());
             if (c != null) r.summary = retroSummary(c[0], c[1]);

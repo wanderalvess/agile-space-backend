@@ -239,6 +239,19 @@ class RitualSessionServiceTest {
     }
 
     @Test
+    @DisplayName("Retro encerrada por quem conduz é FINISHED na hora, mesmo com atividade recente")
+    void finishedRetroIsNotLive() {
+        RetroBoard b = RetroBoard.builder().id("b1").title("Retro").squadId("SQA")
+                .createdAt(ServerTime.toLocal(NOW.minusSeconds(3600))).updatedAt(ServerTime.toLocal(NOW.minusSeconds(60))).build();
+        b.setLifecycle(RetroBoard.LIFECYCLE_FINISHED);
+        when(retroBoardRepository.findActiveBySquads(eq(Set.of("SQA")), any(), any())).thenReturn(List.of(b));
+        when(retroBoardRepository.findBySquadIdIgnoreCaseOrderByCreatedAtDesc(eq("SQA"), any())).thenReturn(List.of(b));
+
+        assertTrue(service.live(List.of("SQA"), NOW).stream().noneMatch(d -> "RETRO".equals(d.tool())));
+        assertEquals("FINISHED", service.history(Tool.RETRO, "SQA", 10, NOW).get(0).status());
+    }
+
+    @Test
     @DisplayName("Histórico de health e brainstorming")
     void healthAndBrainstormingHistory() {
         HealthCheckBoard hc = new HealthCheckBoard();
