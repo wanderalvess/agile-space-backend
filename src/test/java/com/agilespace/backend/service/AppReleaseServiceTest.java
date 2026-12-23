@@ -285,4 +285,16 @@ public class AppReleaseServiceTest {
         assertEquals(0, result.get("total"));
         verify(repository, never()).save(any());
     }
+
+    @Test
+    public void testUpdateRecusaTagVazia() {
+        when(repository.findById("rel-1")).thenReturn(Optional.of(release("v4.0.0")));
+        AppReleaseDTO dto = new AppReleaseDTO();
+        dto.setTag("  ");
+
+        org.springframework.web.server.ResponseStatusException e = assertThrows(
+                org.springframework.web.server.ResponseStatusException.class, () -> service.updateRelease("rel-1", dto));
+        assertEquals(400, e.getStatusCode().value());
+        verify(repository, never()).save(any());
+    }
 }
