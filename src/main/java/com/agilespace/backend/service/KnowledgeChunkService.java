@@ -69,7 +69,7 @@ public class KnowledgeChunkService {
         Map<String, float[]> reusable = new HashMap<>();
         for (KnowledgeChunk old : chunkRepository.findByDocumentIdOrderByOrdinalAsc(doc.getId())) {
             if (old.getEmbedding() != null) {
-                reusable.putIfAbsent(old.getTextHash(), old.getEmbedding());
+                reusable.putIfAbsent(hashAtual(doc.getTitle(), old), old.getEmbedding());
             }
         }
         chunkRepository.deleteAllByDocumentId(doc.getId());
@@ -91,9 +91,12 @@ public class KnowledgeChunkService {
         if (doc == null || doc.getContent() == null) return false;
         List<String> atual = KnowledgeChunker.chunk(KnowledgeHtml.toText(doc.getContent())).stream()
                 .map(c -> textHash(doc.getTitle(), c.headingPath(), c.text())).toList();
-        List<String> gravado = chunkRepository.findByDocumentIdOrderByOrdinalAsc(documentId).stream()
-                .map(KnowledgeChunk::getTextHash).toList();
-        if (atual.equals(gravado)) return false;
+        List<KnowledgeChunk> trechos = chunkRepository.findByDocumentIdOrderByOrdinalAsc(documentId);
+        if (atual.equals(trechos.stream().map(c -> hashAtual(doc.getTitle(), c)).toList())) {
+            // Só a chave é da fórmula antiga: troca a chave e mantém trecho, id e vetor.
+            trechos.forEach(c -> c.setTextHash(hashAtual(doc.getTitle(), c)));
+            return false;
+        }
         rebuild(doc);
         return true;
     }
@@ -487,8 +490,24 @@ public class KnowledgeChunkService {
      * (ver embeddingInput): se só o título mudar, o embedding antigo ficou desatualizado e o trecho volta à fila.
      */
     static String textHash(String title, String headingPath, String text) {
+        return sha256((title == null ? "" : title.trim()) + "\n" + legacyKey(headingPath, text));
+    }
+
+    private static String legacyKey(String headingPath, String text) {
+        return (headingPath == null ? "" : headingPath) + "\n" + text;
+    }
+
+    /**
+     * Chave do trecho gravado, na fórmula de hoje. Os primeiros trechos foram gravados sem o título na chave: o texto e o
+     * vetor deles continuam valendo, então não podem ser tratados como desatualizados (isso já apagou vetores).
+     */
+    private static String hashAtual(String title, KnowledgeChunk c) {
+        return sha256(legacyKey(c.getHeadingPath(), c.getText())).equals(c.getTextHash())
+                ? textHash(title, c.getHeadingPath(), c.getText()) : c.getTextHash();
+    }
+
+    private static String sha256(String s) {
         try {
-            String s = (title == null ? "" : title.trim()) + "\n" + (headingPath == null ? "" : headingPath) + "\n" + text;
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);

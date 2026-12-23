@@ -67,6 +67,47 @@ class KnowledgeChunkServiceTest {
         assertEquals("B", saved.get(1).getHeadingPath());
     }
 
+    /** Chave como era gravada antes de o título entrar na conta. */
+    private static KnowledgeChunk antigo(UUID docId, int ordinal, String heading, String text) throws Exception {
+        String h = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest((heading + "\n" + text).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        return KnowledgeChunk.builder().documentId(docId).ordinal(ordinal).headingPath(heading).text(text).textHash(h)
+                .embedding(new float[]{0.5f}).build();
+    }
+
+    @Test
+    @DisplayName("trecho com a chave antiga e texto igual não é refeito: só a chave muda, o vetor fica")
+    void chaveAntigaNaoRefaz() throws Exception {
+        UUID docId = UUID.randomUUID();
+        KnowledgeDocument doc = KnowledgeDocument.builder().id(docId).title("Doc").content("## A\ntexto igual").build();
+        KnowledgeChunk old = antigo(docId, 0, "A", "texto igual");
+        when(knowledgeRepository.findById(docId)).thenReturn(java.util.Optional.of(doc));
+        when(chunkRepository.findByDocumentIdOrderByOrdinalAsc(docId)).thenReturn(List.of(old));
+
+        assertFalse(service.refreshIfStale(docId));
+
+        verify(chunkRepository, never()).deleteAllByDocumentId(any());
+        assertArrayEquals(new float[]{0.5f}, old.getEmbedding());
+        assertEquals(KnowledgeChunkService.textHash("Doc", "A", "texto igual"), old.getTextHash());
+    }
+
+    @Test
+    @DisplayName("artigo editado: refaz, mas a seção que não mudou mantém o vetor mesmo com a chave antiga")
+    void editadoReaproveitaChaveAntiga() throws Exception {
+        UUID docId = UUID.randomUUID();
+        KnowledgeDocument doc = KnowledgeDocument.builder().id(docId).title("Doc").content("## A\ntexto igual\n\n## B\ntexto novo").build();
+        List<KnowledgeChunk> antes = List.of(antigo(docId, 0, "A", "texto igual"), antigo(docId, 1, "B", "texto velho"));
+        when(knowledgeRepository.findById(docId)).thenReturn(java.util.Optional.of(doc));
+        when(chunkRepository.findByDocumentIdOrderByOrdinalAsc(docId)).thenReturn(antes);
+
+        assertTrue(service.refreshIfStale(docId));
+
+        ArgumentCaptor<List<KnowledgeChunk>> cap = ArgumentCaptor.forClass(List.class);
+        verify(chunkRepository).saveAll(cap.capture());
+        assertArrayEquals(new float[]{0.5f}, cap.getValue().get(0).getEmbedding());
+        assertNull(cap.getValue().get(1).getEmbedding());
+    }
+
     @Test
     @DisplayName("fill recusa vetor de tamanho errado, id inválido e chunk inexistente")
     void fillValidates() {
