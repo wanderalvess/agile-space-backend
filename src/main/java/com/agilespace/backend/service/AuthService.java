@@ -74,6 +74,10 @@ public class AuthService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private MembershipShadowService membershipShadowService;
 
+    /** Opcional: diz se uma conta inativa foi desativada por um administrador (ver register). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.agilespace.backend.repository.AuditLogRepository auditLogRepository;
+
     /** Opcional (não entra no construtor): só serve para o logout limpar o cache de estado da conta. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.agilespace.backend.security.UserSessionGuard sessionGuard;
@@ -150,8 +154,14 @@ public class AuthService {
         }
         String cleanEmail = user.getEmail();
 
+        // Conta sem senha (criada pela importação do Jira) gasta o mesmo tempo de uma senha errada: a resposta rápida
+        // denunciaria quais e-mails ainda podem ser reivindicados no cadastro.
+        if (user.getPasswordHash() == null) {
+            PasswordUtil.verifyPassword(request.getPassword(), dummyHash());
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "E-mail ou senha incorretos");
+        }
         // Validação da senha antes de revelar que a conta está inativa
-        if (user.getPasswordHash() == null || !PasswordUtil.verifyPassword(request.getPassword(), user.getPasswordHash())) {
+        if (!PasswordUtil.verifyPassword(request.getPassword(), user.getPasswordHash())) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "E-mail ou senha incorretos");
         }
 
@@ -258,12 +268,23 @@ public class AuthService {
         if (existingUser.isPresent() && existingUser.get().getPasswordHash() != null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Este e-mail já está cadastrado");
         }
+        // Conta desativada pela administração não volta a valer por um cadastro novo. (Conta criada inativa pela
+        // importação do Jira, sem ninguém tê-la desativado, segue podendo ser assumida.)
+        if (existingUser.isPresent() && !existingUser.get().isActive() && deactivatedByAdmin(existingUser.get())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Esta conta está desativada. Fale com um administrador do portal.");
+        }
 
         String passwordHash = PasswordUtil.hashPassword(request.getPassword());
 
         // Id do Jira digitado no cadastro só vale se não for de outra pessoa do roster (ele liga a conta
         // a equipes e liderança). Se for, o cadastro segue sem ele; o vínculo certo é o "Sou eu".
         String requestedJiraId = request.getJiraAccountId() != null ? request.getJiraAccountId().trim() : null;
+        // O começo do e-mail não é uma conta do Jira: telas antigas mandavam isso, e o valor inventado impedia a pessoa de
+        // herdar a conta certa ao entrar na squad (lembretes e "Meu trabalho" ficavam vazios).
+        if (isEmailLocalPart(requestedJiraId, cleanEmail)) {
+            requestedJiraId = null;
+        }
         if (requestedJiraId != null && !requestedJiraId.isEmpty() && jiraAccountIdGuard != null
                 && !jiraAccountIdGuard.isFreeFor(requestedJiraId, existingUser.map(User::getId).orElse(null), cleanEmail)) {
             log.warn("Cadastro de {} ignorou jiraAccountId que pertence a outra pessoa do roster", cleanEmail);
@@ -273,6 +294,15 @@ public class AuthService {
         // Busca se a pessoa já possui papéis atribuídos no Profields
         List<ProjectMemberRole> roles = projectMemberRoleRepository.findByEmailIgnoreCase(cleanEmail);
         List<SquadMember> squadMembers = squadMemberRepository.findByUserIdentifier(cleanEmail);
+        // A linha importada do Jira e casada pelo e-mail já diz qual é a conta: vale mais do que o que veio no formulário.
+        // (Linha criada à mão pode levar uma chave inventada, então não serve.)
+        String rosterJiraId = roles.stream()
+                .filter(r -> com.agilespace.backend.domain.MembershipSource.importOwned(r.getSource()))
+                .map(ProjectMemberRole::getJiraAccountId)
+                .filter(j -> j != null && !j.isBlank()).map(String::trim).findFirst().orElse(null);
+        if (rosterJiraId != null && jiraIdLivre(rosterJiraId, existingUser.map(User::getId).orElse(null), cleanEmail)) {
+            requestedJiraId = rosterJiraId;
+        }
         // O projeto padrão NUNCA vem do corpo do cadastro. Em authz=legacy, default_project_id vale como "é da squad":
         // quem digitasse a chave de outra squad leria e gravaria nela sem vínculo nenhum. Só o roster (por e-mail) e o
         // vínculo/convite definem a squad inicial.
@@ -408,8 +438,39 @@ public class AuthService {
         return buildAuthResponse(user, resolveAccess(user));
     }
 
+    /**
+     * Token da resposta. Numa sessão em andamento (/auth/me, troca de squad, convite, vínculo) preserva o instante do login
+     * original: com "agora", cada chamada daria mais 7 dias e o teto da sessão nunca chegaria. Sem sessão (login, cadastro) é agora.
+     */
     private AuthResponseDto buildAuthResponse(User user, Resolved resolved) {
-        return buildAuthResponse(user, resolved, Instant.now().getEpochSecond());
+        return buildAuthResponse(user, resolved, sessionStart());
+    }
+
+    private static long sessionStart() {
+        var attrs = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        Object at = attrs == null ? null : attrs.getAttribute(
+                com.agilespace.backend.security.JwtAuthenticationFilter.ATTR_AUTH_AT,
+                org.springframework.web.context.request.RequestAttributes.SCOPE_REQUEST);
+        return at instanceof Long start && start > 0 ? start : Instant.now().getEpochSecond();
+    }
+
+    private boolean deactivatedByAdmin(User user) {
+        return auditLogRepository != null && auditLogRepository
+                .findFirstByActionInAndDetailsOrderByCreatedAtDesc(List.of("USER_DEACTIVATED", "USER_ACTIVATED"), "Conta " + user.getEmail())
+                .filter(a -> "USER_DEACTIVATED".equals(a.getAction())).isPresent();
+    }
+
+    /** Nem outra conta do portal nem outra pessoa do time usa esta conta do Jira. */
+    private boolean jiraIdLivre(String jiraId, String userId, String email) {
+        boolean outraConta = userRepository.findByJiraAccountId(jiraId).filter(u -> !u.getId().equals(userId)).isPresent();
+        return !outraConta && (jiraAccountIdGuard == null || jiraAccountIdGuard.isFreeFor(jiraId, userId, email));
+    }
+
+    /** O valor é só a parte antes do "@" do e-mail? (não é conta do Jira: ver register) */
+    static boolean isEmailLocalPart(String value, String email) {
+        if (value == null || email == null) return false;
+        int at = email.indexOf('@');
+        return at > 0 && email.substring(0, at).trim().equalsIgnoreCase(value.trim());
     }
 
     /** Vínculos que alimentam a sessão: o access (accessibleProjects), a squad ativa e, no modelo novo, legacyOnly. */
@@ -476,7 +537,8 @@ public class AuthService {
         if (sessionGuard != null) {
             sessionGuard.evict(userId);
         }
-        return buildAuthResponse(user, resolveAccess(user));
+        // Confirmou a senha: é um login novo, com o prazo inteiro da sessão.
+        return buildAuthResponse(user, resolveAccess(user), Instant.now().getEpochSecond());
     }
 
     /** Encerra a sessão no servidor: tokens emitidos até agora (de qualquer aparelho) deixam de valer. */

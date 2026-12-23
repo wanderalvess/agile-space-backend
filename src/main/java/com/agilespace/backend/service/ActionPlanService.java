@@ -319,7 +319,10 @@ public class ActionPlanService {
                 .build();
         // Se a ordem não for fornecida, vai para o final da lista
         if (clean.getOrder() == null) {
-            clean.setOrder(listTasks(boardId).size());
+            // Maior ordem + 1, não a quantidade: depois de apagar uma ação, a quantidade repetiria a ordem de outra.
+            List<ActionPlanTask> current = listTasks(boardId);
+            clean.setOrder(current.stream().map(ActionPlanTask::getOrder).filter(java.util.Objects::nonNull)
+                    .mapToInt(o -> o + 1).reduce(current.size(), Math::max));
         }
         ActionPlanTask saved = taskRepository.save(clean);
         notifyWho(saved, null, authorId);

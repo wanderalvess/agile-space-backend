@@ -280,4 +280,13 @@ public class ActionPlanControllerTest {
         assertThrows(ResponseStatusException.class, () -> controller.listBoards(null, "SQX", mockRequest("u1", "MEMBER")));
         verify(service, never()).listBoardsBySquad(any());
     }
+
+    @Test
+    public void testListBoardsBySprintIdHidesPlansFromOtherSquads() {
+        ActionPlan alheio = new ActionPlan();
+        alheio.setSquadId("OUTRA");
+        when(service.listBoardsBySprintId("SPRINT-1")).thenReturn(Arrays.asList(alheio, new ActionPlan()));
+
+        assertEquals(1, controller.listBoards("SPRINT-1", null, mockRequest("u1", "MEMBER")).getBody().size());
+    }
 }

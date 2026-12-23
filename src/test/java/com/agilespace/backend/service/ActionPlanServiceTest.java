@@ -130,6 +130,15 @@ class ActionPlanServiceTest {
         }
 
         @Test
+        @DisplayName("Ação nova depois de apagar outra vai para o fim, sem repetir a ordem")
+        void newTaskGoesAfterTheHighestOrder() {
+            UUID boardId = UUID.randomUUID();
+            when(taskRepository.findByBoardIdOrderByOrderAsc(boardId)).thenReturn(List.of(ActionPlanTask.builder().order(4).build()));
+            when(taskRepository.save(any(ActionPlanTask.class))).thenAnswer(i -> i.getArgument(0));
+            assertEquals(5, service.createTask(boardId, ActionPlanTask.builder().what("x").build(), "u1").getOrder());
+        }
+
+        @Test
         @DisplayName("Tarefa sem 'o quê', com status inválido ou texto gigante é recusada; sem status vira 'todo'")
         void validatesNewTask() {
             UUID boardId = UUID.randomUUID();

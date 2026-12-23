@@ -39,6 +39,7 @@ import java.util.*;
 @RequiredArgsConstructor
 public class SurveyService {
 
+    private static final java.time.ZoneId ZONE = java.time.ZoneId.of("America/Sao_Paulo");
     public static final int MAX_QUESTIONS = 30;
     public static final int MAX_OPTIONS = 12;
     public static final int MAX_TITLE = 255;
@@ -82,6 +83,11 @@ public class SurveyService {
             String newMode = in.identification() == null ? "anonymous" : in.identification();
             if (!s.getQuestions().equals(newQuestions) || !s.getIdentification().equals(newMode)) {
                 throw conflict("Já há respostas: não dá mais para mudar perguntas nem o modo de identificação.");
+            }
+            // Quem respondeu leu "o relatório só aparece com pelo menos N respostas": baixar o N depois quebraria a promessa.
+            int newMin = in.minResponses() == null ? 5 : in.minResponses();
+            if (newMin < s.getMinResponses()) {
+                throw conflict("Já há respostas: o mínimo de respostas pode subir, mas não pode baixar.");
             }
         }
         apply(s, in);
@@ -153,7 +159,7 @@ public class SurveyService {
             throw conflict("Este navegador já respondeu esta pesquisa.");
         }
         responses.save(SurveyResponse.builder().id(UUID.randomUUID().toString()).surveyId(s.getId())
-                .respondentId(null).submittedDay(LocalDate.now()).answers(answers).build());
+                .respondentId(null).submittedDay(LocalDate.now(ZONE)).answers(answers).build());
     }
 
     /** Pesquisa confidencial ou identificada: exige login, uma resposta por pessoa. */
@@ -171,7 +177,7 @@ public class SurveyService {
         }
         try {
             responses.saveAndFlush(SurveyResponse.builder().id(UUID.randomUUID().toString()).surveyId(s.getId())
-                    .respondentId(caller.id()).submittedDay(LocalDate.now()).answers(answers).build());
+                    .respondentId(caller.id()).submittedDay(LocalDate.now(ZONE)).answers(answers).build());
         } catch (DataIntegrityViolationException e) {
             throw conflict("Você já respondeu esta pesquisa.");
         }
@@ -244,6 +250,8 @@ public class SurveyService {
         }
         Double yes = "yesno".equals(q.type()) && answered > 0 ? round1(100.0 * dist.getOrDefault("yes", 0L) / answered) : null;
         // Comentários em ordem embaralhada de forma estável: a ordem de chegada não vira pista de quem escreveu.
+        // Ordena antes: embaralhar a lista na ordem de chegada com semente conhecida se desfaz.
+        Collections.sort(comments);
         Collections.shuffle(comments, new Random(s.getId().hashCode()));
         return new QuestionReport(q.key(), q.title(), q.type(), answered, dist, average, nps, yes, comments);
     }
@@ -297,10 +305,15 @@ public class SurveyService {
     private static LocalDateTime parseDate(String v) {
         if (v == null || v.isBlank()) return null;
         try {
-            return v.length() <= 10 ? LocalDate.parse(v).atTime(23, 59, 59) : LocalDateTime.parse(v);
+            return v.length() <= 10 ? endOfDay(LocalDate.parse(v)) : LocalDateTime.parse(v);
         } catch (DateTimeParseException e) {
             throw bad("A data de encerramento é inválida.");
         }
+    }
+
+    /** Fim do dia em Brasília, no relógio do servidor (UTC em produção): "até dia 24" fechava às 21h. */
+    static LocalDateTime endOfDay(LocalDate day) {
+        return ServerTime.toLocal(day.atTime(23, 59, 59).atZone(ZONE).toInstant());
     }
 
     private static String text(String v, int max, String label, boolean required) {
@@ -377,7 +390,7 @@ public class SurveyService {
             case "emoji": return value(q, a, Set.of("happy", "neutral", "sad"));
             case "single": return value(q, a, new HashSet<>(q.options()));
             case "multi": {
-                List<String> vs = a.values() == null ? List.of() : a.values().stream().map(String::strip).distinct().toList();
+                List<String> vs = a.values() == null ? List.of() : a.values().stream().filter(Objects::nonNull).map(String::strip).distinct().toList();
                 if (vs.isEmpty() || !new HashSet<>(q.options()).containsAll(vs)) throw bad("Opção inválida em: " + q.title());
                 return new Answer(q.key(), null, vs, null);
             }

@@ -275,6 +275,22 @@ public class InviteService {
                     "Este convite é de um papel de liderança, que não é mais concedido por convite. Peça um novo link a quem te convidou.");
         }
 
+        // Quem já é da squad não troca de papel por um convite (o saveMember abaixo gravaria o papel do convite por cima
+        // do atual). Convite endereçado a ela fica aceito; link aberto continua valendo para outra pessoa.
+        if (isLinkedToSquad(invite.getSquadId(), acceptingUser)) {
+            claimRowsByEmail(invite.getSquadId(), acceptingUser);
+            if (invite.getEmail() != null && !invite.getEmail().isBlank()) {
+                invite.setStatus("ACCEPTED");
+                invite.setAcceptedAt(LocalDateTime.now());
+                invite.setAcceptedByUserId(acceptingUser.getId());
+                inviteRepository.save(invite);
+                audit("INVITE_ACCEPTED", acceptingUser.getId(),
+                        "origem=INVITE; userId=" + acceptingUser.getId() + "; squad=" + invite.getSquadId()
+                                + "; conviteId=" + invite.getId() + "; jaEraDaSquad=true (papel mantido)");
+            }
+            return SquadMember.builder().squadId(invite.getSquadId()).claimedByUid(acceptingUser.getId()).build();
+        }
+
         // NUNCA grava em user.role a partir daqui: esse campo é o tier de autorização do
         // sistema (ver User.role/UserRole) e aceitar convite de squad não deve poder elevar
         // o acesso admin de alguém — só vincula squad + papel de negócio (mesma invariante
@@ -394,7 +410,16 @@ public class InviteService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Este convite é de um papel de liderança, que não é concedido por convite.");
         }
         // Mesma conta não gasta dois usos: já usou este link, ou já é da squad.
-        if (redemptionRepository.existsByInviteIdAndUserId(invite.getId(), user.getId()) || isLinkedToSquad(invite.getSquadId(), user)) {
+        boolean linked = isLinkedToSquad(invite.getSquadId(), user);
+        boolean redeemed = !linked && redemptionRepository.existsByInviteIdAndUserId(invite.getId(), user.getId());
+        if (redeemed && projectConfigRepository.existsById(invite.getSquadId())) {
+            // Usou o link, mas foi retirada da squad depois: dizer "você já faz parte" deixaria a pessoa sem squad na sessão.
+            // 400, não 409: a página do convite lê 409 como "limite de pessoas atingido".
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Você já usou este link e não faz mais parte desta squad. Peça um novo convite a quem a lidera.");
+        }
+        if (linked || redeemed) {
+            if (linked) claimRowsByEmail(invite.getSquadId(), user);
             return SquadMember.builder().squadId(invite.getSquadId()).role(invite.getRoleName()).claimedByUid(user.getId()).build();
         }
         if (inviteRepository.consumeUse(invite.getId(), now) == 0) {
@@ -424,6 +449,18 @@ public class InviteService {
                 || (user.getEmail() != null && m.getEmail() != null && user.getEmail().trim().equalsIgnoreCase(m.getEmail().trim())));
     }
 
+    /** Linha do roster reconhecida só pelo e-mail ganha a conta da pessoa (sem mexer no papel nem criar outra linha). */
+    private void claimRowsByEmail(String squadId, User user) {
+        if (user.getId() == null || user.getEmail() == null) return;
+        for (ProjectMemberRole m : projectMemberRoleRepository.findByProjectId(squadId)) {
+            boolean free = m.getUserId() == null || m.getUserId().isBlank();
+            if (free && m.getEmail() != null && user.getEmail().trim().equalsIgnoreCase(m.getEmail().trim())) {
+                m.setUserId(user.getId());
+                projectMemberRoleRepository.save(m);
+            }
+        }
+    }
+
     /** PENDING / EXHAUSTED / EXPIRED / REVOKED de um convite de equipe (derivado; o banco guarda PENDING até revogar). */
     static String teamStatus(Invite invite, LocalDateTime now) {
         if ("REVOKED".equalsIgnoreCase(invite.getStatus()) || invite.getRevokedAt() != null) return "REVOKED";
@@ -442,14 +479,13 @@ public class InviteService {
     private void decorateTeamView(Invite view, Invite invite, User caller, boolean privileged) {
         view.setMultiUse(invite.isMultiUse());
         view.setRemainingUses(remainingUses(invite));
+        view.setAlreadyMember(caller != null && isLinkedToSquad(invite.getSquadId(), caller));
         if (!invite.isMultiUse()) return;
         view.setStatus(teamStatus(invite, LocalDateTime.now()));
         if (privileged) {
             view.setMaxUses(invite.getMaxUses());
             view.setUsesCount(invite.getUsesCount());
         }
-        view.setAlreadyMember(caller != null
-                && (redemptionRepository.existsByInviteIdAndUserId(invite.getId(), caller.getId()) || isLinkedToSquad(invite.getSquadId(), caller)));
     }
 
     /**
@@ -460,6 +496,7 @@ public class InviteService {
     private void linkProjectMembership(Invite invite, User user) {
         String projectId = invite.getSquadId();
         if (!projectConfigRepository.existsById(projectId)) {
+            log.warn("Convite {} aceito numa squad sem projeto cadastrado ({}): a pessoa fica no roster, sem vínculo de acesso", invite.getId(), projectId);
             return;
         }
         boolean alreadyLinked = projectMemberRoleRepository.findByProjectId(projectId).stream()

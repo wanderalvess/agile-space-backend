@@ -108,6 +108,8 @@ public class UserService {
         return saveUser(incoming, isAdmin, null);
     }
 
+    static final int MAX_NAME = 120;
+
     /**
      * Mesma regra, com o id de quem está salvando ({@code actorId}) para as guardas do painel de gestão:
      * ninguém tira o próprio acesso de admin nem desativa a si mesmo, e o último admin ativo não é rebaixado
@@ -121,7 +123,13 @@ public class UserService {
             return null;
         }
 
-        if (incoming.getName() != null) existing.setName(incoming.getName());
+        if (incoming.getName() != null) {
+            String name = incoming.getName().trim();
+            if (name.isEmpty() || name.length() > MAX_NAME) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Informe o nome (até " + MAX_NAME + " caracteres).");
+            }
+            existing.setName(name);
+        }
         if (incoming.getAvatarSeed() != null) existing.setAvatarSeed(incoming.getAvatarSeed());
         if (incoming.getDailyHours() != null) existing.setDailyHours(incoming.getDailyHours());
         if (incoming.getJiraAccountId() != null

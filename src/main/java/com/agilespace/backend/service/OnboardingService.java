@@ -262,7 +262,9 @@ public class OnboardingService {
         // O accountId do Jira é o que liga a pessoa a issue, worklog e capacidade no
         // resto do sistema. Se a conta ainda não tem um, herda o da linha reivindicada.
         boolean userChanged = false;
-        if ((user.getJiraAccountId() == null || user.getJiraAccountId().isBlank())
+        // Cadastros antigos gravaram o começo do e-mail como se fosse a conta do Jira: isso não conta como "já tem".
+        if ((user.getJiraAccountId() == null || user.getJiraAccountId().isBlank()
+                || AuthService.isEmailLocalPart(user.getJiraAccountId(), user.getEmail()))
                 && row.getJiraAccountId() != null && !row.getJiraAccountId().isBlank()) {
             user.setJiraAccountId(row.getJiraAccountId().trim());
             userChanged = true;

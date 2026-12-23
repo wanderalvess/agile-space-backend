@@ -185,17 +185,17 @@ class NotificationTriggersTest {
     }
 
     @Test
-    @DisplayName("Pedido de vínculo decidido: aprovado leva ao /painel, recusado ao /onboarding com o motivo")
+    @DisplayName("Pedido de vínculo decidido: aprovado abre a squad que aprovou, recusado leva aos vínculos da conta com o motivo")
     void linkRequestDecidedNotifiesRequester() {
         triggers.linkRequestDecided("lr1", "ana", true, "DDWMISSI", null, "adm");
         verify(notificationService).notifyUsers(eq(List.of("ana")),
-                argThat(d -> "LINK_REQUEST".equals(d.kind()) && "/painel".equals(d.link()) && "adm".equals(d.actorId())
+                argThat(d -> "LINK_REQUEST".equals(d.kind()) && "/squad?squadId=DDWMISSI".equals(d.link()) && "adm".equals(d.actorId())
                         && "LINK_REQUEST_DECIDED:lr1".equals(d.dedupeKey()) && d.text().contains("aprovado")),
                 eq(UserSignalService.NOTIFICATION));
 
         triggers.linkRequestDecided("lr2", "ana", false, "DDWMISSI", "  e-mail\nnão confere ", "adm");
         verify(notificationService).notifyUsers(eq(List.of("ana")),
-                argThat(d -> "/onboarding".equals(d.link()) && "LINK_REQUEST_DECIDED:lr2".equals(d.dedupeKey())
+                argThat(d -> "/workspace?aba=conta&sub=perfil".equals(d.link()) && "LINK_REQUEST_DECIDED:lr2".equals(d.dedupeKey())
                         && d.text().contains("recusado") && d.text().contains("Motivo: e-mail não confere")),
                 eq(UserSignalService.NOTIFICATION));
 
@@ -216,5 +216,15 @@ class NotificationTriggersTest {
 
         triggers.linkRequestCancelled(null);
         verify(notificationService, times(1)).retireByDedupeKey(any());
+    }
+
+    @Test
+    @DisplayName("Aviso apagado sai das não lidas de todos; dispensado na Home, só de quem dispensou")
+    void announcementRemovedOrDismissedLeavesTheBell() {
+        triggers.announcementRemoved("a1");
+        verify(notificationService).retireByDedupeKey("ANNOUNCEMENT:a1");
+
+        triggers.announcementDismissed("a2", "ana");
+        verify(notificationService).readByDedupeKey("ana", "ANNOUNCEMENT:a2");
     }
 }

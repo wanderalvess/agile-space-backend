@@ -101,8 +101,8 @@ class JwtAuthenticationFilterSessionTest {
     }
 
     @Test
-    @DisplayName("Conta apagada perde a sessão; falha na consulta não deixa ninguém entrar como administrador")
-    void deletedAccountIsRejectedAndLookupFailureNeverGrantsAdmin() throws Exception {
+    @DisplayName("Conta apagada (sem linha no banco) recebe 401; falha na consulta segue sem papel de administrador")
+    void deletedUserIsRefusedAndLookupFailureNeverGrantsAdmin() throws Exception {
         tokenFor("u1", "MEMBER");
         when(guard.lookup("u1")).thenReturn(Optional.empty());
         assertEquals(401, call("/api/projects", "t", null).getStatus());

@@ -1,5 +1,7 @@
 package com.agilespace.backend.security;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.server.ServletServerHttpRequest;
@@ -7,41 +9,57 @@ import org.springframework.http.server.ServletServerHttpResponse;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
-import com.agilespace.backend.domain.User;
-import com.agilespace.backend.repository.UserRepository;
-
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
+@DisplayName("JwtHandshakeInterceptor - WebSocket segue o estado vivo da conta, como o HTTP")
 class JwtHandshakeInterceptorTest {
 
-    private final JwtTokenUtil jwt = new JwtTokenUtil("segredo-de-teste-com-mais-de-32-bytes!!", 3600);
-    private final UserRepository users = mock(UserRepository.class);
-    private final Map<String, Object> attrs = new HashMap<>();
+    private final JwtTokenUtil tokenUtil = mock(JwtTokenUtil.class);
+    private final UserSessionGuard guard = mock(UserSessionGuard.class);
+    private final JwtHandshakeInterceptor interceptor = new JwtHandshakeInterceptor(tokenUtil);
+    private final Map<String, Object> attributes = new HashMap<>();
 
-    private boolean open(User user) {
-        when(users.findById(any())).thenReturn(Optional.ofNullable(user));
-        attrs.clear();
+    @BeforeEach
+    void setUp() throws Exception {
+        interceptor.setSessionGuard(guard);
+        when(tokenUtil.validateAndExtractClaims(any())).thenReturn(
+                new ObjectMapper().readTree("{\"sub\":\"u1\",\"role\":\"ADMIN\",\"iat\":1000}"));
+    }
+
+    private boolean open() {
         MockHttpServletRequest req = new MockHttpServletRequest("GET", "/ws/user");
-        req.setQueryString("token=" + jwt.generateToken("u1", "a@b.com", "A", "ADMIN", null, null, null));
-        return new JwtHandshakeInterceptor(jwt, new UserSessionGuard(users)).beforeHandshake(new ServletServerHttpRequest(req),
-                new ServletServerHttpResponse(new MockHttpServletResponse()), null, attrs);
+        req.setQueryString("token=t");
+        return interceptor.beforeHandshake(new ServletServerHttpRequest(req),
+                new ServletServerHttpResponse(new MockHttpServletResponse()), null, attributes);
     }
 
     @Test
-    @DisplayName("canal ao vivo segue a conta: apagada, inativa ou com sessão encerrada não abre, e o papel é o atual")
-    void followsAccountState() {
-        assertFalse(open(null));
-        assertFalse(open(User.builder().id("u1").active(false).build()));
-        assertFalse(open(User.builder().id("u1").active(true).tokensValidAfter(4_000_000_000L).build()));
-        assertTrue(open(User.builder().id("u1").active(true).role("MEMBER").build()));
-        assertEquals("MEMBER", attrs.get("role"));
-        assertEquals("u1", attrs.get("userId"));
+    @DisplayName("Conta apagada, inativa ou que saiu depois do token não abre a conexão")
+    void refusesDeadSessions() {
+        when(guard.lookup("u1")).thenReturn(Optional.empty());
+        assertFalse(open());
+        when(guard.lookup("u1")).thenReturn(Optional.of(new UserSessionGuard.State(false, "MEMBER")));
+        assertFalse(open());
+        when(guard.lookup("u1")).thenReturn(Optional.of(new UserSessionGuard.State(true, "MEMBER", 2000L)));
+        assertFalse(open());
+        assertTrue(attributes.isEmpty());
+    }
+
+    @Test
+    @DisplayName("O papel é o do banco, não o do token; banco fora não dá papel de administrador")
+    void roleComesFromTheDatabase() {
+        when(guard.lookup("u1")).thenReturn(Optional.of(new UserSessionGuard.State(true, "MEMBER")));
+        assertTrue(open());
+        assertEquals("MEMBER", attributes.get("role"));
+
+        when(guard.lookup("u1")).thenThrow(new RuntimeException("db fora"));
+        assertTrue(open());
+        assertEquals("MEMBER", attributes.get("role"));
     }
 }

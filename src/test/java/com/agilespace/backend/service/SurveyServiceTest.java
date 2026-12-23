@@ -327,4 +327,30 @@ class SurveyServiceTest {
         assertEquals(404, status(() -> service.publicView("nao-existe")));
         assertEquals(HttpStatus.NOT_FOUND.value(), 404);
     }
+
+    @Test
+    @DisplayName("Com respostas, o mínimo para mostrar o relatório pode subir mas não baixar")
+    void minimumCannotBeLoweredAfterResponses() {
+        Survey s = create("anonymous", 5);
+        service.submitAnonymous(s.getId(), new SubmitInput(TOKEN, answers("yes", "4", "9", null)));
+        assertEquals(409, status(() -> service.update(s.getId(), input("anonymous", 0), CREATOR)));
+        assertDoesNotThrow(() -> service.update(s.getId(), input("anonymous", 8), CREATOR));
+        assertEquals(8, s.getMinResponses());
+    }
+
+    @Test
+    @DisplayName("Fim do dia é o de Brasília, qualquer que seja o relógio do servidor")
+    void endOfDayIsBrasilia() {
+        LocalDateTime end = SurveyService.endOfDay(LocalDate.of(2026, 12, 24));
+        assertEquals(java.time.Instant.parse("2026-12-25T02:59:59Z"), end.atZone(java.time.ZoneId.systemDefault()).toInstant());
+    }
+
+    @Test
+    @DisplayName("Item nulo numa resposta de múltipla escolha não derruba o envio")
+    void nullItemInMultiIsIgnored() {
+        Survey s = create("anonymous", 0);
+        List<Answer> a = answers("yes", "4", "9", null);
+        a.add(new Answer("peso", null, Arrays.asList("JSON grande", null), null));
+        assertDoesNotThrow(() -> service.submitAnonymous(s.getId(), new SubmitInput(TOKEN, a)));
+    }
 }

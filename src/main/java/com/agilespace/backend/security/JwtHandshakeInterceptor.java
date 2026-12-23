@@ -21,7 +21,14 @@ import java.util.Map;
 public class JwtHandshakeInterceptor implements HandshakeInterceptor {
 
     private final JwtTokenUtil jwtTokenUtil;
-    private final UserSessionGuard sessionGuard;
+
+    /** Estado vivo da conta, como no filtro HTTP. Opcional: montagem manual (testes) confere só o token. */
+    private UserSessionGuard sessionGuard;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSessionGuard(UserSessionGuard sessionGuard) {
+        this.sessionGuard = sessionGuard;
+    }
 
     @Override
     public boolean beforeHandshake(ServerHttpRequest request, ServerHttpResponse response,
@@ -37,16 +44,24 @@ public class JwtHandshakeInterceptor implements HandshakeInterceptor {
             return false;
         }
 
-        // Mesma regra das rotas REST: conta apagada, inativa ou com sessão encerrada não abre canal ao vivo.
-        String userId = claims.get("sub").asText();
-        long iat = claims.hasNonNull("iat") ? claims.get("iat").asLong() : 0L;
-        if (!sessionGuard.accepts(userId, iat)) {
-            response.setStatusCode(org.springframework.http.HttpStatus.UNAUTHORIZED);
-            return false;
+        String role = claims.hasNonNull("role") ? claims.get("role").asText() : "MEMBER";
+        if (sessionGuard != null) {
+            try {
+                UserSessionGuard.State state = sessionGuard.lookup(claims.get("sub").asText()).orElse(null);
+                if (UserSessionGuard.refusal(state, claims) != null) {
+                    response.setStatusCode(org.springframework.http.HttpStatus.UNAUTHORIZED);
+                    return false;
+                }
+                if (state.role() != null && !state.role().isBlank()) {
+                    role = state.role();
+                }
+            } catch (RuntimeException e) {
+                // Banco fora: segue só com o papel comum, como o filtro HTTP.
+                role = "MEMBER";
+            }
         }
-        String role = sessionGuard.lookup(userId).map(UserSessionGuard.State::role).filter(r -> r != null && !r.isBlank()).orElse("MEMBER");
 
-        attributes.put("userId", userId);
+        attributes.put("userId", claims.get("sub").asText());
         attributes.put("role", role);
         return true;
     }

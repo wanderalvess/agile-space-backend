@@ -134,6 +134,8 @@ public class ActionPlanController {
         // um board privado não deve ficar descobrível por enumeração de sprintId.
         List<ActionPlan> publicBoards = actionPlanService.listBoardsBySprintId(sprintId).stream()
                 .filter(b -> Boolean.TRUE.equals(b.getIsPublic()))
+                // O id da sprint não é segredo: plano de squad só aparece para quem lê a squad (igual à busca por origem).
+                .filter(b -> b.getSquadId() == null || squadAccessService.matchesSquad(b.getSquadId(), request))
                 .toList();
         return ResponseEntity.ok(publicBoards);
     }

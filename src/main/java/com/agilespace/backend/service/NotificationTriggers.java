@@ -162,6 +162,18 @@ public class NotificationTriggers {
         });
     }
 
+    /** Aviso apagado: sai da contagem de não lidas de quem ainda não leu. */
+    public void announcementRemoved(String announcementId) {
+        if (announcementId == null) return;
+        fire("ANNOUNCEMENT_REMOVED", () -> notificationService.retireByDedupeKey("ANNOUNCEMENT:" + announcementId));
+    }
+
+    /** Dispensou o aviso na Home: já leu, então some também da contagem do sino. */
+    public void announcementDismissed(String announcementId, String userId) {
+        if (announcementId == null || userId == null) return;
+        fire("ANNOUNCEMENT_DISMISSED", () -> notificationService.readByDedupeKey(userId, "ANNOUNCEMENT:" + announcementId));
+    }
+
     // --- LINK_REQUEST ---
 
     /**
@@ -201,7 +213,10 @@ public class NotificationTriggers {
                     + (decisionNote == null || decisionNote.isBlank() ? "" : " Motivo: " + oneLine(decisionNote));
             notificationService.notifyUsers(List.of(requesterId),
                     new NotificationService.Draft(Notification.LINK_REQUEST, "Pedido de vínculo", text,
-                            approved ? "/painel" : "/onboarding", actorId, null, "LINK_REQUEST_DECIDED:" + requestId),
+                            // Aprovado: abre a squad que aprovou (quem está em mais de uma caía na ativa). Recusado: a lista
+                            // de vínculos, porque o /onboarding devolve à Home quem já tem outra squad.
+                            approved ? "/squad?squadId=" + java.net.URLEncoder.encode(projectKey, java.nio.charset.StandardCharsets.UTF_8)
+                                    : "/workspace?aba=conta&sub=perfil", actorId, null, "LINK_REQUEST_DECIDED:" + requestId),
                     UserSignalService.NOTIFICATION);
         });
     }

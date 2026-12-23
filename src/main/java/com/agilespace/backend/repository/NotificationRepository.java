@@ -43,6 +43,10 @@ public interface NotificationRepository extends JpaRepository<Notification, Stri
                                   @Param("now") LocalDateTime now);
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE Notification n SET n.readAt = :now WHERE n.userId = :userId AND n.dedupeKey = :key AND n.readAt IS NULL")
+    int markReadByUserAndDedupeKey(@Param("userId") String userId, @Param("key") String key, @Param("now") LocalDateTime now);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("UPDATE Notification n SET n.readAt = :now WHERE n.dedupeKey = :key AND n.readAt IS NULL")
     int markReadByDedupeKey(@Param("key") String key, @Param("now") LocalDateTime now);
 }

@@ -163,6 +163,11 @@ public class PersonalAlertService {
 
     void processar(PersonalAlert p, ZonedDateTime now) {
         LocalDate today = now.toLocalDate();
+        // Quem saiu (conta desativada) não recebe mais nada, nem no Google Chat pessoal.
+        if (userRepository.findById(p.getUserId()).filter(u -> !u.isActive()).isPresent()) {
+            fechar(p, today, false, "Conta desativada: nada enviado.", now);
+            return;
+        }
         if (membros(p.getUserId()).isEmpty()) {
             fechar(p, today, false, "Conta do Jira não cadastrada: nada enviado.", now);
             return;
@@ -319,7 +324,10 @@ public class PersonalAlertService {
         Double horasSemana = null;
         Integer diasRestantes = null;
         LocalDate segunda = today.with(DayOfWeek.MONDAY);
+        Set<String> vistas = new java.util.HashSet<>();
         for (SquadMember m : meus) {
+            // Duas linhas na mesma squad (a do Jira e uma criada à mão) contariam os itens em dobro.
+            if (!vistas.add(m.getSquadId())) continue;
             Squad squad = squadService.getSquad(m.getSquadId()).orElse(null);
             if (squad == null || squad.getActiveSprintId() == null) continue;
             for (SquadIssueSnapshot i : squadService.getIssues(m.getSquadId(), squad.getActiveSprintId())) {

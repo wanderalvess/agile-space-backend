@@ -84,6 +84,7 @@ public class AnnouncementService {
             dismissalRepository.save(AnnouncementDismissal.builder()
                     .announcementId(a.getId()).userId(userId).dismissedAt(ServerTime.now()).build());
         }
+        notificationTriggers.announcementDismissed(a.getId(), userId);
     }
 
     // --- rota pública (antes do login) ---
@@ -142,6 +143,7 @@ public class AnnouncementService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Aviso não encontrado.");
         }
         announcementRepository.deleteById(id);
+        notificationTriggers.announcementRemoved(id);
     }
 
     // --- regras ---

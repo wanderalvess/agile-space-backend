@@ -124,28 +124,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (sessionGuard != null) {
             try {
                 UserSessionGuard.State state = sessionGuard.lookup(claims.get("sub").asText()).orElse(null);
-                if (state == null) {
-                    // Todo token é emitido para uma conta gravada: sem linha no banco, a conta foi apagada.
-                    reject(response, HttpServletResponse.SC_UNAUTHORIZED, "Sessão inválida: conta não encontrada");
+                String refusal = UserSessionGuard.refusal(state, claims);
+                if (refusal != null) {
+                    reject(response, HttpServletResponse.SC_UNAUTHORIZED, refusal);
                     return;
                 }
-                {
-                    if (!state.active()) {
-                        reject(response, HttpServletResponse.SC_UNAUTHORIZED, "Sessão inválida: conta inativa");
-                        return;
-                    }
-                    // Logout e redefinição de senha invalidam os tokens emitidos antes deles.
-                    long iat = claims.hasNonNull("iat") ? claims.get("iat").asLong() : 0L;
-                    if (state.tokensValidAfter() > 0 && iat < state.tokensValidAfter()) {
-                        reject(response, HttpServletResponse.SC_UNAUTHORIZED, "Sessão encerrada: entre novamente");
-                        return;
-                    }
-                    if (state.role() != null && !state.role().isBlank()) {
-                        role = state.role();
-                    }
+                if (state.role() != null && !state.role().isBlank()) {
+                    role = state.role();
                 }
             } catch (RuntimeException e) {
-                // Sem conferir a conta, o token só vale como papel comum: um ADMIN rebaixado não pode aproveitar a falha.
+                // Um ADMIN rebaixado não pode aproveitar a falha: sem conferir a conta, só o papel comum.
                 logger.warn("Não foi possível conferir o estado da conta; seguindo sem papel de administrador", e);
                 role = "MEMBER";
             }
