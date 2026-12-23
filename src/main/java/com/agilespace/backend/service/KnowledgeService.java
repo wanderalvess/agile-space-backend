@@ -17,6 +17,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
@@ -52,6 +53,21 @@ public class KnowledgeService {
     private final KnowledgeDocumentVersionRepository versionRepository;
     private final SquadAccessService squadAccessService;
     private final UserRepository userRepository;
+
+    /** Trechos da busca híbrida. Opcional: sem ele o documento é salvo do mesmo jeito. */
+    private KnowledgeChunkService chunkService;
+
+    @Autowired(required = false)
+    void setChunkService(KnowledgeChunkService chunkService) {
+        this.chunkService = chunkService;
+    }
+
+    /** Texto novo, trechos novos: sem isto a busca e o assistente respondiam com o texto antigo do documento. */
+    private void rebuildChunks(KnowledgeDocument saved) {
+        if (chunkService != null && saved != null && saved.getId() != null) {
+            chunkService.rebuild(saved);
+        }
+    }
 
     private static final Set<String> STOP_WORDS = Set.of(
             "a", "o", "as", "os", "um", "uma", "uns", "umas",
@@ -140,17 +156,15 @@ public class KnowledgeService {
             docsPage = knowledgeRepository.searchByStatuses(trimmedQuery, statuses, pageable);
 
             // Se devolver poucos/nenhum resultado e a busca tiver múltiplas palavras, extrai palavras-chave
-            if (docsPage.getContent().size() < 3 && trimmedQuery.contains(" ")) {
-                List<String> keywords = java.util.Arrays.stream(trimmedQuery.toLowerCase().split("\\s+"))
-                        .map(w -> w.replaceAll("[^a-zA-Z0-9\\-_]", ""))
-                        .filter(w -> w.length() > 1 && !STOP_WORDS.contains(w))
-                        .collect(Collectors.toList());
+            // (pelo total, não pela página: a última página de uma busca boa também tem poucos itens)
+            if (docsPage.getTotalElements() < 3 && trimmedQuery.contains(" ")) {
+                List<String> keywords = keywordsOf(trimmedQuery);
 
                 if (!keywords.isEmpty()) {
                     List<KnowledgeDocument> allDocs = knowledgeRepository.findByStatusIn(statuses, Pageable.unpaged()).getContent();
                     List<KnowledgeDocument> matched = allDocs.stream()
                             .map(doc -> {
-                                String text = (doc.getTitle() + " " + doc.getContent() + " " + doc.getCategory() + " " + doc.getFullPath()).toLowerCase();
+                                String text = searchableText(doc);
                                 long matches = keywords.stream().filter(text::contains).count();
                                 return new java.util.AbstractMap.SimpleEntry<>(doc, matches);
                             })
@@ -221,8 +235,7 @@ public class KnowledgeService {
         List<KnowledgeDocument> all = knowledgeRepository.findByStatus(status, Pageable.unpaged()).getContent();
         Map<String, Boolean> leadership = new HashMap<>();
         String q = query == null ? null : query.toLowerCase();
-        List<String> keywords = q == null ? List.of() : java.util.Arrays.stream(q.split("\\s+"))
-                .map(w -> w.replaceAll("[^a-zA-Z0-9\\-_]", "")).filter(w -> w.length() > 1 && !STOP_WORDS.contains(w)).toList();
+        List<String> keywords = q == null ? List.of() : keywordsOf(q);
         List<KnowledgeDocument> visible = all.stream()
                 .filter(d -> switch (status) {
                     case STATUS_DRAFT -> isDraftOwnerOrAdmin(d, callerId, isAdmin);
@@ -231,8 +244,7 @@ public class KnowledgeService {
                 })
                 .filter(d -> {
                     if (q == null) return true;
-                    String text = (nullToEmpty(d.getTitle()) + " " + nullToEmpty(d.getContent()) + " "
-                            + nullToEmpty(d.getCategory()) + " " + nullToEmpty(d.getFullPath())).toLowerCase();
+                    String text = searchableText(d);
                     return text.contains(q) || keywords.stream().anyMatch(text::contains);
                 })
                 .sorted(java.util.Comparator.comparing(KnowledgeDocument::getUpdatedAt,
@@ -244,6 +256,20 @@ public class KnowledgeService {
         int start = (int) Math.min(pageable.getOffset(), visible.size());
         int end = Math.min(start + pageable.getPageSize(), visible.size());
         return new PageImpl<>(visible.subList(start, end), pageable, visible.size());
+    }
+
+    /** Palavras da busca, sem as vazias. Letras acentuadas contam: "aprovação" não pode virar "aprovao". */
+    static List<String> keywordsOf(String query) {
+        return java.util.Arrays.stream(query.toLowerCase().split("\\s+"))
+                .map(w -> w.replaceAll("[^\\p{L}\\p{N}\\-_]", ""))
+                .filter(w -> w.length() > 1 && !STOP_WORDS.contains(w))
+                .distinct()
+                .collect(Collectors.toList());
+    }
+
+    private static String searchableText(KnowledgeDocument d) {
+        return (nullToEmpty(d.getTitle()) + " " + nullToEmpty(d.getContent()) + " "
+                + nullToEmpty(d.getCategory()) + " " + nullToEmpty(d.getFullPath())).toLowerCase();
     }
 
     private static boolean isDraftOwnerOrAdmin(KnowledgeDocument doc, String callerId, boolean isAdmin) {
@@ -317,6 +343,9 @@ public class KnowledgeService {
                 existing.setFolderId(doc.getFolderId());
                 existing.setFolderName(doc.getFolderName());
                 existing.setStatus(doc.getStatus() != null ? doc.getStatus() : "published");
+                // Reimportar tira da lixeira: as marcas de exclusão não podem ficar para trás.
+                existing.setDeletedAt(null);
+                existing.setDeletedBy(null);
                 existing.setTags(doc.getTags());
                 existing.setByteSize(doc.getByteSize());
                 existing.setUpdatedBy(doc.getAuthorId());
@@ -328,6 +357,7 @@ public class KnowledgeService {
                 KnowledgeDocument saved = knowledgeRepository.save(existing);
                 if (changed) {
                     recordVersion(saved, doc.getAuthorId(), LocalDateTime.now(ZoneOffset.UTC));
+                    rebuildChunks(saved);
                 }
                 return saved;
             }
@@ -340,6 +370,7 @@ public class KnowledgeService {
         doc.setSquadId(squadOfUser(doc.getAuthorId()));
         KnowledgeDocument saved = knowledgeRepository.save(doc);
         recordVersion(saved, saved.getAuthorId(), LocalDateTime.now(ZoneOffset.UTC));
+        rebuildChunks(saved);
         return saved;
     }
 
@@ -386,6 +417,7 @@ public class KnowledgeService {
         KnowledgeDocument saved = knowledgeRepository.save(existing);
         if (changed) {
             recordVersion(saved, callerId, LocalDateTime.now(ZoneOffset.UTC));
+            rebuildChunks(saved);
         }
         return saved;
     }
@@ -563,6 +595,7 @@ public class KnowledgeService {
         doc.setEmbedding(null);
         KnowledgeDocument saved = knowledgeRepository.save(doc);
         recordVersion(saved, callerId, LocalDateTime.now(ZoneOffset.UTC));
+        rebuildChunks(saved);
         return saved;
     }
 
@@ -624,8 +657,11 @@ public class KnowledgeService {
     @Transactional
     public KnowledgeDocument incrementViews(UUID id, String callerId, boolean isAdmin) {
         KnowledgeDocument doc = getReadableDocument(id, callerId, isAdmin);
-        doc.setViews(doc.getViews() + 1);
-        return knowledgeRepository.save(doc);
+        // Direto na coluna: gravar o documento inteiro mudava o "atualizado em" (e subia o artigo na lista) a cada
+        // leitura, e duas leituras ao mesmo tempo contavam uma. O update solta a entidade, então o +1 abaixo é só a resposta.
+        knowledgeRepository.incrementViews(id);
+        doc.setViews((doc.getViews() == null ? 0 : doc.getViews()) + 1);
+        return doc;
     }
 
     @Transactional(readOnly = true)

@@ -203,6 +203,70 @@ class KnowledgeServiceHardeningTest {
     }
 
     @Test
+    @DisplayName("Criar, mudar o texto e restaurar regravam os trechos da busca; mudar só a categoria, não")
+    void chunksFollowTheText() {
+        KnowledgeChunkService chunks = mock(KnowledgeChunkService.class);
+        service.setChunkService(chunks);
+        when(repository.save(any(KnowledgeDocument.class))).thenAnswer(i -> {
+            KnowledgeDocument d = i.getArgument(0);
+            if (d.getId() == null) d.setId(UUID.randomUUID());
+            return d;
+        });
+        service.saveOrUpdateDocument(KnowledgeDocument.builder().title("Novo").content("a").authorId("u1").build());
+        verify(chunks, times(1)).rebuild(any());
+
+        UUID id = UUID.randomUUID();
+        KnowledgeDocument doc = existing(id, "u1", "published");
+        when(repository.findById(id)).thenReturn(Optional.of(doc));
+        service.updateDocument(id, KnowledgeDocument.builder().title("Guia").content("x").category("nova").build(), "u1", false);
+        verify(chunks, times(1)).rebuild(any());
+        service.updateDocument(id, KnowledgeDocument.builder().title("Guia").content("texto novo").build(), "u1", false);
+        verify(chunks, times(2)).rebuild(any());
+
+        when(versionRepository.findByDocumentIdAndVersionNumber(id, 1)).thenReturn(Optional.of(
+                com.agilespace.backend.domain.KnowledgeDocumentVersion.builder().documentId(id).versionNumber(1).title("Guia").content("x").tags("[]").build()));
+        service.restoreVersion(id, 1, "u1", false);
+        verify(chunks, times(3)).rebuild(any());
+    }
+
+    @Test
+    @DisplayName("Reimportar do TDN um documento da lixeira limpa as marcas de exclusão")
+    void reimportClearsTrashMarks() {
+        KnowledgeDocument trashed = existing(UUID.randomUUID(), "u1", "deleted");
+        trashed.setDeletedAt(java.time.LocalDateTime.now());
+        trashed.setDeletedBy("u1");
+        when(repository.findByTdnId("77")).thenReturn(Optional.of(trashed));
+        when(repository.save(any(KnowledgeDocument.class))).thenAnswer(i -> i.getArgument(0));
+        KnowledgeDocument saved = service.saveOrUpdateDocument(KnowledgeDocument.builder().tdnId("77").title("Guia").content("x").authorId("u1").build());
+        assertEquals("published", saved.getStatus());
+        assertNull(saved.getDeletedAt());
+        assertNull(saved.getDeletedBy());
+    }
+
+    @Test
+    @DisplayName("Busca por palavras: acento conta, campo vazio não vira a palavra 'null'")
+    void keywordSearchWithAccents() {
+        assertEquals(List.of("fluxo", "aprovação"), KnowledgeService.keywordsOf("Fluxo de aprovação?"));
+        Pageable page = PageRequest.of(0, 10);
+        when(repository.searchByStatuses(any(), any(), any())).thenReturn(new PageImpl<>(List.of(), page, 0));
+        KnowledgeDocument hit = existing(UUID.randomUUID(), "u1", "published");
+        hit.setContent("Regras de Aprovação do time");
+        when(repository.findByStatusIn(any(), any())).thenReturn(new PageImpl<>(List.of(hit, existing(UUID.randomUUID(), "u1", "published"))));
+        assertEquals(List.of(hit), service.listDocuments("fluxo de aprovação", null, page).getContent());
+        assertTrue(service.listDocuments("valor null", null, page).getContent().isEmpty());
+    }
+
+    @Test
+    @DisplayName("Última página de uma busca boa não troca de critério")
+    void lastPageKeepsExactSearch() {
+        Pageable second = PageRequest.of(1, 10);
+        KnowledgeDocument last = existing(UUID.randomUUID(), "u1", "published");
+        when(repository.searchByStatuses(any(), any(), any())).thenReturn(new PageImpl<>(List.of(last), second, 11));
+        assertEquals(11, service.listDocuments("guia rápido", null, second).getTotalElements());
+        verify(repository, never()).findByStatusIn(any(), any());
+    }
+
+    @Test
     @DisplayName("Tags demais ou grandes demais são recusadas")
     void tagLimits() {
         Set<String> many = new java.util.HashSet<>();

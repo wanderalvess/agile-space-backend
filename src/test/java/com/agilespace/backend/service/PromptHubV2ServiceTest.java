@@ -1,10 +1,12 @@
 package com.agilespace.backend.service;
 
 import com.agilespace.backend.domain.Prompt;
+import com.agilespace.backend.domain.PromptCollection;
 import com.agilespace.backend.domain.PromptComment;
 import com.agilespace.backend.domain.PromptFavorite;
 import com.agilespace.backend.domain.PromptUsageEvent;
 import com.agilespace.backend.domain.PromptVersion;
+import com.agilespace.backend.domain.User;
 import com.agilespace.backend.dto.PromptDto;
 import com.agilespace.backend.dto.PromptFacetsDto;
 import com.agilespace.backend.dto.PromptPageDto;
@@ -403,6 +405,80 @@ class PromptHubV2ServiceTest {
         assertEquals(5, v.getValue().getVersionNumber());
         assertEquals("antigo", v.getValue().getContent());
         verify(versionRepository, never()).delete(any(PromptVersion.class));
+    }
+
+    @Test
+    @DisplayName("versão gravada enquanto o item era privado: só o autor e ADMIN veem")
+    void privateVersionsStayPrivate() {
+        when(promptRepository.findById(id)).thenReturn(Optional.of(prompt)); // hoje público
+        when(versionRepository.findByPromptIdOrderByVersionNumberDesc(id)).thenReturn(List.of(
+                PromptVersion.builder().promptId(id).versionNumber(2).title("t").visibility("public").changedAt(Instant.now()).build(),
+                PromptVersion.builder().promptId(id).versionNumber(1).title("t").visibility("private").content("segredo").changedAt(Instant.now()).build()));
+
+        assertEquals(1, service.listVersions(id, stranger).size());
+        assertThrows(IllegalArgumentException.class, () -> service.getVersion(id, 1, stranger));
+        assertEquals(2, service.listVersions(id, owner).size());
+        assertEquals("segredo", service.getVersion(id, 1, admin).content());
+    }
+
+    @Test
+    @DisplayName("restaurar uma versão pública não publica um item que hoje é privado")
+    void restoreNeverPublishes() {
+        prompt.setVisibility("private");
+        when(promptRepository.findById(id)).thenReturn(Optional.of(prompt));
+        when(promptRepository.save(any(Prompt.class))).thenAnswer(i -> i.getArgument(0));
+        when(versionRepository.maxVersionNumber(id)).thenReturn(2);
+        when(versionRepository.findByPromptIdAndVersionNumber(id, 1)).thenReturn(Optional.of(
+                PromptVersion.builder().promptId(id).versionNumber(1).title("a").content("b").visibility("public").changedAt(Instant.now()).build()));
+
+        assertEquals("private", service.restoreVersion(id, 1, owner).getVisibility());
+    }
+
+    @Test
+    @DisplayName("API/MCP sem visibilidade: skill privada continua privada, skill nova nasce pública")
+    void apiUpsertKeepsVisibility() {
+        prompt.setVisibility("private");
+        when(promptRepository.save(any(Prompt.class))).thenAnswer(i -> i.getArgument(0));
+        when(promptRepository.findFirstByAuthorIdAndTitleAndType("dono", "Titulo", "skill")).thenReturn(Optional.of(prompt));
+        Prompt again = Prompt.builder().title("Titulo").content("novo").type("skill").authorId("dono").build();
+        assertEquals("private", service.saveOrUpdateSkill(again).getVisibility());
+
+        Prompt fresh = Prompt.builder().title("Outra").content("x").type("skill").authorId("dono").build();
+        assertEquals("public", service.saveOrUpdateSkill(fresh).getVisibility());
+        Prompt odd = Prompt.builder().title("Estranha").content("x").type("skill").authorId("dono").visibility("squad").build();
+        assertEquals("private", service.saveOrUpdateSkill(odd).getVisibility());
+    }
+
+    @Test
+    @DisplayName("editar a coleção não derruba itens privados de outras pessoas, que quem edita não vê")
+    void updateCollectionKeepsHiddenItems() {
+        Prompt hidden = Prompt.builder().id(UUID.randomUUID()).title("oculto").visibility("private").authorId("terceiro").build();
+        UUID cid = UUID.randomUUID();
+        PromptCollection c = PromptCollection.builder().id(cid).name("Trilha").visibility("public").ownerId("dono")
+                .items(new java.util.ArrayList<>(List.of(hidden, prompt))).build();
+        when(promptCollectionRepository.findById(cid)).thenReturn(Optional.of(c));
+        when(promptCollectionRepository.save(any(PromptCollection.class))).thenAnswer(i -> i.getArgument(0));
+
+        PromptCollection edit = PromptCollection.builder().name("Trilha 2").visibility("public").items(List.of()).build();
+        PromptCollection view = service.updateCollection(cid, edit, owner);
+
+        assertEquals(List.of(hidden), c.getItems());
+        assertEquals(0, view.getItems().size());
+        assertEquals(1, view.getHiddenCount());
+    }
+
+    @Test
+    @DisplayName("comentário e coleção são assinados com o nome do cadastro, não com o do corpo")
+    void namesComeFromRegistry() {
+        when(userRepository.findById("outro")).thenReturn(Optional.of(User.builder().id("outro").name("Nome Real").build()));
+        when(promptRepository.findById(id)).thenReturn(Optional.of(prompt));
+        when(commentRepository.save(any(PromptComment.class))).thenAnswer(i -> i.getArgument(0));
+        when(promptCollectionRepository.save(any(PromptCollection.class))).thenAnswer(i -> i.getArgument(0));
+
+        PromptComment comment = PromptComment.builder().content("oi").authorName("Diretoria").build();
+        assertEquals("Nome Real", service.addComment(id, comment, stranger).getAuthorName());
+        PromptCollection col = PromptCollection.builder().name("c").ownerName("Diretoria").items(List.of()).build();
+        assertEquals("Nome Real", service.createCollection(col, stranger).getOwnerName());
     }
 
     @Test

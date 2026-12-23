@@ -16,6 +16,11 @@ public interface KnowledgeRepository extends JpaRepository<KnowledgeDocument, UU
 
     Optional<KnowledgeDocument> findByTdnId(String tdnId);
 
+    /** Soma uma leitura sem tocar em updatedAt. clearAutomatically solta as entidades carregadas na transação. */
+    @org.springframework.data.jpa.repository.Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE KnowledgeDocument d SET d.views = COALESCE(d.views, 0) + 1 WHERE d.id = :id")
+    int incrementViews(@Param("id") UUID id);
+
     Page<KnowledgeDocument> findByStatus(String status, Pageable pageable);
 
     /** Documentos cujo status está na lista (ex.: só os "listáveis": publicado e indexado). */

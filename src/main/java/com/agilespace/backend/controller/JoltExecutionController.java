@@ -38,15 +38,8 @@ public class JoltExecutionController {
                 "engine", "JAVA_BAZAARVOICE",
                 "version", "0.1.8",
                 "vendor", "Bazaarvoice / Apache",
-                "supportedOperations", List.of(
-                        "shift",
-                        "default",
-                        "remove",
-                        "sort",
-                        "cardinality",
-                        "modify-overwrite-beta",
-                        "modify-default-beta"
-                ),
+                "supportedOperations", com.agilespace.backend.service.JoltJavaEngineService.NATIVE_OPS,
+                "totvsOperations", com.agilespace.backend.service.JoltJavaEngineService.TOTVS_OPS,
                 "totvsSmartHubEnvelopeSupport", true
         ));
     }

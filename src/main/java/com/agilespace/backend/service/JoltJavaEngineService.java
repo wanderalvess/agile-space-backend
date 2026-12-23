@@ -117,16 +117,27 @@ public class JoltJavaEngineService {
         checkSize(normalizedInput, MAX_INPUT_NODES, "O payload de entrada");
         checkSize(normalizedSpec, MAX_SPEC_NODES, "A especificação");
 
-        // Filtra operações exclusivas de emulação customizada do frontend (ex: custom-decode)
-        // mantendo apenas operações suportadas nativamente pelo Chainr da Bazaarvoice
-        List<Object> executableSpec = filterSupportedOperations(normalizedSpec);
+        List<Map<String, Object>> operations = readOperations(normalizedSpec);
 
-        // Se a spec continha custom-decode de Base64, podemos pré-processar no Java
-        normalizedInput = handleBase64Preprocess(normalizedInput, normalizedSpec);
-        checkSize(normalizedInput, MAX_INPUT_NODES, "O payload de entrada");
+        // As operações rodam na ordem em que foram escritas. O Chainr não conhece as da TOTVS, então cada uma delas
+        // fecha o trecho anterior, decodifica o resultado até ali e abre o próximo.
+        Object current = normalizedInput;
+        List<Object> pending = new ArrayList<>();
+        for (Map<String, Object> op : operations) {
+            if (TOTVS_OPS.contains((String) op.get("operation"))) {
+                current = runNative(pending, current);
+                pending.clear();
+                current = decodeBase64(current, op.get("spec"), 0);
+                checkSize(current, MAX_INPUT_NODES, "O payload de entrada");
+            } else {
+                pending.add(op);
+            }
+        }
+        return runNative(pending, current);
+    }
 
-        Chainr chainr = Chainr.fromSpec(executableSpec);
-        return chainr.transform(normalizedInput);
+    private static Object runNative(List<Object> operations, Object input) {
+        return operations.isEmpty() ? input : Chainr.fromSpec(new ArrayList<>(operations)).transform(input);
     }
 
     private JoltTransformResponseDto failure(String message, long startTime) {
@@ -257,46 +268,47 @@ public class JoltJavaEngineService {
         return null;
     }
 
-    @SuppressWarnings("unchecked")
-    private List<Object> filterSupportedOperations(List<Object> specList) {
-        List<Object> filtered = new ArrayList<>();
-        Set<String> standardOps = Set.of(
-                "shift", "default", "remove", "sort", "cardinality",
-                "modify-overwrite-beta", "modify-default-beta"
-        );
+    /** Operações nativas do Jolt 0.1.8 que a Sandbox executa. */
+    public static final List<String> NATIVE_OPS = List.of("shift", "default", "remove", "sort", "cardinality",
+            "modify-overwrite-beta", "modify-default-beta", "modify-define-beta");
+    /** Operações do Smart Hub da TOTVS, executadas aqui. */
+    public static final List<String> TOTVS_OPS = List.of("custom-decode", "custom-totvs");
 
-        for (Object item : specList) {
-            if (item instanceof Map<?, ?> opMap) {
-                Object op = opMap.get("operation");
-                if (op != null && standardOps.contains(String.valueOf(op).toLowerCase())) {
-                    filtered.add(opMap);
-                }
-            } else {
-                filtered.add(item);
+    /**
+     * Confere cada operação. Nome desconhecido é erro com a posição: antes a operação era pulada em silêncio e a saída
+     * saía errada como se estivesse certa. A lista fechada também impede que um nome de classe Java chegue ao Chainr,
+     * que a carregaria.
+     */
+    private static List<Map<String, Object>> readOperations(List<Object> spec) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (int i = 0; i < spec.size(); i++) {
+            String where = "Operação " + (i + 1) + " da spec";
+            if (!(spec.get(i) instanceof Map<?, ?> item)) {
+                throw new JoltInputException(where + ": deve ser um objeto com \"operation\" e \"spec\".");
             }
+            Object name = item.get("operation");
+            if (name == null || String.valueOf(name).isBlank()) {
+                throw new JoltInputException(where + ": falta o campo \"operation\".");
+            }
+            String op = String.valueOf(name).trim().toLowerCase(Locale.ROOT);
+            if (!NATIVE_OPS.contains(op) && !TOTVS_OPS.contains(op)) {
+                throw new JoltInputException(where + ": \"" + name + "\" não existe. Use uma destas: "
+                        + String.join(", ", NATIVE_OPS) + ", " + String.join(", ", TOTVS_OPS) + ".");
+            }
+            Map<String, Object> copy = new LinkedHashMap<>();
+            item.forEach((k, v) -> copy.put(String.valueOf(k), v));
+            copy.put("operation", op);
+            out.add(copy);
         }
-        return filtered;
+        return out;
     }
 
     /**
      * Operação TOTVS {@code custom-decode}/{@code custom-totvs}: decodifica campos Base64 (JSON vira objeto, texto fica
-     * texto) antes do Chainr, que não conhece a operação. A regra segue o mesmo formato das outras specs: chaves com o
+     * texto), já que o Chainr não conhece a operação. A regra segue o mesmo formato das outras specs: chaves com o
      * nome do campo, {@code "*"} (ou {@code "[*]"}) para cada item de lista ou valor de objeto, e na folha uma ação que
      * começa com {@code =base64ToObject}. O motor JS do navegador (jolt-lite) foi removido: a Sandbox executa só aqui.
      */
-    private Object handleBase64Preprocess(Object input, List<Object> specList) {
-        Object current = input;
-        for (Object item : specList) {
-            if (item instanceof Map<?, ?> opMap) {
-                Object op = opMap.get("operation");
-                if ("custom-decode".equalsIgnoreCase(String.valueOf(op)) || "custom-totvs".equalsIgnoreCase(String.valueOf(op))) {
-                    current = decodeBase64(current, opMap.get("spec"), 0);
-                }
-            }
-        }
-        return current;
-    }
-
     @SuppressWarnings("unchecked")
     private Object decodeBase64(Object data, Object rule, int depth) {
         if (data == null || !(rule instanceof Map<?, ?> rules) || depth > MAX_DEPTH) return data;
@@ -328,16 +340,18 @@ public class JoltJavaEngineService {
     }
 
     private Object decodeOne(String encoded) {
-        String trimmed = encoded.trim();
+        String trimmed = encoded.replaceAll("\\s+", "");
         if (trimmed.isEmpty()) return encoded;
         try {
-            String decoded = new String(Base64.getMimeDecoder().decode(trimmed), StandardCharsets.UTF_8);
+            // Decodificador estrito: o de MIME ignora o que não é Base64 e transformava texto comum em lixo.
+            String decoded = StandardCharsets.UTF_8.newDecoder()
+                    .decode(java.nio.ByteBuffer.wrap(Base64.getDecoder().decode(trimmed))).toString();
             try {
                 return objectMapper.readValue(decoded, Object.class);
             } catch (Exception notJson) {
                 return decoded;
             }
-        } catch (IllegalArgumentException notBase64) {
+        } catch (IllegalArgumentException | java.nio.charset.CharacterCodingException notBase64Text) {
             return encoded;
         }
     }

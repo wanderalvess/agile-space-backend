@@ -190,6 +190,9 @@ public class PromptService {
         // Reset counters for new prompt
         prompt.setUseCount(0);
         prompt.setForkCount(0);
+        // API key e MCP: sem visibilidade informada o item nasce público (contrato da API); valor estranho vira privado.
+        prompt.setVisibility(prompt.getVisibility() == null || prompt.getVisibility().isBlank()
+                ? PUBLIC : normalizeVisibility(prompt.getVisibility()));
         Prompt saved = promptRepository.save(prompt);
         recordVersion(saved, saved == null ? null : saved.getAuthorId(), saved == null ? null : saved.getAuthorName());
         return saved;
@@ -222,7 +225,8 @@ public class PromptService {
                 if (skillPrompt.getTags() != null && !skillPrompt.getTags().isEmpty()) {
                     existing.setTags(skillPrompt.getTags());
                 }
-                if (skillPrompt.getVisibility() != null) {
+                // Sem visibilidade no pedido, a atual fica: reenviar uma skill privada não pode publicá-la.
+                if (skillPrompt.getVisibility() != null && !skillPrompt.getVisibility().isBlank()) {
                     existing.setVisibility(normalizeVisibility(skillPrompt.getVisibility()));
                 }
                 if (skillPrompt.getStatus() != null) {
@@ -528,13 +532,19 @@ public class PromptService {
                 full ? v.getVisibility() : null, full ? v.getStatus() : null, full ? parseTags(v.getTags()) : null);
     }
 
+    /** Versão gravada enquanto o item era privado continua só do autor (ou ADMIN), mesmo depois de publicado. */
+    private boolean canViewVersion(PromptVersion v, Prompt p, PromptCaller caller) {
+        return v.getVisibility() == null || PUBLIC.equals(normalizeVisibility(v.getVisibility()))
+                || canManage(p.getAuthorId(), caller);
+    }
+
     @Transactional(readOnly = true)
     public List<PromptVersionDto> listVersions(UUID promptId, PromptCaller caller) {
         Prompt p = getVisiblePrompt(promptId, caller);
         List<PromptVersion> versions = versionRepository.findByPromptIdOrderByVersionNumberDesc(promptId);
         if (versions.isEmpty()) return List.of(versionDto(virtualVersion(p), true, false));
         int latest = versions.get(0).getVersionNumber();
-        return versions.stream().map(v -> versionDto(v, v.getVersionNumber() == latest, false)).toList();
+        return versions.stream().filter(v -> canViewVersion(v, p, caller)).map(v -> versionDto(v, v.getVersionNumber() == latest, false)).toList();
     }
 
     @Transactional(readOnly = true)
@@ -546,7 +556,7 @@ public class PromptService {
             return versionDto(virtualVersion(p), true, true);
         }
         int latest = versions.get(0).getVersionNumber();
-        return versions.stream().filter(v -> v.getVersionNumber() == number).findFirst()
+        return versions.stream().filter(v -> v.getVersionNumber() == number && canViewVersion(v, p, caller)).findFirst()
                 .map(v -> versionDto(v, v.getVersionNumber() == latest, true))
                 .orElseThrow(() -> new IllegalArgumentException("Version not found: " + number));
     }
@@ -566,7 +576,12 @@ public class PromptService {
             p.setDescription(v.getDescription());
             p.setContent(v.getContent());
             p.setType(v.getType());
-            p.setVisibility(normalizeVisibility(v.getVisibility()));
+            // Restaurar conteúdo nunca publica: item hoje privado continua privado.
+            if (PRIVATE.equals(normalizeVisibility(p.getVisibility()))) {
+                p.setVisibility(PRIVATE);
+            } else {
+                p.setVisibility(normalizeVisibility(v.getVisibility()));
+            }
             p.setStatus(v.getStatus());
             p.setTags(cleanTags(new LinkedHashSet<>(parseTags(v.getTags()))));
         }, caller.id(), authorNameOf(caller), true);
@@ -611,6 +626,7 @@ public class PromptService {
         comment.setId(null);
         comment.setCreatedAt(null);
         comment.setAuthorId(caller.id());
+        comment.setAuthorName(authorNameOf(caller));
         comment.setContent(comment.getContent().trim());
         comment.setPrompt(prompt);
         return commentRepository.save(comment);
@@ -735,11 +751,28 @@ public class PromptService {
         return resolved;
     }
 
+    /**
+     * Lista nova da coleção. Os itens que o chamador não enxerga (privados de outra pessoa) nunca saem por aqui:
+     * ele não os viu na tela, então a ausência deles no pedido não é uma escolha.
+     */
+    private List<Prompt> mergeItems(List<Prompt> current, List<Prompt> requested, PromptCaller caller) {
+        Map<UUID, Prompt> hidden = new java.util.LinkedHashMap<>();
+        for (Prompt p : current) {
+            if (!canView(p, caller)) hidden.put(p.getId(), p);
+        }
+        List<Prompt> visible = requested.stream()
+                .filter(p -> p == null || p.getId() == null || !hidden.containsKey(p.getId())).toList();
+        List<Prompt> merged = resolveItems(visible, caller);
+        merged.addAll(hidden.values());
+        return merged;
+    }
+
     @Transactional
     public PromptCollection createCollection(PromptCollection collection, PromptCaller caller) {
         collection.setId(null);
         collection.setCreatedAt(null);
         collection.setOwnerId(caller.id());
+        collection.setOwnerName(authorNameOf(caller));
         collection.setName(collection.getName().trim());
         collection.setVisibility(normalizeVisibility(collection.getVisibility()));
         collection.setItems(collection.getItems() == null ? new ArrayList<>() : resolveItems(collection.getItems(), caller));
@@ -757,7 +790,7 @@ public class PromptService {
         existing.setDescription(updatedCollection.getDescription());
         existing.setVisibility(normalizeVisibility(updatedCollection.getVisibility()));
         if (updatedCollection.getItems() != null) {
-            existing.setItems(resolveItems(updatedCollection.getItems(), caller));
+            existing.setItems(mergeItems(existing.getItems(), updatedCollection.getItems(), caller));
         }
         return viewOf(promptCollectionRepository.save(existing), caller);
     }
