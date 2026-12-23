@@ -82,6 +82,9 @@ public class SquadTeamService {
 
     public record Candidate(String userId, String name, String email) {}
 
+    /** Papel que ficou valendo depois da troca feita pela própria pessoa. */
+    public record RoleDefView(String roleName, String roleKey) {}
+
     // ---------- permissão ----------
 
     /** Admin, ou Agile Master / Scrum Master / People Lead DESTA squad (linha do cadastro do projeto). */
@@ -249,6 +252,56 @@ public class SquadTeamService {
         if (events != null) events.publishEvent(new SquadDadosMudaram(squadId));
         audit(caller, "SQUAD_TEAM_ROLE_CHANGED", squadId, member.getDisplayName() + ": " + previous + " -> " + role.name());
         return member;
+    }
+
+    /** Os dois papéis entre os quais a própria pessoa troca sem pedir a ninguém. */
+    private static final Set<String> SELF_SWITCH_ROLES = Set.of("Developer", "QA");
+
+    /**
+     * A própria pessoa troca o papel entre Desenvolvedor(a) e Analista de QA numa squad em que já está. Só mexe nas linhas
+     * dela, só DEV e QA nas duas pontas, e nunca em quem tem liderança na squad: não dá acesso nenhum a mais. O cargo
+     * ({@code job_title}, só rótulo) é recalculado do papel, como em toda troca.
+     */
+    @Transactional
+    public RoleDefView changeOwnRole(String squadId, User caller, String roleName) {
+        RoleDef role = roleName == null ? null : CATALOG.get(RoleNames.canonical(roleName).toUpperCase(Locale.ROOT));
+        if (role == null || !SELF_SWITCH_ROLES.contains(role.name())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Você pode trocar sozinho(a) só entre Desenvolvedor(a) e Analista de QA. Para outro papel, fale com a liderança da squad ou com o Suporte.");
+        }
+        // Linha vinculada a OUTRA conta não é desta pessoa, mesmo com o e-mail igual (mesma regra do cargo).
+        List<ProjectMemberRole> rows = squadId == null || squadId.isBlank() ? List.of() : projectRows(squadId.trim()).stream()
+                .filter(r -> JiraProfieldsService.rowMatchesUser(r, caller))
+                .filter(r -> !notBlank(r.getUserId()) || r.getUserId().trim().equals(caller.getId()))
+                .toList();
+        if (rows.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Você não tem papel nesta squad.");
+        }
+        boolean onlyDevOrQa = rows.stream().allMatch(r -> !r.isLeadership() && !isManager(r)
+                && SELF_SWITCH_ROLES.contains(RoleNames.canonical(r.getRoleName())));
+        if (!onlyDevOrQa) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Seu papel nesta squad não é Desenvolvedor(a) nem Analista de QA. Para mudar, fale com a liderança da squad ou com o Suporte.");
+        }
+        String previous = rows.get(0).getRoleName();
+        if (rows.stream().allMatch(r -> role.name().equals(r.getRoleName()) && role.key().equals(r.getRoleKey()))) {
+            return new RoleDefView(role.name(), role.key());
+        }
+        for (ProjectMemberRole r : rows) {
+            r.setRoleName(role.name());
+            r.setRoleKey(role.key());
+            // Com a conta ligada, a reimportação do Jira já não remove a linha: MANUAL só impede que ela desfaça o papel.
+            // Sem conta ligada a origem fica: senão a troca blindaria o vínculo contra a saída da pessoa no Jira.
+            if (notBlank(r.getUserId())) r.setSource(com.agilespace.backend.domain.MembershipSource.MANUAL);
+        }
+        projectMemberRoleRepository.saveAll(rows);
+        // O papel do roster (horas) e o cargo acompanham o cadastro, como nas outras trocas.
+        for (String project : rows.stream().map(ProjectMemberRole::getProjectId).distinct().toList()) {
+            if (teamRosterSync != null) teamRosterSync.afterCommit(project);
+            if (events != null) events.publishEvent(new SquadDadosMudaram(project));
+        }
+        audit(caller, "SQUAD_TEAM_OWN_ROLE_CHANGED", squadId, "a própria pessoa trocou o papel: " + previous + " -> " + role.name());
+        return new RoleDefView(role.name(), role.key());
     }
 
     // ---------- remover ----------

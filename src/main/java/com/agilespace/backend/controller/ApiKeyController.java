@@ -146,8 +146,11 @@ public class ApiKeyController {
         if (!Objects.equals(ownerUserId, key.getOwnerUserId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Você só pode revogar as próprias chaves.");
         }
-        key.setRevokedAt(LocalDateTime.now());
-        apiKeyRepository.save(key);
+        // Revogar de novo não apaga a data da primeira vez.
+        if (key.getRevokedAt() == null) {
+            key.setRevokedAt(LocalDateTime.now());
+            apiKeyRepository.save(key);
+        }
         return ResponseEntity.ok().build();
     }
 

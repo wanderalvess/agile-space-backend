@@ -134,6 +134,57 @@ class SquadTeamServiceTest {
     }
 
     @Test
+    @DisplayName("A própria pessoa troca entre DEV e QA sem pedido: só a linha dela muda, sem liderança, e fica auditado")
+    void ownRoleDevToQaAndBack() {
+        assertEquals("QA", service.changeOwnRole("SQ1", dev, "Analista de QA").roleName());
+
+        ProjectMemberRole mine = rows.get(1);
+        assertEquals("QA", mine.getRoleName());
+        assertEquals("QA", mine.getRoleKey());
+        assertFalse(mine.isLeadership());
+        assertEquals("MANUAL", mine.getSource(), "a reimportação do Jira não desfaz");
+        assertEquals("PEOPLE_LEAD", rows.get(0).getRoleKey(), "a linha dos outros não muda");
+        verify(auditLogRepository).save(any(AuditLog.class));
+        verify(userRepository, never()).save(any());
+
+        assertEquals("Developer", service.changeOwnRole("SQ1", dev, "Desenvolvedor(a)").roleName());
+        assertEquals("DEVELOPER", mine.getRoleKey());
+    }
+
+    @Test
+    @DisplayName("Trocar o próprio papel nunca dá liderança nem outro papel, e quem lidera não usa este caminho")
+    void ownRoleNeverEscalates() {
+        for (String r : new String[]{"Agile Master", "People Lead", "Product Owner", "Tech Lead", "SME", "Designer", "ADMIN", "", null}) {
+            assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                    () -> service.changeOwnRole("SQ1", dev, r)).getStatusCode(), String.valueOf(r));
+        }
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> service.changeOwnRole("SQ1", pl, "QA")).getStatusCode());
+        // DEV que também tem uma linha de liderança na squad.
+        rows.add(row("r-dev2", "TECH_LEAD", true, "dev@x.com", "dev1"));
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> service.changeOwnRole("SQ1", dev, "QA")).getStatusCode());
+        verify(projectRoles, never()).saveAll(any());
+    }
+
+    @Test
+    @DisplayName("Trocar o próprio papel: squad sem vínculo dá 404 e linha de outra conta com o mesmo e-mail não é tocada")
+    void ownRoleOnlyOwnRows() {
+        assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
+                () -> service.changeOwnRole("OUTRA", dev, "QA")).getStatusCode());
+        rows.set(1, row("r-dev", "DEVELOPER", false, "dev@x.com", "outra-conta"));
+        assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
+                () -> service.changeOwnRole("SQ1", dev, "QA")).getStatusCode());
+        // Sem conta ligada: troca, mas a origem fica (a saída da pessoa no Jira continua valendo).
+        ProjectMemberRole solta = row("r-dev", "DEVELOPER", false, "dev@x.com", null);
+        solta.setSource("JIRA");
+        rows.set(1, solta);
+        service.changeOwnRole("SQ1", dev, "QA");
+        assertEquals("QA", solta.getRoleKey());
+        assertEquals("JIRA", solta.getSource());
+    }
+
+    @Test
     @DisplayName("Quem não é Agile Master/People Lead da squad não adiciona, não remove e não busca pessoas")
     void nonManagerIsForbidden() {
         assertThrows(ResponseStatusException.class, () -> service.addMember("SQ1", dev, new SquadTeamService.AddRequest(null, null, "X", "QA")));

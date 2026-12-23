@@ -39,4 +39,8 @@ public class SupportTicketReply {
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
+
+    /** Status do chamado depois desta resposta (só na resposta do envio; não persiste): a tela atualiza a lista com ele. */
+    @Transient
+    private String ticketStatus;
 }

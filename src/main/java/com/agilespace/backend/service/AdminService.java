@@ -49,9 +49,10 @@ public class AdminService {
     // Avisos (announcements): AnnouncementService.
 
     // --- Audit Logs ---
+    /** Os 2000 mais recentes: a tabela só cresce, e a tela baixava tudo a cada abertura. */
     @Transactional(readOnly = true)
     public List<AuditLog> getAuditLogs() {
-        return auditLogRepository.findByOrderByCreatedAtDesc();
+        return auditLogRepository.findTop2000ByOrderByCreatedAtDesc();
     }
 
     @Transactional
@@ -269,32 +270,47 @@ public class AdminService {
         return s.length() > 16 ? s.substring(0, 16) : s;
     }
 
+    /**
+     * O que apagar por tipo de sessão, na ordem (filhas antes da sala). Só Planning e Review têm cascata no banco; as outras
+     * deixariam votos, cards e participantes órfãos, e a Retro nem saía: retro_board_columns tem chave estrangeira sem cascata.
+     */
+    static final Map<String, List<String>> SESSION_DELETES = Map.of(
+            "poker", List.of(
+                    "DELETE FROM poker_votes WHERE room_id = ?",
+                    "DELETE FROM poker_rounds WHERE room_id = ?",
+                    "DELETE FROM poker_chat_messages WHERE room_id = ?",
+                    "DELETE FROM poker_participants WHERE room_id = ?",
+                    "DELETE FROM poker_rooms WHERE id = ?"),
+            "retro", List.of(
+                    "DELETE FROM retro_card_votes WHERE card_id IN (SELECT id FROM retro_cards WHERE board_id = ?)",
+                    "DELETE FROM retro_card_original_texts WHERE card_id IN (SELECT id FROM retro_cards WHERE board_id = ?)",
+                    "DELETE FROM retro_cards WHERE board_id = ?",
+                    "DELETE FROM retro_participants WHERE board_id = ?",
+                    "DELETE FROM retro_chat_messages WHERE board_id = ?",
+                    "DELETE FROM retro_board_columns WHERE board_id = ?",
+                    "DELETE FROM retro_boards WHERE id = ?"),
+            "health", List.of(
+                    "DELETE FROM health_check_votes WHERE board_id = ?",
+                    "DELETE FROM health_check_participants WHERE board_id = ?",
+                    "DELETE FROM health_check_boards WHERE id = ?"),
+            "brainstorm", List.of(
+                    "DELETE FROM brainstorming_ideas WHERE board_id = ?",
+                    "DELETE FROM brainstorming_groups WHERE board_id = ?",
+                    "DELETE FROM brainstorming_participants WHERE board_id = ?",
+                    "DELETE FROM brainstorming_boards WHERE id = ?"),
+            "sprint_planning", List.of("DELETE FROM sprint_plannings WHERE id = ?"),
+            "showcase", List.of("DELETE FROM showcase_sessions WHERE id = ?"));
+
+    /** Apaga a sessão e o que depende dela, tudo ou nada. Tipo desconhecido é 400; sessão que não existe mais é 404. */
     @Transactional
     public void deleteSession(String id, String type) {
-        if (id == null || type == null) return;
-        String tableName;
-        switch (type.toLowerCase()) {
-            case "poker":
-                tableName = "poker_rooms";
-                break;
-            case "retro":
-                tableName = "retro_boards";
-                break;
-            case "health":
-                tableName = "health_check_boards";
-                break;
-            case "brainstorm":
-                tableName = "brainstorming_boards";
-                break;
-            case "sprint_planning":
-                tableName = "sprint_plannings";
-                break;
-            case "showcase":
-                tableName = "showcase_sessions";
-                break;
-            default:
-                throw new IllegalArgumentException("Tipo de sessão inválido: " + type);
+        List<String> deletes = type == null ? null : SESSION_DELETES.get(type.trim().toLowerCase(Locale.ROOT));
+        if (id == null || id.isBlank() || deletes == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Tipo de sessão inválido.");
         }
-        jdbcTemplate.update("DELETE FROM " + tableName + " WHERE id = ?", id);
+        int removed = 0;
+        for (String sql : deletes) removed = jdbcTemplate.update(sql, id); // o último é a própria sessão
+        if (removed == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Esta sessão não existe mais.");
+        log.info("[admin-sessoes] {} {} apagada", type, id);
     }
 }

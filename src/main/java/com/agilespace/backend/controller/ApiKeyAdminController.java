@@ -48,12 +48,15 @@ public class ApiKeyAdminController {
     }
 
     @PostMapping
-    public ResponseEntity<Map<String, Object>> createKey(@RequestBody Map<String, String> body, HttpServletRequest request) {
+    public ResponseEntity<?> createKey(@RequestBody Map<String, String> body, HttpServletRequest request) {
         String name = body.get("name");
         java.time.LocalDateTime expiresAt = ApiKeyLifecycle.resolveExpiry(
                 "true".equalsIgnoreCase(body.get("neverExpires")) ? "never" : body.get("expiresInDays"), true, java.time.LocalDateTime.now());
         if (name == null || name.isBlank()) {
             return ResponseEntity.badRequest().build();
+        }
+        if (name.trim().length() > 100) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Nome da chave muito longo (máximo 100 caracteres)."));
         }
 
         String rawKey = ApiKeyHashing.generateRawKey();
@@ -80,8 +83,11 @@ public class ApiKeyAdminController {
     @PostMapping("/{id}/revoke")
     public ResponseEntity<Void> revokeKey(@PathVariable("id") UUID id) {
         return apiKeyRepository.findById(id).map(key -> {
-            key.setRevokedAt(LocalDateTime.now());
-            apiKeyRepository.save(key);
+            // Revogar de novo não apaga a data da primeira vez.
+            if (key.getRevokedAt() == null) {
+                key.setRevokedAt(LocalDateTime.now());
+                apiKeyRepository.save(key);
+            }
             return ResponseEntity.ok().<Void>build();
         }).orElseGet(() -> ResponseEntity.notFound().build());
     }
