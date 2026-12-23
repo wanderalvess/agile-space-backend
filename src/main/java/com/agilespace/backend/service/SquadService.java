@@ -462,9 +462,14 @@ public class SquadService {
     @Transactional(readOnly = true)
     public List<SquadDailySnapshot> getDailySnapshots(String squadId, String since) {
         if (since != null && !since.isBlank()) {
-            return dailySnapshotRepository.findBySquadIdAndSnapshotDateGreaterThanEqualOrderBySnapshotDateAsc(squadId, since);
+            return horasUnicas(squadId, dailySnapshotRepository.findBySquadIdAndSnapshotDateGreaterThanEqualOrderBySnapshotDateAsc(squadId, since));
         }
-        return dailySnapshotRepository.findBySquadIdAndSnapshotDateGreaterThanEqualOrderBySnapshotDateAsc(squadId, "0000-00-00");
+        return horasUnicas(squadId, dailySnapshotRepository.findBySquadIdAndSnapshotDateGreaterThanEqualOrderBySnapshotDateAsc(squadId, "0000-00-00"));
+    }
+
+    private List<SquadDailySnapshot> horasUnicas(String squadId, List<SquadDailySnapshot> dias) {
+        if (dias.stream().allMatch(d -> Boolean.TRUE.equals(d.getHorasUnicas()))) return dias;
+        return HorasUnicas.historico(dias, issueSnapshotRepository.findBySquadId(squadId));
     }
 
     @Transactional

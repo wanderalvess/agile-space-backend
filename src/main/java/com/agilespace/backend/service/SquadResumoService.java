@@ -35,6 +35,7 @@ public class SquadResumoService {
     private final SquadDailySnapshotRepository snapshots;
     private final SquadCalendarService calendarService;
     private final SquadMemberRepository memberRepository;
+    private final com.agilespace.backend.repository.SquadIssueSnapshotRepository issues;
 
     /** Cartão do catálogo: direção diz o que é melhor (maior, menor ou nenhum) e {@code soLideranca} esconde horas. */
     public enum Direction { HIGHER, LOWER, NEUTRAL }
@@ -89,9 +90,16 @@ public class SquadResumoService {
         if (def.soLideranca() && !leadership) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Este cartão é só da liderança da squad.");
         }
-        List<SquadDailySnapshot> series = snapshots
-                .findBySquadIdAndSnapshotDateGreaterThanEqualOrderBySnapshotDateAsc(squadId, today.minusDays(60).toString());
+        List<SquadDailySnapshot> series = serie(squadId, today);
         return compute(def, series, today, sprintDays, sprintStart, leadership ? goal : null, leadership ? owner : null);
+    }
+
+    /** Os últimos 60 dias, com os dias da conta antiga já sem horas em dobro. */
+    private List<SquadDailySnapshot> serie(String squadId, LocalDate today) {
+        List<SquadDailySnapshot> dias = snapshots
+                .findBySquadIdAndSnapshotDateGreaterThanEqualOrderBySnapshotDateAsc(squadId, today.minusDays(60).toString());
+        if (dias.stream().allMatch(d -> Boolean.TRUE.equals(d.getHorasUnicas()))) return dias;
+        return HorasUnicas.historico(dias, issues.findBySquadId(squadId));
     }
 
     /** Conta pura (testável): {@code sprintDays} é o tamanho da sprint em dias corridos, ou {@code null} se não há plano. */
@@ -210,8 +218,7 @@ public class SquadResumoService {
 
     /** "O que mudou desde ontem": uma linha por indicador do catálogo, sem as horas para quem não é liderança. */
     public Card mudancas(String squadId, boolean leadership, LocalDate today, Integer sprintDays, LocalDate sprintStart) {
-        List<SquadDailySnapshot> series = snapshots
-                .findBySquadIdAndSnapshotDateGreaterThanEqualOrderBySnapshotDateAsc(squadId, today.minusDays(60).toString());
+        List<SquadDailySnapshot> series = serie(squadId, today);
         List<Item> itens = new ArrayList<>();
         for (Def def : CATALOG.values()) {
             if (def.soLideranca() && !leadership) continue;

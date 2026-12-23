@@ -269,7 +269,7 @@ public class SquadCockpitService {
 
         // Listas imutáveis: o mesmo Inputs pode servir várias leituras (cache acima), ninguém pode mexer nele.
         Inputs in = new Inputs(squadId, sprintId, sprintNome, today, start, end, cal, List.copyOf(issues), List.copyOf(transitions), hasHistory,
-                List.copyOf(daily), List.copyOf(roster), defCap, List.copyOf(worklogs), List.copyOf(nullSafe(store.latestCloseItems(squadId))),
+                List.copyOf(HorasUnicas.historico(daily, all)), List.copyOf(roster), defCap, List.copyOf(worklogs), List.copyOf(nullSafe(store.latestCloseItems(squadId))),
                 java.util.Collections.unmodifiableMap(byKey), List.copyOf(all), leadership, lidas);
         return in;
     }
@@ -309,8 +309,9 @@ public class SquadCockpitService {
         int elapsed = (int) days.stream().filter(d -> !d.isAfter(in.today())).count();
         int remaining = Math.max(0, total - elapsed);
 
-        double scopeH = hours(sum(in.issues(), SquadIssueSnapshot::getEstimateSec, false));
-        double doneH = hours(sum(in.issues(), SquadIssueSnapshot::getEstimateSec, true));
+        Map<String, Long> estimativas = HorasUnicas.estimativa(in.issues());
+        double scopeH = hours(HorasUnicas.soma(estimativas));
+        double doneH = hours(HorasUnicas.somaConcluidos(in.issues(), estimativas));
 
         Criterio previsao = previsao(in, scopeH, doneH, elapsed, total);
         List<Impedimento> imp = impedimentos(in);
@@ -343,8 +344,9 @@ public class SquadCockpitService {
         List<LocalDate> days = sprintDays(in);
         int total = days.size();
         int elapsed = (int) days.stream().filter(d -> !d.isAfter(in.today())).count();
-        double scopeH = hours(sum(in.issues(), SquadIssueSnapshot::getEstimateSec, false));
-        double doneH = hours(sum(in.issues(), SquadIssueSnapshot::getEstimateSec, true));
+        Map<String, Long> estimativas = HorasUnicas.estimativa(in.issues());
+        double scopeH = hours(HorasUnicas.soma(estimativas));
+        double doneH = hours(HorasUnicas.somaConcluidos(in.issues(), estimativas));
         Criterio previsao = previsao(in, scopeH, doneH, elapsed, total);
         List<Impedimento> imp = impedimentos(in);
         Aging aging = aging(in);
@@ -466,13 +468,22 @@ public class SquadCockpitService {
         double added = 0, removed = 0;
         if (in.sprintId() == null || in.sprintStart() == null) return new ScopeChange(0, 0, out, in.hasHistory());
         Instant start = in.sprintStart().atStartOfDay(ZONE).toInstant();
+        // História e subtarefas que se moveram juntas contam uma vez só.
+        Map<String, SquadIssueSnapshot> movidos = new LinkedHashMap<>();
+        for (Transition t : in.transitions()) {
+            if (!SquadCockpitStore.FIELD_SPRINT.equals(t.field()) || t.changedAt().isBefore(start)) continue;
+            if (containsId(t.toValue(), in.sprintId()) == containsId(t.fromValue(), in.sprintId())) continue;
+            SquadIssueSnapshot s = in.byKey().get(t.jiraKey());
+            if (s != null) movidos.put(t.jiraKey(), s);
+        }
+        Map<String, Long> estimativas = HorasUnicas.estimativa(movidos.values());
         for (Transition t : in.transitions()) {
             if (!SquadCockpitStore.FIELD_SPRINT.equals(t.field()) || t.changedAt().isBefore(start)) continue;
             boolean entered = containsId(t.toValue(), in.sprintId()) && !containsId(t.fromValue(), in.sprintId());
             boolean left = containsId(t.fromValue(), in.sprintId()) && !containsId(t.toValue(), in.sprintId());
             if (!entered && !left) continue;
             SquadIssueSnapshot s = in.byKey().get(t.jiraKey());
-            double h = s == null || s.getEstimateSec() == null ? 0 : hours(s.getEstimateSec());
+            double h = hours(estimativas.getOrDefault(t.jiraKey(), 0L));
             if (entered) added += h; else removed += h;
             out.add(new MudancaEscopo(t.changedAt().atZone(ZONE).toLocalDate().toString(), t.jiraKey(),
                     s == null ? null : s.getTitle(), entered ? "entrou" : "saiu", entered ? round1(h) : round1(-h)));
@@ -612,6 +623,7 @@ public class SquadCockpitService {
     /** Soma por papel (nome canônico) as pessoas que lançam horas: horas, itens por situação e carga do que resta. */
     static List<PapelResumo> papeis(Inputs in, List<LocalDate> days) {
         List<LocalDate> left = days.stream().filter(d -> d.isAfter(in.today())).toList();
+        Map<String, Long> estimativas = HorasUnicas.estimativa(in.issues()), restantes = HorasUnicas.restante(in.issues());
         Map<String, double[]> acc = new LinkedHashMap<>();   // 0 lançadas, 1 esperadas, 2 estimadas, 3 restantes, 4 disponíveis (h)
         Map<String, int[]> cnt = new LinkedHashMap<>();       // 0 pessoas, 1 concluídos, 2 em andamento, 3 a fazer
         for (SquadMember m : in.roster()) {
@@ -624,13 +636,13 @@ public class SquadCockpitService {
             a[1] += expectedHours(in, m, days);
             for (SquadIssueSnapshot s : in.issues()) {
                 if (s.getAssigneeId() == null || !who.equals(s.getAssigneeId().toLowerCase(Locale.ROOT))) continue;
-                Long est = s.getOwnOriginalEstimateSec() != null ? s.getOwnOriginalEstimateSec() : s.getEstimateSec();
+                Long est = estimativas.get(s.getJiraKey());
                 if (est != null) a[2] += hours(est);
                 if ("done".equals(s.getStatusCategory())) {
                     c[1]++;
                     continue;
                 }
-                Long rem = s.getOwnRemainingSec() != null ? s.getOwnRemainingSec() : s.getRemainingSec();
+                Long rem = restantes.get(s.getJiraKey());
                 if (rem != null) a[3] += hours(rem);
                 if ("indeterminate".equals(s.getStatusCategory())) c[2]++; else c[3]++;
             }
@@ -653,6 +665,7 @@ public class SquadCockpitService {
 
     static List<Pessoa> pessoas(Inputs in, List<LocalDate> days, int elapsed) {
         List<Pessoa> out = new ArrayList<>();
+        Map<String, Long> estimativas = HorasUnicas.estimativa(in.issues()), restantes = HorasUnicas.restante(in.issues());
         List<LocalDate> left = days.stream().filter(d -> d.isAfter(in.today())).toList();
         for (SquadMember m : in.roster()) {
             String acc = m.getJiraAccountId().toLowerCase(Locale.ROOT);
@@ -663,13 +676,13 @@ public class SquadCockpitService {
             int wip = 0, done = 0, todo = 0;
             for (SquadIssueSnapshot s : in.issues()) {
                 if (s.getAssigneeId() == null || !acc.equals(s.getAssigneeId().toLowerCase(Locale.ROOT))) continue;
-                Long est = s.getOwnOriginalEstimateSec() != null ? s.getOwnOriginalEstimateSec() : s.getEstimateSec();
+                Long est = estimativas.get(s.getJiraKey());
                 if (est != null) estimatedH += hours(est);
                 if ("done".equals(s.getStatusCategory())) {
                     done++;
                     continue;
                 }
-                Long rem = s.getOwnRemainingSec() != null ? s.getOwnRemainingSec() : s.getRemainingSec();
+                Long rem = restantes.get(s.getJiraKey());
                 if (rem != null) remainingH += hours(rem);
                 if ("indeterminate".equals(s.getStatusCategory())) wip++; else todo++;
             }
@@ -868,15 +881,6 @@ public class SquadCockpitService {
 
     // ----------------------------------------------------------------- utilidades
 
-    private static long sum(List<SquadIssueSnapshot> rows, java.util.function.Function<SquadIssueSnapshot, Long> f, boolean onlyDone) {
-        long t = 0;
-        for (SquadIssueSnapshot s : rows) {
-            if (onlyDone && !"done".equals(s.getStatusCategory())) continue;
-            Long v = f.apply(s);
-            if (v != null) t += v;
-        }
-        return t;
-    }
 
     static double hours(long seconds) {
         return Math.round(seconds / 360.0) / 10.0;

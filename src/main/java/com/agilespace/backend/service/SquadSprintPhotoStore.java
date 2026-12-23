@@ -9,7 +9,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /** Guarda as fotos da sprint (V125): primeiro e último dia. Escreve por JDBC, uma transação por foto. */
@@ -34,9 +36,19 @@ public class SquadSprintPhotoStore {
     public record PhotoInfo(String sprintId, String kind, String sprintName, String sprintStart, String sprintEnd,
                             int itemCount, Instant capturedAt) {}
 
-    public static Item itemOf(SquadIssueSnapshot s) {
-        return new Item(s.getJiraKey(), s.getTitle(), s.getType(), s.getStatus(), s.getStatusCategory(),
-                s.getAssigneeName(), s.getEstimateSec());
+    /** Os itens da foto, cada um só com as horas que acrescenta à soma (história e subtarefas não contam em dobro). */
+    public static List<Item> itemsOf(List<SquadIssueSnapshot> rows) {
+        Map<String, Long> horas = HorasUnicas.estimativa(rows);
+        return rows.stream().filter(r -> r.getJiraKey() != null)
+                .map(s -> new Item(s.getJiraKey(), s.getTitle(), s.getType(), s.getStatus(), s.getStatusCategory(),
+                        s.getAssigneeName(), s.getEstimateSec() == null ? null : horas.get(s.getJiraKey()))).toList();
+    }
+
+    /** Foto gravada na conta antiga: tira da história o que é das subtarefas que estavam na mesma foto. */
+    static List<Item> semRepeticao(List<Item> items, Map<String, String> paiDe) {
+        Map<String, Long> horas = HorasUnicas.calcular(items, Item::jiraKey, i -> paiDe.get(i.jiraKey()), Item::estimateSec, i -> null);
+        return items.stream().map(i -> i.estimateSec() == null ? i : new Item(i.jiraKey(), i.title(), i.type(), i.status(),
+                i.statusCategory(), i.assigneeName(), horas.get(i.jiraKey()))).toList();
     }
 
     public boolean exists(String squadId, String sprintId, String kind) {
@@ -50,10 +62,10 @@ public class SquadSprintPhotoStore {
     public void save(String squadId, String sprintId, String kind, String sprintName, String sprintStart,
                      String sprintEnd, Instant capturedAt, List<Item> items) {
         jdbc.update("DELETE FROM squad_sprint_photo_items WHERE squad_id = ? AND sprint_id = ? AND kind = ?", squadId, sprintId, kind);
-        jdbc.update("INSERT INTO squad_sprint_photos (squad_id, sprint_id, kind, sprint_name, sprint_start, sprint_end, item_count, captured_at) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (squad_id, sprint_id, kind) DO UPDATE SET "
+        jdbc.update("INSERT INTO squad_sprint_photos (squad_id, sprint_id, kind, sprint_name, sprint_start, sprint_end, item_count, captured_at, horas_unicas) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, true) ON CONFLICT (squad_id, sprint_id, kind) DO UPDATE SET "
                         + "sprint_name = EXCLUDED.sprint_name, sprint_start = EXCLUDED.sprint_start, sprint_end = EXCLUDED.sprint_end, "
-                        + "item_count = EXCLUDED.item_count, captured_at = EXCLUDED.captured_at",
+                        + "item_count = EXCLUDED.item_count, captured_at = EXCLUDED.captured_at, horas_unicas = true",
                 squadId, sprintId, kind, sprintName, sprintStart, sprintEnd, items.size(), Timestamp.from(capturedAt));
         List<Object[]> args = new ArrayList<>();
         for (Item i : items) {
@@ -83,6 +95,16 @@ public class SquadSprintPhotoStore {
                         rs.getString("status"), rs.getString("status_category"), rs.getString("assignee_name"),
                         (Long) rs.getObject("estimate_sec")),
                 squadId, sprintId, kind);
+        Boolean unicas = jdbc.queryForObject("SELECT coalesce(horas_unicas, false) FROM squad_sprint_photos WHERE squad_id = ? AND sprint_id = ? AND kind = ?",
+                Boolean.class, squadId, sprintId, kind);
+        if (!Boolean.TRUE.equals(unicas)) {
+            Map<String, String> paiDe = new HashMap<>();
+            jdbc.query("SELECT i.jira_key, s.parent_key FROM squad_sprint_photo_items i JOIN squad_issue_snapshots s "
+                            + "ON s.squad_id = i.squad_id AND s.jira_key = i.jira_key WHERE i.squad_id = ? AND i.sprint_id = ? AND i.kind = ?",
+                    (org.springframework.jdbc.core.RowCallbackHandler) rs -> paiDe.put(rs.getString("jira_key"), rs.getString("parent_key")),
+                    squadId, sprintId, kind);
+            items = semRepeticao(items, paiDe);
+        }
         return Optional.of(new Photo(h.sprintId(), h.kind(), h.sprintName(), h.sprintStart(), h.sprintEnd(), h.capturedAt(), items));
     }
 

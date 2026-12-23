@@ -330,14 +330,15 @@ public class PersonalAlertService {
             if (!vistas.add(m.getSquadId())) continue;
             Squad squad = squadService.getSquad(m.getSquadId()).orElse(null);
             if (squad == null || squad.getActiveSprintId() == null) continue;
-            for (SquadIssueSnapshot i : squadService.getIssues(m.getSquadId(), squad.getActiveSprintId())) {
+            List<SquadIssueSnapshot> daSprint = squadService.getIssues(m.getSquadId(), squad.getActiveSprintId());
+            java.util.Map<String, Long> restantes = HorasUnicas.restante(daSprint);
+            for (SquadIssueSnapshot i : daSprint) {
                 if (!ehDela(i.getAssigneeId(), ids)) continue;
                 if (sprintNome == null) sprintNome = i.getSprintName();
                 if ("done".equals(i.getStatusCategory())) concl++;
                 else {
                     if ("indeterminate".equals(i.getStatusCategory())) andam++; else afazer++;
-                    Long rem = i.getOwnRemainingSec() != null ? i.getOwnRemainingSec() : i.getRemainingSec();
-                    if (rem != null) restH += rem / 3600.0;
+                    restH += restantes.getOrDefault(i.getJiraKey(), 0L) / 3600.0;
                 }
             }
             SquadWorklogSync sync = worklogSyncRepository.findById(m.getSquadId()).orElse(null);

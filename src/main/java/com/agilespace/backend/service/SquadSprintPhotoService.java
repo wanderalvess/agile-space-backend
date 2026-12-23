@@ -59,7 +59,7 @@ public class SquadSprintPhotoService {
                        List<SquadIssueSnapshot> rows, Instant now) {
         try {
             if (squadId == null || sprintId == null || sprintId.isBlank() || rows == null) return;
-            List<Item> items = rows.stream().filter(r -> r.getJiraKey() != null).map(SquadSprintPhotoStore::itemOf).toList();
+            List<Item> items = SquadSprintPhotoStore.itemsOf(rows);
             if (!store.exists(squadId, sprintId, SquadSprintPhotoStore.START)) {
                 store.save(squadId, sprintId, SquadSprintPhotoStore.START, sprintName, sprintStart, sprintEnd, now, items);
                 log.info("[squad:{}] foto do início da sprint {}: {} itens", squadId, sprintId, items.size());
@@ -84,7 +84,7 @@ public class SquadSprintPhotoService {
             Optional<Photo> start = store.load(squadId, closedSprintId, SquadSprintPhotoStore.START);
             if (start.isEmpty()) return;
             Photo s = start.get();
-            List<Item> items = rows.stream().filter(r -> r.getJiraKey() != null).map(SquadSprintPhotoStore::itemOf).toList();
+            List<Item> items = SquadSprintPhotoStore.itemsOf(rows);
             store.save(squadId, closedSprintId, SquadSprintPhotoStore.END, s.sprintName(), s.sprintStart(), s.sprintEnd(), now, items);
             log.info("[squad:{}] foto do fim da sprint {} na virada: {} itens", squadId, closedSprintId, items.size());
         } catch (Exception e) {
@@ -195,7 +195,7 @@ public class SquadSprintPhotoService {
             endAt = endOpt.get().capturedAt();
             endKind = "FIM";
         } else if (active && liveRows != null) {
-            endItems = liveRows.stream().filter(r -> r.getJiraKey() != null).map(SquadSprintPhotoStore::itemOf).toList();
+            endItems = SquadSprintPhotoStore.itemsOf(liveRows);
             endAt = Instant.now();
             endKind = "AGORA";
         }

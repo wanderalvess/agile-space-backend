@@ -92,11 +92,12 @@ public class SquadMetricasPessoaisService {
 
         int aFazer = 0, andamento = 0, feitos = 0;
         double restante = 0;
+        Map<String, Long> restantes = HorasUnicas.restante(in.issues());
         List<MeuItem> itens = new ArrayList<>();
         for (SquadIssueSnapshot s : meus) {
             boolean done = "done".equals(s.getStatusCategory());
             if (done) feitos++; else if ("indeterminate".equals(s.getStatusCategory())) andamento++; else aFazer++;
-            Long rem = s.getOwnRemainingSec() != null ? s.getOwnRemainingSec() : s.getRemainingSec();
+            Long rem = s.getRemainingSec() == null && s.getOwnRemainingSec() == null ? null : restantes.get(s.getJiraKey());
             if (!done && rem != null) restante += SquadCockpitService.hours(rem);
             itens.add(new MeuItem(s.getJiraKey(), s.getTitle() != null ? s.getTitle() : s.getJiraKey(), s.getType(), s.getStatus(),
                     s.getStatusCategory(), horas(s.getEstimateSec()), done || rem == null ? null : horas(rem), horas(s.getLoggedSec()),
@@ -181,16 +182,21 @@ public class SquadMetricasPessoaisService {
         double est = 0, lan = 0;
         Map<String, double[]> tipos = new LinkedHashMap<>(); // [itens, est, lan]
         List<Desvio> desvios = new ArrayList<>();
+        Map<String, Long> estimativas = HorasUnicas.estimativa(in.issues()), lancados = HorasUnicas.lancado(in.issues());
         for (SquadIssueSnapshot s : in.issues()) {
             if (!"done".equals(s.getStatusCategory())) continue;
             if (SquadDiscrepanciasService.itemDeGestao(s.getTitle())) continue;
+            long estSec = estimativas.getOrDefault(s.getJiraKey(), 0L), lanSec = lancados.getOrDefault(s.getJiraKey(), 0L);
+            // História sem hora própria: quem mede a precisão são as subtarefas dela.
+            boolean totalDoJira = (s.getEstimateSec() != null && s.getEstimateSec() > 0) || (s.getLoggedSec() != null && s.getLoggedSec() > 0);
+            if (estSec == 0 && lanSec == 0 && totalDoJira) continue;
             concluidos++;
-            boolean temEst = s.getEstimateSec() != null && s.getEstimateSec() > 0;
-            boolean temLan = s.getLoggedSec() != null && s.getLoggedSec() > 0;
+            boolean temEst = estSec > 0;
+            boolean temLan = lanSec > 0;
             if (!temEst) { semEst++; continue; }
             if (!temLan) { semHoras++; continue; }
-            double e = SquadCockpitService.hours(s.getEstimateSec());
-            double l = SquadCockpitService.hours(s.getLoggedSec());
+            double e = SquadCockpitService.hours(estSec);
+            double l = SquadCockpitService.hours(lanSec);
             est += e;
             lan += l;
             double pct = l * 100 / e;

@@ -10,7 +10,7 @@ import lombok.*;
 @Setter
 @NoArgsConstructor
 @AllArgsConstructor
-@Builder
+@Builder(toBuilder = true)
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class SquadDailySnapshot {
 
@@ -60,4 +60,8 @@ public class SquadDailySnapshot {
 
     @Column(name = "flagged_issues")
     private Integer flaggedIssues;
+
+    /** true: horas gravadas sem somar história e subtarefas em dobro (V129). Vazio = conta antiga, convertida na leitura. */
+    @Column(name = "horas_unicas")
+    private Boolean horasUnicas;
 }

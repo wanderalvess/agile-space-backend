@@ -31,7 +31,7 @@ class SquadResumoServiceTest {
     SquadDailySnapshotRepository repo = mock(SquadDailySnapshotRepository.class);
     SquadCalendarService cal = mock(SquadCalendarService.class);
     SquadMemberRepository members = mock(SquadMemberRepository.class);
-    SquadResumoService service = new SquadResumoService(repo, cal, members);
+    SquadResumoService service = new SquadResumoService(repo, cal, members, org.mockito.Mockito.mock(com.agilespace.backend.repository.SquadIssueSnapshotRepository.class));
 
     @Test
     @DisplayName("Sem nenhum retrato diário o cartão diz 'sem dado' e não inventa zero")

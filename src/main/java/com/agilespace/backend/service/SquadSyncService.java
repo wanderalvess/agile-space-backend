@@ -313,7 +313,7 @@ public class SquadSyncService {
                     .inProgressIssues(rollupForActiveSprint.getInProgressIssues()).bugIssues(rollupForActiveSprint.getBugIssues())
                     .staleIssues(rollupForActiveSprint.getStaleIssues()).loggedSec(rollupForActiveSprint.getLoggedTotalSec())
                     .sprintId(effectiveSprintId)
-                    .scopeEstimateSec(rollupForActiveSprint.getEstimateTotalSec())
+                    .scopeEstimateSec(rollupForActiveSprint.getEstimateTotalSec()).horasUnicas(true)
                     .doneEstimateSec(doneEstimateSec(mergedForActiveSprint))
                     .remainingSec(rollupForActiveSprint.getRemainingTotalSec())
                     .flaggedIssues(impededCount(mergedForActiveSprint))
@@ -808,8 +808,7 @@ public class SquadSyncService {
 
     /** Estimativa dos itens concluídos, na mesma base do estimateTotalSec do rollup. */
     static long doneEstimateSec(List<SquadIssueSnapshot> rows) {
-        return rows.stream().filter(s -> "done".equals(s.getStatusCategory()))
-                .mapToLong(s -> s.getEstimateSec() != null ? s.getEstimateSec() : 0).sum();
+        return HorasUnicas.somaConcluidos(rows, HorasUnicas.estimativa(rows));
     }
 
     /** Itens abertos com Flag ou bloqueados por outro item aberto. */
@@ -1232,9 +1231,9 @@ public class SquadSyncService {
         int staleIssues = (int) mergedSnapshots.stream()
                 .filter(s -> !"done".equals(s.getStatusCategory()) && s.getStaleSinceDays() != null && s.getStaleSinceDays() > STALE_THRESHOLD_DAYS)
                 .count();
-        long estimateTotalSec = mergedSnapshots.stream().mapToLong(s -> s.getEstimateSec() != null ? s.getEstimateSec() : 0).sum();
-        long loggedTotalSec = mergedSnapshots.stream().mapToLong(s -> s.getLoggedSec() != null ? s.getLoggedSec() : 0).sum();
-        long remainingTotalSec = mergedSnapshots.stream().mapToLong(s -> s.getRemainingSec() != null ? s.getRemainingSec() : 0).sum();
+        long estimateTotalSec = HorasUnicas.soma(HorasUnicas.estimativa(mergedSnapshots));
+        long loggedTotalSec = HorasUnicas.soma(HorasUnicas.lancado(mergedSnapshots));
+        long remainingTotalSec = HorasUnicas.soma(HorasUnicas.restante(mergedSnapshots));
 
         ObjectNode byType = objectMapper.createObjectNode();
         for (SquadIssueSnapshot s : mergedSnapshots) {
@@ -1315,7 +1314,7 @@ public class SquadSyncService {
         long resolvedInWindow = createdInWindow.stream()
                 .filter(s -> isWithinWindow(s.getResolutionDate(), windowStart, windowEnd)).count();
         long stillOpen = createdInWindow.size() - resolvedInWindow;
-        long bugHoursLoggedSec = bugs.stream().mapToLong(s -> s.getLoggedSec() != null ? s.getLoggedSec() : 0).sum();
+        long bugHoursLoggedSec = HorasUnicas.soma(HorasUnicas.lancado(bugs));
 
         node.put("created", createdInWindow.size());
         node.put("resolvedInSprint", (int) resolvedInWindow);
