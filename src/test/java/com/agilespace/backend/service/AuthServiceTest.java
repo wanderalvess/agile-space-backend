@@ -344,6 +344,7 @@ public class AuthServiceTest {
         ghost.setName("Maria Souza");
         ghost.setJiraAccountId("acc-123");
         ghost.setDefaultProjectId("DDWMISSI");
+        ghost.setRole("ADMIN");
         ghost.setActive(false);
 
         when(userRepository.findByEmail("maria.souza@empresa.com.br")).thenReturn(Optional.of(ghost));
@@ -365,6 +366,7 @@ public class AuthServiceTest {
         assertEquals("acc-123", saved.getId(), "deve reaproveitar o id da conta-fantasma, nao gerar outro");
         assertEquals("Maria Souza", saved.getName(), "nome vindo do Jira nao deve ser sobrescrito");
         assertEquals("DDWMISSI", saved.getDefaultProjectId());
+        assertEquals("MEMBER", saved.getRole(), "cadastro sem confirmar e-mail nunca herda administrador");
         assertTrue(saved.isActive());
         assertTrue(PasswordUtil.verifyPassword(RAW_PASSWORD, saved.getPasswordHash()));
         assertEquals("jwt-token", response.getToken());

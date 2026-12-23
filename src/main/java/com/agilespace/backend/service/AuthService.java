@@ -337,6 +337,11 @@ public class AuthService {
             user.setPasswordHash(passwordHash);
             user.setAuthProvider("LOCAL");
             user.setActive(true);
+            // O cadastro não confirma o e-mail: quem assume a conta não herda administrador; outro administrador devolve o nível.
+            if ("ADMIN".equalsIgnoreCase(user.getRole())) {
+                log.warn("Cadastro assumiu a conta importada {} que tinha nível de administrador; nível rebaixado para MEMBER", user.getId());
+                user.setRole("MEMBER");
+            }
             if (user.getName() == null || user.getName().isBlank()) {
                 user.setName(request.getName().trim());
             }
