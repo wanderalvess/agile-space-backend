@@ -113,7 +113,7 @@ public class SquadDiscrepanciasService {
             if (status != null && !status.isBlank() && !status.trim().equalsIgnoreCase(i.status())) continue;
             LocalDateTime when = ultimas.get(i.chave() + "|" + i.tipo());
             base.add(when == null ? i : new Item(i.chave(), i.titulo(), i.tipo(), i.status(), i.responsavelId(), i.responsavelNome(),
-                    i.detalhe(), i.diasParado(), i.estimativaHoras(), i.lancadoHoras(), when.atZone(ZONE).toInstant().toString()));
+                    i.detalhe(), i.diasParado(), i.estimativaHoras(), i.lancadoHoras(), when.atZone(ZoneId.systemDefault()).toInstant().toString()));
         }
         Aging aging = SquadCockpitService.aging(in);
         List<Resumo> resumo = new ArrayList<>();
@@ -254,7 +254,7 @@ public class SquadDiscrepanciasService {
 
     private static String fmt(Double v) {
         if (v == null) return "?";
-        return v == Math.floor(v) ? String.valueOf(v.longValue()) : String.valueOf(v);
+        return v == Math.floor(v) ? String.valueOf(v.longValue()) : String.valueOf(v).replace('.', ',');
     }
 
     // ---------------------------------------------------------------- notificar
@@ -297,7 +297,7 @@ public class SquadDiscrepanciasService {
             SquadIssueSnapshot snap = snaps.get(chave);
             String texto = item == null || snap == null ? null : texto(tipo, item, snap, in, aging, cloud);
             DiscrepanciaNotificacao ultima = recentes.get(chave);
-            String jaEm = ultima == null ? null : ultima.getCreatedAt().atZone(ZONE).toInstant().toString();
+            String jaEm = ultima == null ? null : ultima.getCreatedAt().atZone(ZoneId.systemDefault()).toInstant().toString();
             String motivo = null;
             if (item == null) {
                 motivo = "Esta tarefa não tem mais essa discrepância na sprint ativa.";

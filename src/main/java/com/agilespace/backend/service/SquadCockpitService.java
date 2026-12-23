@@ -25,7 +25,6 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -71,6 +70,10 @@ public class SquadCockpitService {
     private final SquadMemberRepository memberRepository;
     private final SquadWorklogDayRepository worklogRepository;
     private final SquadCockpitStore store;
+
+    /** Até que dia as horas do Jira já foram lidas. Opcional para os testes que montam a classe à mão. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.agilespace.backend.repository.SquadWorklogSyncRepository worklogSyncRepository;
 
     // ---------------------------------------------------------------- resposta
 
@@ -141,7 +144,40 @@ public class SquadCockpitService {
                   Calendar calendar, List<SquadIssueSnapshot> issues, List<Transition> transitions, boolean hasHistory,
                   List<SquadDailySnapshot> daily, List<SquadMember> roster, double defaultCapacity,
                   List<SquadWorklogDay> worklogs, List<CloseItem> closeItems, Map<String, SquadIssueSnapshot> byKey,
-                  List<SquadIssueSnapshot> allIssues, boolean leadership) {}
+                  List<SquadIssueSnapshot> allIssues, boolean leadership, HorasLidas horasLidas) {
+
+        /** Sem dizer a cobertura das horas: vale como lidas da sprint inteira até hoje. */
+        Inputs(String squadId, String sprintId, String sprintNome, LocalDate today, LocalDate sprintStart, LocalDate sprintEnd,
+               Calendar calendar, List<SquadIssueSnapshot> issues, List<Transition> transitions, boolean hasHistory,
+               List<SquadDailySnapshot> daily, List<SquadMember> roster, double defaultCapacity,
+               List<SquadWorklogDay> worklogs, List<CloseItem> closeItems, Map<String, SquadIssueSnapshot> byKey,
+               List<SquadIssueSnapshot> allIssues, boolean leadership) {
+            this(squadId, sprintId, sprintNome, today, sprintStart, sprintEnd, calendar, issues, transitions, hasHistory, daily, roster,
+                    defaultCapacity, worklogs, closeItems, byKey, allIssues, leadership,
+                    sprintStart == null ? null : new HorasLidas(sprintStart, today));
+        }
+    }
+
+    /**
+     * Dias da sprint cujas horas já foram lidas do Jira. A leitura vai só até o dia útil anterior: cobrar o dia de hoje,
+     * ou uma squad nunca lida, faria a tela dizer que ninguém lançou.
+     */
+    record HorasLidas(LocalDate de, LocalDate ate) {
+
+        boolean cobre(LocalDate d) {
+            return d != null && !d.isBefore(de) && !d.isAfter(ate);
+        }
+
+        /** A interseção da janela lida com a sprint; nula se nada da sprint foi lido ainda. */
+        static HorasLidas de(com.agilespace.backend.domain.SquadWorklogSync sync, LocalDate sprintStart, LocalDate sprintEnd, LocalDate today) {
+            if (sync == null || sync.getSyncedAt() == null || sync.getWindowFrom() == null || sync.getWindowTo() == null
+                    || sprintStart == null) return null;
+            LocalDate de = sync.getWindowFrom().isAfter(sprintStart) ? sync.getWindowFrom() : sprintStart;
+            LocalDate ate = sync.getWindowTo().isBefore(today) ? sync.getWindowTo() : today.minusDays(1);
+            if (sprintEnd != null && ate.isAfter(sprintEnd)) ate = sprintEnd;
+            return ate.isBefore(de) ? null : new HorasLidas(de, ate);
+        }
+    }
 
     // ----------------------------------------------------------------- carregar
 
@@ -204,8 +240,8 @@ public class SquadCockpitService {
             for (JsonNode h : hist) {
                 if (!sprintId.equals(h.path("sprintId").asText(""))) continue;
                 sprintNome = h.path("sprintName").asText(null);
-                if (start == null) start = dateOf(h.path("sprintStart").asText(null));
-                if (end == null) end = dateOf(h.path("sprintEnd").asText(null));
+                if (start == null) start = SquadCalendarService.isoDay(h.path("sprintStart").asText(null));
+                if (end == null) end = SquadCalendarService.isoDay(h.path("sprintEnd").asText(null));
             }
         }
 
@@ -217,7 +253,9 @@ public class SquadCockpitService {
 
         LocalDate from = start != null ? start : today.minusDays(14);
         LocalDate to = end != null ? end : today;
-        Calendar cal = calendarService.forSquad(squadId, from, to);
+        // O tempo de ciclo e a idade dos itens olham 90 dias para trás: os feriados desse período também precisam vir.
+        LocalDate calFrom = from.isBefore(today.minusDays(CYCLE_DAYS)) ? from : today.minusDays(CYCLE_DAYS);
+        Calendar cal = calendarService.forSquad(squadId, calFrom, to.isBefore(today) ? today : to);
         Instant since = today.minusDays(CYCLE_DAYS).atStartOfDay(ZONE).toInstant();
         List<Transition> transitions = store.transitionsSince(squadId, since);
         boolean hasHistory = store.countTransitions(squadId) > 0;
@@ -225,12 +263,14 @@ public class SquadCockpitService {
                 .findBySquadIdAndSnapshotDateGreaterThanEqualOrderBySnapshotDateAsc(squadId, today.minusDays(180).toString()));
         List<SquadMember> roster = leadership ? hoursRoster(squadId) : List.of();
         List<SquadWorklogDay> worklogs = leadership ? nullSafe(worklogRepository.findBySquadIdAndWorkDayBetween(squadId, from, to)) : List.of();
+        HorasLidas lidas = !leadership || worklogSyncRepository == null ? null
+                : HorasLidas.de(worklogSyncRepository.findById(squadId).orElse(null), start, end, today);
         double defCap = squad.getDefaultDailyCapacityHours() != null ? squad.getDefaultDailyCapacityHours() : DEFAULT_CAPACITY;
 
         // Listas imutáveis: o mesmo Inputs pode servir várias leituras (cache acima), ninguém pode mexer nele.
         Inputs in = new Inputs(squadId, sprintId, sprintNome, today, start, end, cal, List.copyOf(issues), List.copyOf(transitions), hasHistory,
                 List.copyOf(daily), List.copyOf(roster), defCap, List.copyOf(worklogs), List.copyOf(nullSafe(store.latestCloseItems(squadId))),
-                java.util.Collections.unmodifiableMap(byKey), List.copyOf(all), leadership);
+                java.util.Collections.unmodifiableMap(byKey), List.copyOf(all), leadership, lidas);
         return in;
     }
 
@@ -461,38 +501,59 @@ public class SquadCockpitService {
     record Hours(double logged, double expected, boolean ok) {}
 
     static Hours horas(Inputs in, List<LocalDate> days) {
-        if (!in.leadership() || in.roster().isEmpty() || days.isEmpty()) return new Hours(0, 0, false);
-        Set<String> ids = new HashSet<>();
-        for (SquadMember m : in.roster()) ids.add(m.getJiraAccountId().toLowerCase(Locale.ROOT));
-        double logged = 0;
-        for (SquadWorklogDay w : in.worklogs()) {
-            if (w.getAuthorId() == null || !ids.contains(w.getAuthorId().toLowerCase(Locale.ROOT))) continue;
-            if (w.getWorkDay() == null || w.getWorkDay().isAfter(in.today())) continue;
-            if (in.sprintStart() != null && w.getWorkDay().isBefore(in.sprintStart())) continue;
-            logged += w.getSeconds() / 3600.0;
+        if (!in.leadership() || in.roster().isEmpty() || days.isEmpty() || in.horasLidas() == null) return new Hours(0, 0, false);
+        double logged = 0, expected = 0;
+        for (SquadMember m : in.roster()) {
+            logged += loggedHours(in, m);
+            expected += expectedHours(in, m, days);
         }
-        double expected = 0;
-        for (SquadMember m : in.roster()) expected += expectedHours(in, m, days, in.today());
         return new Hours(logged, expected, expected > 0);
     }
 
-    private static double expectedHours(Inputs in, SquadMember m, List<LocalDate> days, LocalDate upTo) {
+    /** Horas que a pessoa lançou nos dias da sprint já lidos do Jira. */
+    private static double loggedHours(Inputs in, SquadMember m) {
+        if (in.horasLidas() == null) return 0;
+        String acc = m.getJiraAccountId().toLowerCase(Locale.ROOT);
+        double logged = 0;
+        for (SquadWorklogDay w : in.worklogs()) {
+            if (w.getAuthorId() == null || !acc.equals(w.getAuthorId().toLowerCase(Locale.ROOT))) continue;
+            if (in.horasLidas().cobre(w.getWorkDay())) logged += w.getSeconds() / 3600.0;
+        }
+        return logged;
+    }
+
+    /** Horas esperadas nos mesmos dias de {@link #loggedHours}: comparar períodos diferentes acusaria quem lançou tudo. */
+    private static double expectedHours(Inputs in, SquadMember m, List<LocalDate> days) {
+        if (in.horasLidas() == null) return 0;
         double cap = m.getCapacityHoursPerDay() != null ? m.getCapacityHoursPerDay() : in.defaultCapacity();
         String acc = m.getJiraAccountId().toLowerCase(Locale.ROOT);
         int n = 0;
-        for (LocalDate d : days) if (!d.isAfter(upTo) && !in.calendar().isAbsent(acc, d)) n++;
+        for (LocalDate d : days) if (in.horasLidas().cobre(d) && !in.calendar().isAbsent(acc, d)) n++;
         return cap * n;
     }
 
     static Criterio criterioHoras(Inputs in, Hours h) {
         String limites = (int) HOURS_Y + "% ou mais no rumo · abaixo de " + (int) HOURS_R + "% crítico";
         if (!h.ok()) {
-            return new Criterio("horas", "Horas lançadas", SEM_DADO, null, "%", "Sem capacidade ou sem horas lidas do Jira para a squad.", null, limites);
+            String porque = in.horasLidas() == null
+                    ? "As horas da sprint ainda não foram lidas do Jira. Elas entram a partir do segundo dia útil; o Acompanhamento atualiza a leitura."
+                    : "Ninguém tem horas esperadas nos dias já lidos do Jira.";
+            return new Criterio("horas", "Horas lançadas", SEM_DADO, null, "%", porque, null, limites);
         }
         double pct = h.logged() * 100 / h.expected();
         String estado = pct >= HOURS_Y ? OK : pct >= HOURS_R ? ATENCAO : CRITICO;
         return new Criterio("horas", "Horas lançadas", estado, round1(pct), "%",
-                fmt(h.logged()) + " de " + fmt(h.expected()) + " h esperadas até hoje, já sem folgas e feriados.", null, limites);
+                fmt(h.logged()) + " de " + fmt(h.expected()) + " h esperadas " + periodoLido(in) + ", já sem folgas e feriados.", null, limites);
+    }
+
+    private static final DateTimeFormatter DIA_MES = DateTimeFormatter.ofPattern("dd/MM");
+
+    /** "até 11/12", ou "de 01/12 a 11/12" quando a leitura guardada não alcança o começo da sprint. */
+    static String periodoLido(Inputs in) {
+        HorasLidas l = in.horasLidas();
+        if (l == null) return "";
+        if (in.sprintStart() != null && l.de().isAfter(in.sprintStart())) return "de " + l.de().format(DIA_MES) + " a " + l.ate().format(DIA_MES);
+        return "até " + l.ate().format(DIA_MES);
     }
 
     // ---- 5) itens parados além do normal
@@ -559,13 +620,8 @@ public class SquadCockpitService {
             double[] a = acc.computeIfAbsent(papel, k -> new double[5]);
             int[] c = cnt.computeIfAbsent(papel, k -> new int[4]);
             c[0]++;
-            for (SquadWorklogDay w : in.worklogs()) {
-                if (w.getAuthorId() == null || !who.equals(w.getAuthorId().toLowerCase(Locale.ROOT))) continue;
-                if (w.getWorkDay() == null || w.getWorkDay().isAfter(in.today())) continue;
-                if (in.sprintStart() != null && w.getWorkDay().isBefore(in.sprintStart())) continue;
-                a[0] += w.getSeconds() / 3600.0;
-            }
-            a[1] += expectedHours(in, m, days, in.today());
+            a[0] += loggedHours(in, m);
+            a[1] += expectedHours(in, m, days);
             for (SquadIssueSnapshot s : in.issues()) {
                 if (s.getAssigneeId() == null || !who.equals(s.getAssigneeId().toLowerCase(Locale.ROOT))) continue;
                 Long est = s.getOwnOriginalEstimateSec() != null ? s.getOwnOriginalEstimateSec() : s.getEstimateSec();
@@ -587,7 +643,8 @@ public class SquadCockpitService {
         for (Map.Entry<String, double[]> e : acc.entrySet()) {
             double[] a = e.getValue();
             int[] c = cnt.get(e.getKey());
-            out.add(new PapelResumo(e.getKey(), c[0], round1(a[0]), round1(a[1]),
+            boolean lidas = in.horasLidas() != null;
+            out.add(new PapelResumo(e.getKey(), c[0], lidas ? round1(a[0]) : null, lidas ? round1(a[1]) : null,
                     a[1] > 0 ? round1(a[0] * 100 / a[1]) : null, c[1], c[2], c[3], round1(a[2]), round1(a[3]),
                     a[4] > 0 ? round1(a[3] * 100 / a[4]) : null));
         }
@@ -599,14 +656,9 @@ public class SquadCockpitService {
         List<LocalDate> left = days.stream().filter(d -> d.isAfter(in.today())).toList();
         for (SquadMember m : in.roster()) {
             String acc = m.getJiraAccountId().toLowerCase(Locale.ROOT);
-            double logged = 0;
-            for (SquadWorklogDay w : in.worklogs()) {
-                if (w.getAuthorId() == null || !acc.equals(w.getAuthorId().toLowerCase(Locale.ROOT))) continue;
-                if (w.getWorkDay() == null || w.getWorkDay().isAfter(in.today())) continue;
-                if (in.sprintStart() != null && w.getWorkDay().isBefore(in.sprintStart())) continue;
-                logged += w.getSeconds() / 3600.0;
-            }
-            double expected = expectedHours(in, m, days, in.today());
+            boolean lidas = in.horasLidas() != null;
+            Double logged = lidas ? round1(loggedHours(in, m)) : null;
+            Double expected = lidas ? round1(expectedHours(in, m, days)) : null;
             double remainingH = 0, estimatedH = 0;
             int wip = 0, done = 0, todo = 0;
             for (SquadIssueSnapshot s : in.issues()) {
@@ -626,7 +678,7 @@ public class SquadCockpitService {
             for (LocalDate d : left) if (!in.calendar().isAbsent(acc, d)) freeDays++;
             Double load = freeDays == 0 ? null : remainingH * 100 / (cap * freeDays);
             String sinal = load == null ? null : load > LOAD_OVER ? "sobrecarga" : load > LOAD_HIGH ? "carga alta" : load < LOAD_FREE ? "folga" : null;
-            out.add(new Pessoa(m.getDisplayName(), m.getRole(), round1(logged), round1(expected),
+            out.add(new Pessoa(m.getDisplayName(), RoleNames.canonical(m.getRole()), logged, expected,
                     load == null ? null : round1(load), wip, sinal, m.getJiraAccountId(), done, todo, round1(estimatedH), round1(remainingH)));
         }
         return out;
@@ -873,8 +925,9 @@ public class SquadCockpitService {
         }
     }
 
+    /** Dias úteis passados até hoje: o que mudou ontem (dia útil) tem 1 dia, o que mudou hoje tem 0. */
     static int workingDaysSince(Inputs in, Instant since) {
-        return workingDaysBetween(in, since, in.today().plusDays(1).atStartOfDay(ZONE).toInstant());
+        return workingDaysBetween(in, since, in.today().atStartOfDay(ZONE).toInstant());
     }
 
     /** Dias úteis inteiros entre dois instantes (feriados da squad não contam). */

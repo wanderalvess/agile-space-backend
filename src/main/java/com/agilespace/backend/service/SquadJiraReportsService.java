@@ -285,7 +285,7 @@ public class SquadJiraReportsService {
      */
     private List<Map<String, Object>> velocityFromSprintReports(String squadId, String userId, List<Long> closedNewestFirst, boolean refresh) {
         List<Map<String, Object>> out = new ArrayList<>();
-        for (Long id : closedNewestFirst) {
+        for (Long id : tentar(closedNewestFirst, VELOCITY_FALLBACK_SPRINTS)) {
             if (out.size() >= VELOCITY_FALLBACK_SPRINTS) break;
             try {
                 Map<String, Object> report = sprintReport(squadId, userId, id, refresh);
@@ -322,6 +322,14 @@ public class SquadJiraReportsService {
     static final int COMPARISON_SPRINTS = 6;
 
     /**
+     * Sprint sem relatório é pulada, mas não sem fim: um quadro antigo tem centenas de sprints encerradas, e com o Jira
+     * fora do ar cada uma seria mais uma chamada perdida.
+     */
+    static List<Long> tentar(List<Long> maisNovasPrimeiro, int quantas) {
+        return maisNovasPrimeiro.subList(0, Math.min(maisNovasPrimeiro.size(), quantas * 2));
+    }
+
+    /**
      * Comparação das últimas sprints encerradas, lado a lado, a partir do relatório de sprint de cada uma: o que foi
      * combinado, o que entrou e saiu depois, o que terminou e o que ficou, em estimativa e em itens. Da mais antiga para a
      * mais nova. Sprint que o Jira não responde é pulada.
@@ -331,7 +339,7 @@ public class SquadJiraReportsService {
         return cached(b, "sprint-comparison", TTL_LIGHT_MS, refresh, () -> {
             List<Map<String, Object>> sprints = new ArrayList<>();
             boolean seconds = false;
-            for (Long id : closedSprintIds(b)) {
+            for (Long id : tentar(closedSprintIds(b), COMPARISON_SPRINTS)) {
                 if (sprints.size() >= COMPARISON_SPRINTS) break;
                 try {
                     Map<String, Object> report = sprintReport(squadId, userId, id, refresh);

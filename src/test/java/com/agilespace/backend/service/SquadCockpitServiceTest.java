@@ -348,4 +348,66 @@ class SquadCockpitServiceTest {
         Cockpit c = run(List.of(issue("A", "indeterminate", 10, "ana")), List.of(), true, List.of(), List.of(), List.of(), List.of(), false);
         assertEquals(SquadCockpitService.SEM_DADO, c.planejamento().estado());
     }
+
+    private Cockpit comLeitura(LocalDate today, List<SquadMember> roster, List<SquadWorklogDay> logs, SquadCockpitService.HorasLidas lidas) {
+        List<SquadIssueSnapshot> issues = List.of(issue("A", "indeterminate", 10, "ana"));
+        return SquadCockpitService.compute(new SquadCockpitService.Inputs("SQ1", "42", "Sprint 42", today, START, END, Calendar.empty(),
+                issues, List.of(), true, List.of(), roster, 6.0, logs, List.of(), Map.of(), issues, true, lidas));
+    }
+
+    private static com.agilespace.backend.domain.SquadWorklogSync sync(String de, String ate) {
+        return com.agilespace.backend.domain.SquadWorklogSync.builder().squadId("SQ1").syncedAt(java.time.LocalDateTime.of(2026, 12, 11, 8, 0))
+                .windowFrom(LocalDate.parse(de)).windowTo(LocalDate.parse(ate)).status("OK").build();
+    }
+
+    @Test
+    void horasNaoCobramODiaDeHojeNemDiaAindaNaoLido() {
+        List<SquadMember> roster = List.of(member("ana", "Ana", "Developer"));
+        // Lançou 6 h em cada um dos 4 dias já lidos (07 a 10/12); hoje, 11/12, ainda não foi lido.
+        List<SquadWorklogDay> logs = List.of(log("ana", "2026-12-07", 6), log("ana", "2026-12-08", 6), log("ana", "2026-12-09", 6), log("ana", "2026-12-10", 6));
+        var lidas = SquadCockpitService.HorasLidas.de(sync("2026-11-26", "2026-12-10"), START, END, TODAY);
+        assertEquals(new SquadCockpitService.HorasLidas(START, LocalDate.of(2026, 12, 10)), lidas);
+        Cockpit c = comLeitura(TODAY, roster, logs, lidas);
+        assertEquals(100.0, crit(c, "horas").valor());
+        assertEquals(SquadCockpitService.OK, crit(c, "horas").estado());
+        assertTrue(crit(c, "horas").detalhe().contains("esperadas até 10/12"), crit(c, "horas").detalhe());
+        assertEquals(24.0, c.pessoas().get(0).horasEsperadas());
+        assertEquals(24.0, c.papeis().get(0).horasEsperadas());
+    }
+
+    @Test
+    void horasNoPrimeiroDiaOuNuncaLidasFicamSemDadoEmVezDeZeroPorCento() {
+        List<SquadMember> roster = List.of(member("ana", "Ana", "Developer"));
+        assertNull(SquadCockpitService.HorasLidas.de(null, START, END, TODAY));
+        assertNull(SquadCockpitService.HorasLidas.de(sync("2026-11-23", "2026-12-04"), START, END, START)); // 1º dia: só há leitura de antes
+        Cockpit c = comLeitura(START, roster, List.of(), null);
+        assertEquals(SquadCockpitService.SEM_DADO, crit(c, "horas").estado());
+        assertNull(crit(c, "horas").valor());
+        assertNull(c.pessoas().get(0).horasLancadas());
+        assertNull(c.pessoas().get(0).horasEsperadas());
+        assertNull(c.papeis().get(0).aderenciaPct());
+    }
+
+    @Test
+    void leituraQueNaoAlcancaOComecoDaSprintDizOPeriodoECobraSoEle() {
+        var lidas = SquadCockpitService.HorasLidas.de(sync("2026-12-09", "2026-12-10"), START, END, TODAY);
+        Cockpit c = comLeitura(TODAY, List.of(member("ana", "Ana", "Developer")),
+                List.of(log("ana", "2026-12-07", 6), log("ana", "2026-12-09", 6)), lidas);
+        assertEquals(50.0, crit(c, "horas").valor()); // 6 de 12 h: o dia 07 está fora da leitura atual
+        assertTrue(crit(c, "horas").detalhe().contains("de 09/12 a 10/12"));
+    }
+
+    @Test
+    void diasParadosNaoContamAmanha() {
+        var in = new SquadCockpitService.Inputs("SQ1", "42", "S", LocalDate.of(2026, 12, 9), START, END, Calendar.empty(),
+                List.of(), List.of(), true, List.of(), List.of(), 6.0, List.of(), List.of(), Map.of(), List.of(), false);
+        assertEquals(1, SquadCockpitService.workingDaysSince(in, at("2026-12-08T13:00:00Z")));
+        assertEquals(0, SquadCockpitService.workingDaysSince(in, at("2026-12-09T13:00:00Z")));
+    }
+
+    @Test
+    void papelDaPessoaSaiComOMesmoNomeDoResumoPorPapel() {
+        Cockpit c = comLeitura(TODAY, List.of(member("ana", "Ana", "Desenvolvedor")), List.of(), null);
+        assertEquals(c.papeis().get(0).papel(), c.pessoas().get(0).papel());
+    }
 }

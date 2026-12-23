@@ -339,4 +339,12 @@ class SquadJiraReportsServiceTest {
         assertEquals(1, item.get("itemsUnestimated"));
         assertEquals(3.0, item.get("committed"));
     }
+
+    @Test
+    void sprintSemRelatorioNaoFazPercorrerTodasAsEncerradas() {
+        List<Long> cem = java.util.stream.LongStream.rangeClosed(1, 100).boxed().toList();
+        assertEquals(12, SquadJiraReportsService.tentar(cem, 6).size());
+        assertEquals(1L, SquadJiraReportsService.tentar(cem, 6).get(0));
+        assertEquals(List.of(3L), SquadJiraReportsService.tentar(List.of(3L), 6));
+    }
 }

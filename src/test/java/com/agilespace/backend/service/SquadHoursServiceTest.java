@@ -586,4 +586,22 @@ class SquadHoursServiceTest {
         // capacidade de quem tem: zeca 6h + álvaro 8h, x 2 dias = 28; ana sem capacidade fica de fora
         assertEquals(28.0, pr.remainingCapacityHours());
     }
+
+    @Test
+    @DisplayName("Quem está com capacidade 0 (fora da sprint) não derruba a tendência nem aparece com dias sem lançar")
+    void zeroCapacityIsNotMissingHours() {
+        var roster = List.of(member("ana", "Ana", 6.0), member("fora", "Fora", 0.0));
+        var window = SquadHoursService.lastBusinessDays(LocalDate.of(2026, 12, 10), 10);
+        var rows = new java.util.ArrayList<SquadWorklogDay>();
+        for (LocalDate d : window) rows.add(row("ana", d.toString(), 6, "A"));
+        var t = SquadHoursService.trendOf(roster, rows, window, SquadCalendarService.Calendar.empty(), WIN_FROM, WIN_TO);
+        assertEquals(100, t.currentLoggedDaysPercent());
+
+        when(squadMemberRepository.findBySquadIdOrderByDisplayNameAsc("SQ1")).thenReturn(roster);
+        when(syncRepository.findById("SQ1")).thenReturn(Optional.of(freshSync()));
+        when(dayRepository.findBySquadIdAndWorkDayBetween(eq("SQ1"), any(), any())).thenReturn(rows);
+        var fora = service.overview(List.of("SQ1"), "lider", 5, NOW).squads().get(0).people().stream().filter(p -> "Fora".equals(p.name())).findFirst().orElseThrow();
+        assertEquals("AWAY", fora.habit());
+        assertEquals(0, fora.zeroStreak());
+    }
 }

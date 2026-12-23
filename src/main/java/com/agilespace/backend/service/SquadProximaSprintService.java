@@ -124,9 +124,7 @@ public class SquadProximaSprintService {
         double padrao = squad.getDefaultDailyCapacityHours() != null ? squad.getDefaultDailyCapacityHours() : DEFAULT_CAPACITY;
         SquadCalendarService.Calendar cal = calendarService.forSquad(squadId, ini, fim);
         Map<String, SquadCapacityService.ResolvedPersonConfig> configs = new LinkedHashMap<>();
-        for (SquadMember m : lancam) {
-            configs.put(m.getJiraAccountId().toLowerCase(Locale.ROOT), capacityService.resolve(squadId, sprint.id(), m.getJiraAccountId()));
-        }
+        capacityService.resolveAll(squadId, sprint.id(), lancam).forEach((conta, c) -> configs.put(conta.toLowerCase(Locale.ROOT), c));
         return capacidade(lancam, SquadCalendarService.workingDays(ini, fim, cal), cal, padrao, configs);
     }
 
@@ -233,15 +231,16 @@ public class SquadProximaSprintService {
         for (SquadMember m : roster) {
             if (m.getJiraAccountId() != null && !m.getJiraAccountId().isBlank()) porConta.put(m.getJiraAccountId().toLowerCase(Locale.ROOT), m);
         }
-        Map<String, CapDetalhe> detalheDe = new LinkedHashMap<>();
+        // As pessoas são separadas pela conta do Jira: duas com o mesmo nome não podem virar uma linha só.
+        Map<String, String> nomeDe = new LinkedHashMap<>();
         Map<String, Map<String, double[]>> acc = new LinkedHashMap<>();   // papel -> pessoa -> [horas, itens, semEstimativa, capacidade, temCapacidade]
         for (Map.Entry<String, SquadMember> e : cap.pessoas().entrySet()) {
             SquadMember m = e.getValue();
             double[] a = acc.computeIfAbsent(RoleNames.canonical(m.getRole()), k -> new LinkedHashMap<>())
-                    .computeIfAbsent(m.getDisplayName() == null ? "Pessoa do time" : m.getDisplayName(), k -> new double[5]);
+                    .computeIfAbsent(e.getKey(), k -> new double[5]);
             a[3] = cap.porConta().get(e.getKey());
             a[4] = 1;
-            detalheDe.put(m.getDisplayName() == null ? "Pessoa do time" : m.getDisplayName(), cap.detalhes().get(e.getKey()));
+            nomeDe.put(e.getKey(), m.getDisplayName() == null ? "Pessoa do time" : m.getDisplayName());
         }
         List<Item> itens = new ArrayList<>();
         double total = 0;
@@ -252,8 +251,10 @@ public class SquadProximaSprintService {
             String nome = !temResp ? SEM_RESPONSAVEL : m != null && m.getDisplayName() != null ? m.getDisplayName()
                     : e.contaNome() != null && !e.contaNome().isBlank() ? e.contaNome() : "Pessoa fora do time";
             String papel = !temResp ? SEM_RESPONSAVEL : m != null ? RoleNames.canonical(m.getRole()) : "Fora do time";
+            String conta = temResp ? e.contaId().toLowerCase(Locale.ROOT) : SEM_RESPONSAVEL;
             Double horas = e.estimativaSec() == null ? null : Math.round(e.estimativaSec() / 360.0) / 10.0;
-            double[] a = acc.computeIfAbsent(papel, k -> new LinkedHashMap<>()).computeIfAbsent(nome, k -> new double[5]);
+            double[] a = acc.computeIfAbsent(papel, k -> new LinkedHashMap<>()).computeIfAbsent(conta, k -> new double[5]);
+            nomeDe.putIfAbsent(conta, nome);
             a[1]++;
             if (horas == null) {
                 a[2]++;
@@ -275,7 +276,7 @@ public class SquadProximaSprintService {
                 double[] a = pe.getValue();
                 boolean tem = a[4] == 1 && a[3] > 0;
                 Double carga = tem ? round1(a[0] * 100 / a[3]) : null;
-                detalhe.add(new Pessoa(pe.getKey(), round1(a[0]), (int) a[1], a[4] == 1 ? round1(a[3]) : null, carga, carga == null ? null : sinal(carga), a[4] == 1 ? detalheDe.get(pe.getKey()) : null));
+                detalhe.add(new Pessoa(nomeDe.get(pe.getKey()), round1(a[0]), (int) a[1], a[4] == 1 ? round1(a[3]) : null, carga, carga == null ? null : sinal(carga), a[4] == 1 ? cap.detalhes().get(pe.getKey()) : null));
                 h += a[0];
                 n += (int) a[1];
                 se += (int) a[2];
