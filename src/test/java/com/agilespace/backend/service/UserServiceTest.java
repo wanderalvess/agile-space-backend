@@ -62,6 +62,20 @@ class UserServiceTest {
                 .build();
     }
 
+    @Test
+    @DisplayName("Nome vazio ou gigante é recusado (400); o válido é aparado")
+    void nameIsValidated() {
+        when(userRepository.findById("user-123")).thenReturn(Optional.of(sampleUser));
+        for (String bad : new String[]{"   ", "x".repeat(121)}) {
+            var ex = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                    () -> service.saveUser(User.builder().id("user-123").name(bad).build(), false));
+            assertEquals(400, ex.getStatusCode().value());
+        }
+        verify(userRepository, never()).save(any());
+        when(userRepository.save(any(User.class))).thenAnswer(i -> i.getArgument(0));
+        assertEquals("Ana Lima", service.saveUser(User.builder().id("user-123").name(" Ana Lima ").build(), false).getName());
+    }
+
     @Nested
     @DisplayName("Consulta de Usuários")
     class GetUserTests {

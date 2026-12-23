@@ -659,4 +659,76 @@ public class AuthServiceTest {
 
         assertEquals(HttpStatus.NOT_FOUND, ex.getStatusCode());
     }
+
+    // ---------- revisão 2026-12-23 ----------
+
+    @Test
+    public void testLoginWithoutPasswordHashStillSpendsAPasswordCheck() {
+        User ghost = activeUser();
+        ghost.setPasswordHash(null);
+        when(userRepository.findByEmail(anyString())).thenReturn(Optional.of(ghost));
+        try (var util = mockStatic(PasswordUtil.class)) {
+            util.when(() -> PasswordUtil.hashPassword(anyString())).thenReturn("dummy");
+            assertThrows(ResponseStatusException.class,
+                    () -> service.login(new LoginRequestDto("joao.silva@empresa.com.br", "x")));
+            util.verify(() -> PasswordUtil.verifyPassword(eq("x"), anyString()));
+        }
+    }
+
+    @Test
+    public void testRegisterDoesNotReviveAccountDeactivatedByAdmin() {
+        var audit = mock(com.agilespace.backend.repository.AuditLogRepository.class);
+        ReflectionTestUtils.setField(service, "auditLogRepository", audit);
+        User off = User.builder().id("u9").email("saiu@empresa.com.br").name("Saiu").active(false).build();
+        when(userRepository.findByEmail("saiu@empresa.com.br")).thenReturn(Optional.of(off));
+        when(audit.findFirstByActionInAndDetailsOrderByCreatedAtDesc(any(), eq("Conta saiu@empresa.com.br"))).thenReturn(
+                Optional.of(com.agilespace.backend.domain.AuditLog.builder().action("USER_DEACTIVATED").build()));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> service.register(
+                RegisterRequestDto.builder().email("saiu@empresa.com.br").name("Saiu").password(RAW_PASSWORD).build()));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verify(userRepository, never()).save(any());
+    }
+
+    private User registerWith(String jiraId, List<ProjectMemberRole> roles) {
+        when(userRepository.findByEmail(anyString())).thenReturn(Optional.empty());
+        when(projectMemberRoleRepository.findByEmailIgnoreCase(anyString())).thenReturn(roles);
+        when(squadMemberRepository.findByUserIdentifier(anyString())).thenReturn(List.of());
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(userProjectResolverService.resolveUserAccess(any(User.class))).thenReturn(accessWith());
+        service.register(RegisterRequestDto.builder().email("ana.lima@empresa.com.br").name("Ana")
+                .password(RAW_PASSWORD).jiraAccountId(jiraId).build());
+        ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
+        verify(userRepository, atLeastOnce()).save(captor.capture());
+        return captor.getValue();
+    }
+
+    @Test
+    public void testRegisterIgnoresEmailLocalPartAsJiraAccount() {
+        String id = registerWith("ana.lima", List.of()).getJiraAccountId();
+        assertTrue(id == null || id.isBlank());
+    }
+
+    @Test
+    public void testRegisterInheritsJiraAccountFromImportedRosterRow() {
+        assertEquals("712020:abc", registerWith("ana.lima", List.of(ProjectMemberRole.builder().projectId("SQ")
+                .email("ana.lima@empresa.com.br").jiraAccountId("712020:abc").roleName("QA").source("JIRA").build())).getJiraAccountId());
+    }
+
+    @Test
+    public void testGetMeKeepsTheOriginalSessionStart() {
+        when(userRepository.findById("u1")).thenReturn(Optional.of(activeUser()));
+        when(userProjectResolverService.resolveUserAccess(any(User.class))).thenReturn(accessWith("SQ"));
+        var req = new org.springframework.mock.web.MockHttpServletRequest();
+        req.setAttribute(com.agilespace.backend.security.JwtAuthenticationFilter.ATTR_AUTH_AT, 12345L);
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(req));
+        try {
+            service.getMe("u1");
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        }
+        verify(jwtTokenUtil).generateToken(any(), any(), any(), any(), any(), any(), any(), eq(12345L));
+    }
 }

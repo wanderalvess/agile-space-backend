@@ -124,20 +124,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (sessionGuard != null) {
             try {
                 UserSessionGuard.State state = sessionGuard.lookup(claims.get("sub").asText()).orElse(null);
-                if (state != null) {
-                    if (!state.active()) {
-                        reject(response, HttpServletResponse.SC_UNAUTHORIZED, "Sessão inválida: conta inativa");
-                        return;
-                    }
-                    // Logout e redefinição de senha invalidam os tokens emitidos antes deles.
-                    long iat = claims.hasNonNull("iat") ? claims.get("iat").asLong() : 0L;
-                    if (state.tokensValidAfter() > 0 && iat < state.tokensValidAfter()) {
-                        reject(response, HttpServletResponse.SC_UNAUTHORIZED, "Sessão encerrada: entre novamente");
-                        return;
-                    }
-                    if (state.role() != null && !state.role().isBlank()) {
-                        role = state.role();
-                    }
+                String refusal = UserSessionGuard.refusal(state, claims);
+                if (refusal != null) {
+                    reject(response, HttpServletResponse.SC_UNAUTHORIZED, refusal);
+                    return;
+                }
+                if (state.role() != null && !state.role().isBlank()) {
+                    role = state.role();
                 }
             } catch (RuntimeException e) {
                 logger.warn("Não foi possível conferir o estado da conta; mantendo o papel do token", e);

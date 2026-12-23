@@ -16,8 +16,8 @@ import java.util.concurrent.ConcurrentMap;
  * poucos segundos para não custar uma consulta por requisição; {@link #evict(String)} é chamado quando
  * o perfil é salvo, então a mudança feita pelo painel vale na hora no mesmo servidor.
  *
- * Usuário que não existe na tabela (token de outra origem) devolve vazio e o filtro mantém o que veio
- * no token — nunca bloqueia por falta de linha, só por conta explicitamente inativa.
+ * Usuário que não existe na tabela devolve vazio e o token é recusado ({@link #refusal}): só o cadastro e o login emitem
+ * token, então falta de linha é conta apagada. Falha na consulta (banco fora) não bloqueia: quem chama mantém o token.
  */
 @Component
 public class UserSessionGuard {
@@ -57,6 +57,24 @@ public class UserSessionGuard {
         }
         cache.put(userId, new Entry(state, now));
         return Optional.ofNullable(state);
+    }
+
+    /**
+     * Por que este token não vale mais, ou null se vale. Mesma regra no HTTP e no WebSocket: conta apagada, conta inativa,
+     * ou token emitido antes do último logout/troca de senha.
+     */
+    public static String refusal(State state, com.fasterxml.jackson.databind.JsonNode claims) {
+        if (state == null) {
+            return "Sessão inválida: conta não encontrada";
+        }
+        if (!state.active()) {
+            return "Sessão inválida: conta inativa";
+        }
+        long iat = claims.hasNonNull("iat") ? claims.get("iat").asLong() : 0L;
+        if (state.tokensValidAfter() > 0 && iat < state.tokensValidAfter()) {
+            return "Sessão encerrada: entre novamente";
+        }
+        return null;
     }
 
     public void evict(String userId) {

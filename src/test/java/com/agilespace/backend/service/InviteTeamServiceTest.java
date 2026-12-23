@@ -151,7 +151,7 @@ class InviteTeamServiceTest {
     @DisplayName("Mesma conta não consome dois usos: já usou o link")
     void sameAccountDoesNotConsumeTwice() {
         when(inviteRepository.findByTokenForUpdate("tok")).thenReturn(Optional.of(team(25, 3, LocalDateTime.now().plusDays(2))));
-        when(redemptionRepository.existsByInviteIdAndUserId("t1", "u1")).thenReturn(true);
+        lenient().when(redemptionRepository.existsByInviteIdAndUserId("t1", "u1")).thenReturn(true);
 
         SquadMember m = service.acceptInvite("tok", user("u1"));
 
@@ -166,7 +166,6 @@ class InviteTeamServiceTest {
     @DisplayName("Mesma conta não consome uso: já é membro da squad por outro caminho")
     void alreadyMemberDoesNotConsume() {
         when(inviteRepository.findByTokenForUpdate("tok")).thenReturn(Optional.of(team(1, 0, LocalDateTime.now().plusDays(2))));
-        when(redemptionRepository.existsByInviteIdAndUserId("t1", "u1")).thenReturn(false);
         when(projectMemberRoleRepository.findByProjectId("SQ")).thenReturn(List.of(
                 ProjectMemberRole.builder().projectId("SQ").userId("u1").roleName("QA").build()));
 
@@ -318,7 +317,6 @@ class InviteTeamServiceTest {
         when(inviteRepository.findByToken("t")).thenReturn(Optional.of(invite));
         when(projectMemberRoleRepository.findByProjectId("SQ")).thenReturn(List.of(
                 ProjectMemberRole.builder().projectId("SQ").userId("m1").roleName("QA").build()));
-        when(redemptionRepository.existsByInviteIdAndUserId(anyString(), anyString())).thenReturn(false);
 
         Invite novo = service.getForDisplay("t", user("x"));
         assertEquals(Boolean.FALSE, novo.getAlreadyMember());
@@ -350,5 +348,16 @@ class InviteTeamServiceTest {
         Invite single = Invite.builder().id("s1").squadId("SQ").roleName("QA").invitedBy("x").expiresAt(LocalDateTime.now().plusDays(1)).build();
         when(inviteRepository.findById("s1")).thenReturn(Optional.of(single));
         assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class, () -> service.listRedemptions("s1", "SQ")).getStatusCode());
+    }
+
+    @Test
+    @DisplayName("Quem usou o link e foi retirada da squad recebe 400 com o caminho, em vez de ficar sem squad na sessão")
+    void redeemedButRemovedIsTold() {
+        stubJoin();
+        when(inviteRepository.findByTokenForUpdate("tok")).thenReturn(Optional.of(team(25, 3, LocalDateTime.now().plusDays(2))));
+        when(redemptionRepository.existsByInviteIdAndUserId("t1", "u1")).thenReturn(true);
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> service.acceptInvite("tok", user("u1")));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("novo convite"));
     }
 }

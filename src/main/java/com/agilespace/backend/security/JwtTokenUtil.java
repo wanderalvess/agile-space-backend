@@ -63,7 +63,8 @@ public class JwtTokenUtil {
     public String generateToken(String userId, String email, String name, String role, String defaultProjectId, String segmentName, String tribeName, long authAt) {
         try {
             long now = Instant.now().getEpochSecond();
-            long exp = now + expirationSeconds;
+            // Nunca além do teto da sessão: um token renovado no 6º dia não vale até o 8º.
+            long exp = authAt > 0 ? Math.min(now + expirationSeconds, authAt + maxSessionSeconds) : now + expirationSeconds;
 
             Map<String, Object> header = new HashMap<>();
             header.put("alg", "HS256");

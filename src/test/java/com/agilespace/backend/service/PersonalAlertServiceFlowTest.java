@@ -36,6 +36,7 @@ class PersonalAlertServiceFlowTest {
     SquadMemberRepository members = mock(SquadMemberRepository.class);
     NotificationService notifications = mock(NotificationService.class);
     UserChatService chat = mock(UserChatService.class);
+    SquadService squads = mock(SquadService.class);
     PersonalAlertService service;
     MeuTrabalhoService meuTrabalho = mock(MeuTrabalhoService.class);
     SquadCalendarService calendar;
@@ -44,7 +45,7 @@ class PersonalAlertServiceFlowTest {
     void setUp() {
         calendar = mock(SquadCalendarService.class);
         org.mockito.Mockito.lenient().when(calendar.forSquad(any(), any(), any())).thenReturn(SquadCalendarService.Calendar.empty());
-        service = new PersonalAlertService(repo, users, members, mock(SquadService.class), calendar,
+        service = new PersonalAlertService(repo, users, members, squads, calendar,
                 mock(SquadWorklogDayRepository.class), mock(SquadWorklogSyncRepository.class), notifications, chat, meuTrabalho);
         when(repo.findByUserIdAndTipo(any(), any())).thenReturn(Optional.empty());
         when(repo.save(any(PersonalAlert.class))).thenAnswer(i -> i.getArgument(0));
@@ -176,5 +177,40 @@ class PersonalAlertServiceFlowTest {
         p.setHora("15:00");
         String prox = PersonalAlertService.proximoEnvio(p, ZonedDateTime.of(LocalDate.of(2026, 12, 17), LocalTime.of(10, 0), PersonalAlertService.ZONE));
         assertTrue(prox.startsWith("2026-12-18"), prox);
+    }
+
+    @Test
+    @DisplayName("resumo da semana: duas linhas da pessoa na mesma squad não contam os itens em dobro")
+    void resumoNaoDuplica() {
+        when(members.findByClaimedByUid("u")).thenReturn(List.of(
+                SquadMember.builder().squadId("S").jiraAccountId("acc").build(),
+                SquadMember.builder().squadId("S").jiraAccountId("outra").build()));
+        var squad = new com.agilespace.backend.domain.Squad();
+        squad.setActiveSprintId("10");
+        when(squads.getSquad("S")).thenReturn(Optional.of(squad));
+        var item = new com.agilespace.backend.domain.SquadIssueSnapshot();
+        item.setAssigneeId("acc");
+        item.setStatusCategory("done");
+        when(squads.getIssues("S", "10")).thenReturn(List.of(item));
+        when(calendar.sprintDates(any())).thenReturn(Optional.empty());
+        when(notifications.notifyUsers(any(), any(), any())).thenReturn(java.util.Set.of("u"));
+
+        service.testar("u", "RESUMO_SEMANAL");
+
+        verify(squads, org.mockito.Mockito.times(1)).getIssues("S", "10");
+    }
+
+    @Test
+    @DisplayName("conta desativada não recebe aviso nem consulta o Jira")
+    void contaDesativada() {
+        comJira();
+        when(users.findById("u")).thenReturn(Optional.of(com.agilespace.backend.domain.User.builder().id("u").active(false).build()));
+        PersonalAlert p = PersonalAlert.builder().userId("u").tipo("LEMBRETE_HORAS").ativo(true).hora("09:00").build();
+
+        service.processar(p, ZonedDateTime.now());
+
+        assertEquals("Conta desativada: nada enviado.", p.getUltimoResultado());
+        verify(notifications, never()).notifyUsers(any(), any(), any());
+        org.mockito.Mockito.verifyNoInteractions(meuTrabalho);
     }
 }

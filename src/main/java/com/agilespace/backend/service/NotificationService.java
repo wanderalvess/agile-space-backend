@@ -152,6 +152,15 @@ public class NotificationService {
         signalService.signal(holders, UserSignalService.UNREAD);
     }
 
+    /** Marca como lida, só para esta pessoa, a notificação com esta chave (ela já viu o assunto por outro caminho). */
+    @Transactional
+    public void readByDedupeKey(String userId, String dedupeKey) {
+        if (userId == null || dedupeKey == null || dedupeKey.isBlank()) return;
+        if (notificationRepository.markReadByUserAndDedupeKey(userId, dedupeKey, ServerTime.now()) > 0) {
+            signalService.signal(List.of(userId), UserSignalService.UNREAD);
+        }
+    }
+
     /** Marca como lidas as notificações desta pessoa, deste tipo, que apontam para {@code link}. */
     @Transactional
     public void markReadByLink(String userId, String kind, String link) {

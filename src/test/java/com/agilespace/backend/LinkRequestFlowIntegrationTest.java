@@ -131,7 +131,7 @@ public class LinkRequestFlowIntegrationTest {
         assertEquals("acc-lider", userRepository.findById("lr-ana").orElseThrow().getJiraAccountId());
         assertTrue(auditLogRepository.findAll().stream().anyMatch(a -> "LINK_REQUEST_APPROVED".equals(a.getAction())));
         assertTrue(notificationRepository.findAll().stream().anyMatch(n -> "LINK_REQUEST".equals(n.getKind())
-                && "lr-ana".equals(n.getUserId()) && "/painel".equals(n.getLink())));
+                && "lr-ana".equals(n.getUserId()) && n.getLink().startsWith("/squad?squadId=")));
 
         // Decidir de novo -> 409
         mockMvc.perform(post("/api/admin/link-requests/" + requestId + "/reject").header("Authorization", token(admin)))
@@ -414,7 +414,7 @@ public class LinkRequestFlowIntegrationTest {
                 && "lr2-am".equals(a.getPerformedBy()) && a.getDetails().contains("pedido=" + devReq) && a.getDetails().contains("via=SQUAD")
                 && !a.getDetails().contains("@")));
         assertTrue(notificationRepository.findAll().stream().anyMatch(n -> "lr2-dev".equals(n.getUserId())
-                && "/painel".equals(n.getLink()) && ("LINK_REQUEST_DECIDED:" + devReq).equals(n.getDedupeKey())));
+                && n.getLink().startsWith("/squad?squadId=") && ("LINK_REQUEST_DECIDED:" + devReq).equals(n.getDedupeKey())));
 
         // Decidir de novo: 409. Recusar pela squad grava o motivo.
         mockMvc.perform(post("/api/squads/LRSQ/link-requests/" + devReq + "/reject").header("Authorization", token(am)))

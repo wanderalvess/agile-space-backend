@@ -251,4 +251,43 @@ class InviteServiceTest {
         ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> service.getPublicPreview("nada"));
         assertEquals(404, ex.getStatusCode().value());
     }
+
+    private void alreadyLinked(com.agilespace.backend.domain.ProjectMemberRole row) {
+        when(projectMemberRoleRepository.findByProjectId("SQ")).thenReturn(java.util.List.of(row));
+    }
+
+    @Test
+    @DisplayName("Quem já é da squad: link aberto não é gasto e o papel não muda")
+    void linkedPersonDoesNotConsumeOpenLink() {
+        when(inviteRepository.findByTokenForUpdate("tok")).thenReturn(Optional.of(pending(null, LocalDateTime.now().plusDays(1))));
+        alreadyLinked(com.agilespace.backend.domain.ProjectMemberRole.builder().projectId("SQ").userId("u1").roleName("Product Owner").build());
+
+        assertEquals("SQ", service.acceptInvite("tok", user()).getSquadId());
+
+        verify(squadService, never()).saveMember(anyString(), anyString(), any());
+        verify(inviteRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Quem já é da squad pelo e-mail: convite endereçado fica aceito, papel mantido e a linha ganha a conta")
+    void linkedByEmailAcceptsAddressedInvite() {
+        when(inviteRepository.findByTokenForUpdate("tok")).thenReturn(Optional.of(pending("ana@totvs.com.br", LocalDateTime.now().plusDays(1))));
+        var row = com.agilespace.backend.domain.ProjectMemberRole.builder().projectId("SQ").email("ANA@totvs.com.br").roleName("QA").build();
+        alreadyLinked(row);
+
+        service.acceptInvite("tok", user());
+
+        assertEquals("u1", row.getUserId());
+        assertEquals("QA", row.getRoleName());
+        verify(squadService, never()).saveMember(anyString(), anyString(), any());
+        verify(inviteRepository).save(argThat(i -> "ACCEPTED".equals(i.getStatus())));
+    }
+
+    @Test
+    @DisplayName("A página do convite individual já diz que a pessoa é da squad")
+    void displayMarksAlreadyMember() {
+        when(inviteRepository.findByToken("tok")).thenReturn(Optional.of(pending(null, LocalDateTime.now().plusDays(1))));
+        alreadyLinked(com.agilespace.backend.domain.ProjectMemberRole.builder().projectId("SQ").userId("u1").roleName("QA").build());
+        assertEquals(Boolean.TRUE, service.getForDisplay("tok", user()).getAlreadyMember());
+    }
 }

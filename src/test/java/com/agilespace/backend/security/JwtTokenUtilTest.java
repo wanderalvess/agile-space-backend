@@ -54,4 +54,17 @@ class JwtTokenUtilTest {
         assertEquals(renewed.get("iat").asLong() - 7200, util.authAtOf(renewed));
         assertEquals(fresh.get("iat").asLong(), util.authAtOf(fresh));
     }
+
+    @Test
+    @DisplayName("Token renovado perto do teto da sessão não vale além dele")
+    void expiryNeverPassesTheSessionCap() {
+        JwtTokenUtil util = new JwtTokenUtil(SECRET, 86400);
+        long now = java.time.Instant.now().getEpochSecond();
+        long start = now - util.getMaxSessionSeconds() + 600;
+
+        JsonNode claims = util.validateAndExtractClaims(
+                util.generateToken("u1", "a@totvs.com.br", "A", "MEMBER", null, null, null, start));
+
+        assertEquals(start + util.getMaxSessionSeconds(), claims.get("exp").asLong());
+    }
 }

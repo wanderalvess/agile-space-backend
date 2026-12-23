@@ -58,6 +58,17 @@ class OnboardingServiceTest {
     }
 
     @Test
+    @DisplayName("Começo do e-mail gravado como conta do Jira dá lugar à conta da linha assumida")
+    void claimReplacesEmailLocalPartStoredAsJiraAccount() {
+        User u = user();
+        u.setJiraAccountId(u.getEmail().substring(0, u.getEmail().indexOf('@')));
+        ProjectMemberRole r = row("r1", u.getEmail(), "712020:abc", "Ana");
+        stubClaim(r, List.of(r));
+        service.claim("r1", u);
+        assertEquals("712020:abc", u.getJiraAccountId());
+    }
+
+    @Test
     @DisplayName("Claim por conta do Jira igual é aceito")
     void claimByJiraAccount() {
         ProjectMemberRole r = row("r1", "outro@x.com", "acc1", "Fulano");

@@ -22,6 +22,14 @@ public class JwtHandshakeInterceptor implements HandshakeInterceptor {
 
     private final JwtTokenUtil jwtTokenUtil;
 
+    /** Estado vivo da conta, como no filtro HTTP. Opcional: montagem manual (testes) confere só o token. */
+    private UserSessionGuard sessionGuard;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSessionGuard(UserSessionGuard sessionGuard) {
+        this.sessionGuard = sessionGuard;
+    }
+
     @Override
     public boolean beforeHandshake(ServerHttpRequest request, ServerHttpResponse response,
                                     WebSocketHandler wsHandler, Map<String, Object> attributes) {
@@ -36,8 +44,24 @@ public class JwtHandshakeInterceptor implements HandshakeInterceptor {
             return false;
         }
 
+        String role = claims.hasNonNull("role") ? claims.get("role").asText() : "MEMBER";
+        if (sessionGuard != null) {
+            try {
+                UserSessionGuard.State state = sessionGuard.lookup(claims.get("sub").asText()).orElse(null);
+                if (UserSessionGuard.refusal(state, claims) != null) {
+                    response.setStatusCode(org.springframework.http.HttpStatus.UNAUTHORIZED);
+                    return false;
+                }
+                if (state.role() != null && !state.role().isBlank()) {
+                    role = state.role();
+                }
+            } catch (RuntimeException e) {
+                // Banco fora: mantém o que veio no token, como o filtro HTTP.
+            }
+        }
+
         attributes.put("userId", claims.get("sub").asText());
-        attributes.put("role", claims.hasNonNull("role") ? claims.get("role").asText() : "MEMBER");
+        attributes.put("role", role);
         return true;
     }
 

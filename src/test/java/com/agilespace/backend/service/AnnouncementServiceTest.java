@@ -101,6 +101,7 @@ class AnnouncementServiceTest {
         service.dismiss("ana", "MEMBER", "a1");
         service.dismiss("ana", "MEMBER", "a1");
         verify(dismissalRepository, times(1)).save(any(AnnouncementDismissal.class));
+        verify(notificationTriggers, atLeastOnce()).announcementDismissed("a1", "ana");
 
         when(announcementRepository.findById("a2")).thenReturn(Optional.of(ann("a2", "INFO", "SQUADS", Set.of("SQB"), Set.of(), 1)));
         assertEquals(HttpStatus.NOT_FOUND,
@@ -154,6 +155,15 @@ class AnnouncementServiceTest {
         verify(announcementRepository, never()).save(any());
         assertTrue(AnnouncementService.isAllowedLink("https://totvs.com/x"));
         assertTrue(AnnouncementService.isAllowedLink("/room/abc"));
+    }
+
+    @Test
+    @DisplayName("Excluir um aviso o retira das não lidas do sino")
+    void deleteRetiresNotification() {
+        when(announcementRepository.existsById("a1")).thenReturn(true);
+        service.delete("a1");
+        verify(announcementRepository).deleteById("a1");
+        verify(notificationTriggers).announcementRemoved("a1");
     }
 
     @Test
