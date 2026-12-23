@@ -515,7 +515,7 @@ public class SquadHoursService {
                 for (LocalDate d : part == 0 ? previous : current) {
                     long sec = mine.getOrDefault(d, 0L);
                     hours[part] += sec / 3600.0;
-                    if (cal.isOff(id, d)) continue;
+                    if (cal.isOff(id, d) || (sec == 0 && SquadCockpitService.foraDaSprint(m))) continue;
                     expected[part]++;
                     if (sec > 0) logged[part]++;
                 }
@@ -625,8 +625,10 @@ public class SquadHoursService {
                 hours.add(covered ? round(mine.getOrDefault(d, 0L) / 3600.0) : null);
             }
             double total = round(hours.stream().filter(java.util.Objects::nonNull).mapToDouble(Double::doubleValue).sum());
-            out.add(new PersonView(m.getJiraAccountId(), displayName(m), cap, hours, total, habitOf(hours, marks),
-                    zeroStreak(hours, marks), List.of(), null, List.of(), marks, RoleNames.canonical(m.getRole())));
+            // Capacidade 0 = fora da sprint: não se espera hora desta pessoa, então 0h não é falta de lançamento.
+            boolean fora = SquadCockpitService.foraDaSprint(m);
+            out.add(new PersonView(m.getJiraAccountId(), displayName(m), cap, hours, total, fora && total == 0 ? "AWAY" : habitOf(hours, marks),
+                    fora ? 0 : zeroStreak(hours, marks), List.of(), null, List.of(), marks, RoleNames.canonical(m.getRole())));
         }
         return out;
     }

@@ -112,7 +112,10 @@ public class SquadCalendarService {
         }
     }
 
-    /** Datas do plano ligado à sprint ativa da squad ({@code squad.activeSprintId}); vazio se não houver plano. */
+    /**
+     * Datas da sprint ativa da squad ({@code squad.activeSprintId}): as do plano ligado a ela no Sprint Planner; sem
+     * plano, as que a sincronização trouxe do Jira. Vazio só se nenhum dos dois souber.
+     */
     public Optional<SprintDates> sprintDates(Squad squad) {
         if (squad == null || squad.getId() == null || squad.getActiveSprintId() == null || squad.getActiveSprintId().isBlank()) {
             return Optional.empty();
@@ -120,11 +123,24 @@ public class SquadCalendarService {
         try {
             return planRepository.findFirstBySquadIdAndJiraSprintIdOrderByStartDateDesc(squad.getId(), squad.getActiveSprintId())
                     .filter(p -> p.getStartDate() != null && p.getEndDate() != null && !p.getEndDate().isBefore(p.getStartDate()))
-                    .map(p -> new SprintDates(p.getStartDate(), p.getEndDate()));
+                    .map(p -> new SprintDates(p.getStartDate(), p.getEndDate()))
+                    .or(() -> jiraDates(squad));
         } catch (RuntimeException e) {
             log.warn("[acompanhamento] datas da sprint de {} não lidas: {}", squad.getId(), e.getMessage());
             return Optional.empty();
         }
+    }
+
+    private static Optional<SprintDates> jiraDates(Squad squad) {
+        com.fasterxml.jackson.databind.JsonNode history = squad.getSprintHistory();
+        if (history == null || !history.isArray()) return Optional.empty();
+        for (com.fasterxml.jackson.databind.JsonNode h : history) {
+            if (!squad.getActiveSprintId().equals(h.path("sprintId").asText(""))) continue;
+            LocalDate start = isoDay(h.path("sprintStart").asText(null));
+            LocalDate end = isoDay(h.path("sprintEnd").asText(null));
+            if (start != null && end != null && !end.isBefore(start)) return Optional.of(new SprintDates(start, end));
+        }
+        return Optional.empty();
     }
 
     /** Dias úteis da sprint e quantos faltam, contando hoje. Feriados da squad não contam. */

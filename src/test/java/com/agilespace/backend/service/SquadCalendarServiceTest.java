@@ -164,4 +164,15 @@ class SquadCalendarServiceTest {
         assertEquals(9, SquadCalendarService.diasDaSprint(start, end, start.minusDays(3), cal).restantes(), "antes de começar, faltam todos");
         assertNull(SquadCalendarService.diasDaSprint(end, start, start, cal), "datas invertidas: sem conta");
     }
+
+    @Test
+    @DisplayName("Sem plano no Sprint Planner, as datas da sprint ativa vêm da sincronização do Jira (dia de São Paulo)")
+    void sprintDatesFromJira() throws Exception {
+        Squad squad = Squad.builder().id("SQ1").activeSprintId("77").sprintHistory(new com.fasterxml.jackson.databind.ObjectMapper().readTree(
+                "[{\"sprintId\":\"76\",\"sprintStart\":\"2026-11-16\",\"sprintEnd\":\"2026-11-27\"},"
+                        + "{\"sprintId\":\"77\",\"sprintStart\":\"2026-11-30T09:00:00.000-0300\",\"sprintEnd\":\"2026-12-12T01:00:00.000Z\"}]")).build();
+        var d = service.sprintDates(squad).orElseThrow();
+        assertEquals(LocalDate.of(2026, 11, 30), d.start());
+        assertEquals(LocalDate.of(2026, 12, 11), d.end());
+    }
 }

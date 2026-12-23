@@ -161,4 +161,18 @@ class SquadProximaSprintServiceTest {
         assertEquals(60.0, cap.porConta().get("a"));
         assertEquals("calculada", cap.detalhes().get("a").origem());
     }
+
+    @Test
+    @DisplayName("duas pessoas com o mesmo nome continuam em linhas separadas")
+    void homonimos() {
+        var um = membro("a", "Ana Lima", "Developer");
+        var outra = membro("b", "Ana Lima", "Developer");
+        var cap = SquadProximaSprintService.capacidade(List.of(um, outra), DIAS, SquadCalendarService.Calendar.empty(), 6.0);
+        var r = SquadProximaSprintService.calcular(SPRINT, List.of(item("K-1", "a", "Ana Lima", 30L), item("K-2", "b", "Ana Lima", 12L)), List.of(um, outra), cap, false);
+        var dev = r.papeis().get(0);
+        assertEquals(2, dev.pessoas());
+        assertEquals(120.0, dev.capacidadeH());
+        assertEquals(List.of(30.0, 12.0), dev.detalhe().stream().map(p -> p.horas()).toList());
+        assertEquals("a", dev.detalhe().get(0).cap().contaId());
+    }
 }
