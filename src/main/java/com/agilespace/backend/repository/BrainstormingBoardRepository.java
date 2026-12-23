@@ -29,4 +29,9 @@ public interface BrainstormingBoardRepository extends JpaRepository<Brainstormin
     /** Home: quadros das squads (ids em MAIÚSCULAS) criados desde {@code since} (ISO); a atividade é calculada à parte. */
     @Query("SELECT b FROM BrainstormingBoard b WHERE UPPER(b.team) IN :teams AND b.createdAt >= :since ORDER BY b.createdAt DESC")
     List<BrainstormingBoard> findRecentByTeams(@Param("teams") Collection<String> upperTeams, @Param("since") String sinceIso, Pageable pageable);
+
+    /** Meu espaço › Histórico: as que a pessoa criou ou de que participou, mais recentes primeiro. */
+    @org.springframework.data.jpa.repository.Query("SELECT b FROM BrainstormingBoard b WHERE b.creatorId = :userId "
+            + "OR b.id IN (SELECT p.boardId FROM BrainstormingParticipant p WHERE p.id = :userId) ORDER BY b.createdAt DESC")
+    java.util.List<BrainstormingBoard> findMinhas(@org.springframework.data.repository.query.Param("userId") String userId, org.springframework.data.domain.Pageable pageable);
 }

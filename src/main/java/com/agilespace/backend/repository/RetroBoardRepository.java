@@ -30,4 +30,9 @@ public interface RetroBoardRepository extends JpaRepository<RetroBoard, String> 
     /** Home: quadros das squads (ids em MAIÚSCULAS) com escrita desde {@code since}. */
     @Query("SELECT b FROM RetroBoard b WHERE UPPER(b.squadId) IN :squadIds AND b.updatedAt >= :since ORDER BY b.updatedAt DESC")
     List<RetroBoard> findActiveBySquads(@Param("squadIds") Collection<String> upperSquadIds, @Param("since") LocalDateTime since, Pageable pageable);
+
+    /** Meu espaço › Histórico: as que a pessoa criou ou de que participou, mais recentes primeiro. */
+    @org.springframework.data.jpa.repository.Query("SELECT b FROM RetroBoard b WHERE b.creatorId = :userId "
+            + "OR b.id IN (SELECT p.boardId FROM RetroParticipant p WHERE p.id = :userId) ORDER BY b.createdAt DESC")
+    java.util.List<RetroBoard> findMinhas(@org.springframework.data.repository.query.Param("userId") String userId, org.springframework.data.domain.Pageable pageable);
 }

@@ -93,6 +93,12 @@ public class WorkspaceController {
         return ResponseEntity.ok(service.saveQuickLink(link));
     }
 
+    @PostMapping("/links/{id}/uso")
+    public ResponseEntity<Void> useQuickLink(@PathVariable String id, HttpServletRequest request) {
+        service.useQuickLink(id, callerId(request));
+        return ResponseEntity.noContent().build();
+    }
+
     @DeleteMapping("/links/{id}")
     public ResponseEntity<Void> deleteQuickLink(@PathVariable String id, HttpServletRequest request) {
         service.deleteQuickLink(id, callerId(request));
@@ -111,6 +117,12 @@ public class WorkspaceController {
         requireSelf(userId, request);
         snippet.setUserId(userId);
         return ResponseEntity.ok(service.saveSnippet(snippet));
+    }
+
+    @PostMapping("/snippets/{id}/uso")
+    public ResponseEntity<Void> useSnippet(@PathVariable String id, HttpServletRequest request) {
+        service.useSnippet(id, callerId(request));
+        return ResponseEntity.noContent().build();
     }
 
     @DeleteMapping("/snippets/{id}")

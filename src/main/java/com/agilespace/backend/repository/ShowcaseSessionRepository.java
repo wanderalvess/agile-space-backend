@@ -37,4 +37,9 @@ public interface ShowcaseSessionRepository extends JpaRepository<ShowcaseSession
     @Query("SELECT s FROM ShowcaseSession s WHERE UPPER(s.squadName) IN :squadIds AND LOWER(s.status) <> 'finished' "
             + "AND s.createdAt >= :since ORDER BY s.createdAt DESC")
     List<ShowcaseSession> findOpenBySquads(@Param("squadIds") Collection<String> upperSquadIds, @Param("since") LocalDateTime since, Pageable pageable);
+
+    /** Meu espaço › Histórico: as que a pessoa criou ou de que participou, mais recentes primeiro. */
+    @org.springframework.data.jpa.repository.Query("SELECT b FROM ShowcaseSession b WHERE b.createdBy = :userId "
+            + "OR b.id IN (SELECT p.sessionId FROM ShowcaseParticipant p WHERE p.userId = :userId) ORDER BY b.createdAt DESC")
+    java.util.List<ShowcaseSession> findMinhas(@org.springframework.data.repository.query.Param("userId") String userId, org.springframework.data.domain.Pageable pageable);
 }

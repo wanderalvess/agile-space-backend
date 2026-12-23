@@ -51,4 +51,17 @@ public class UserKanbanCard {
 
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
+
+    /** Passos da tarefa: lista de {texto, feito}. Nulo = sem passos. */
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON)
+    @Column(name = "steps", columnDefinition = "jsonb")
+    private com.fasterxml.jackson.databind.JsonNode steps;
+
+    /** Quando entrou em Concluído; quem escreve é o servidor. */
+    @Column(name = "done_at")
+    private LocalDateTime doneAt;
+
+    /** MEU-n com as horas desta tarefa em Meu trabalho. */
+    @Column(name = "work_key", length = 20)
+    private String workKey;
 }

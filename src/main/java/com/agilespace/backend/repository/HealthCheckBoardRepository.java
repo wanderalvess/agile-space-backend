@@ -30,4 +30,9 @@ public interface HealthCheckBoardRepository extends JpaRepository<HealthCheckBoa
     @Query("SELECT b FROM HealthCheckBoard b WHERE UPPER(b.team) IN :teams AND LOWER(b.status) = 'collecting' "
             + "AND b.createdAt >= :since ORDER BY b.createdAt DESC")
     List<HealthCheckBoard> findCollectingByTeams(@Param("teams") Collection<String> upperTeams, @Param("since") String sinceIso, Pageable pageable);
+
+    /** Meu espaço › Histórico: as que a pessoa criou ou de que participou, mais recentes primeiro. */
+    @org.springframework.data.jpa.repository.Query("SELECT b FROM HealthCheckBoard b WHERE b.creatorId = :userId "
+            + "OR b.id IN (SELECT p.boardId FROM HealthCheckParticipant p WHERE p.id = :userId) ORDER BY b.createdAt DESC")
+    java.util.List<HealthCheckBoard> findMinhas(@org.springframework.data.repository.query.Param("userId") String userId, org.springframework.data.domain.Pageable pageable);
 }

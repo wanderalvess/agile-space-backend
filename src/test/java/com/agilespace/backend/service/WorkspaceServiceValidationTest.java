@@ -224,4 +224,83 @@ class WorkspaceServiceValidationTest {
         UserStickyNote legacy = mapper.readValue("{\"id\":\"n1\",\"content\":\"c\",\"color\":\"x\",\"pinned\":true}", UserStickyNote.class);
         assertTrue(legacy.isPinned());
     }
+
+    @Test
+    @DisplayName("concluir grava a data, editar depois mantém, reabrir apaga")
+    void doneAt() {
+        UserKanbanCard card = existingCard();
+        when(kanbanRepository.findById("k1")).thenReturn(Optional.of(card));
+        when(kanbanRepository.save(any(UserKanbanCard.class))).thenAnswer(i -> i.getArgument(0));
+        service.patchKanbanCard("k1", "u1", Map.of("status", "done"));
+        assertNotNull(card.getDoneAt());
+        LocalDateTime antes = LocalDateTime.of(2026, 1, 2, 0, 0);
+        card.setDoneAt(antes);
+        service.patchKanbanCard("k1", "u1", Map.of("title", "Outro", "workKey", "meu-12"));
+        assertEquals(antes, card.getDoneAt());
+        assertEquals("MEU-12", card.getWorkKey());
+        service.patchKanbanCard("k1", "u1", Map.of("status", "todo"));
+        assertNull(card.getDoneAt());
+        assertEquals(HttpStatus.BAD_REQUEST, statusOf(() -> service.patchKanbanCard("k1", "u1", Map.of("workKey", "VD-1"))));
+    }
+
+    @Test
+    @DisplayName("passos: guarda texto e feito, ignora vazios e recusa mais de 30")
+    void steps() {
+        UserKanbanCard card = existingCard();
+        when(kanbanRepository.findById("k1")).thenReturn(Optional.of(card));
+        when(kanbanRepository.save(any(UserKanbanCard.class))).thenAnswer(i -> i.getArgument(0));
+        service.patchKanbanCard("k1", "u1", Map.of("steps", java.util.List.of(
+                Map.of("texto", " Um ", "feito", true, "extra", "x"), Map.of("texto", " "), Map.of("texto", "Dois"))));
+        assertEquals("[{\"texto\":\"Um\",\"feito\":true},{\"texto\":\"Dois\",\"feito\":false}]", card.getSteps().toString());
+        var muitos = java.util.Collections.nCopies(31, Map.of("texto", "p"));
+        assertEquals(HttpStatus.BAD_REQUEST, statusOf(() -> service.patchKanbanCard("k1", "u1", Map.of("steps", muitos))));
+        service.patchKanbanCard("k1", "u1", Map.of("steps", java.util.List.of()));
+        assertNull(card.getSteps());
+    }
+
+    @Test
+    @DisplayName("a tela antiga regravar o card não apaga passos, data de conclusão nem MEU-n")
+    void postKeepsNewFields() {
+        UserKanbanCard old = existingCard();
+        old.setStatus("done");
+        old.setDoneAt(LocalDateTime.of(2026, 1, 2, 0, 0));
+        old.setWorkKey("MEU-3");
+        old.setSteps(new ObjectMapper().createArrayNode().add("x"));
+        when(kanbanRepository.findById("k1")).thenReturn(Optional.of(old));
+        when(kanbanRepository.save(any(UserKanbanCard.class))).thenAnswer(i -> i.getArgument(0));
+        UserKanbanCard saved = service.saveKanbanCard(UserKanbanCard.builder().id("k1").userId("u1").title("T").status("done").build());
+        assertEquals("MEU-3", saved.getWorkKey());
+        assertEquals(old.getDoneAt(), saved.getDoneAt());
+        assertNotNull(saved.getSteps());
+    }
+
+    @Test
+    @DisplayName("nota: etiquetas sem repetir, arquivar, e trocar o lembrete faz avisar de novo")
+    void noteFields() {
+        UserStickyNote note = UserStickyNote.builder().id("n1").userId("u1").content("c").color("x")
+                .reminderSentAt(LocalDateTime.now()).build();
+        when(noteRepository.findById("n1")).thenReturn(Optional.of(note));
+        when(noteRepository.save(any(UserStickyNote.class))).thenAnswer(i -> i.getArgument(0));
+        service.patchStickyNote("n1", "u1", Map.of("title", " Pontos ", "tags", java.util.List.of("Daily", "daily", ""), "archived", true));
+        assertEquals("Pontos", note.getTitle());
+        assertEquals("[\"Daily\"]", note.getTags().toString());
+        assertTrue(note.isArchived());
+        assertNotNull(note.getReminderSentAt());
+        service.patchStickyNote("n1", "u1", Map.of("reminderAt", "2026-12-24T09:00"));
+        assertEquals(LocalDateTime.of(2026, 12, 24, 9, 0), note.getReminderAt());
+        assertNull(note.getReminderSentAt());
+        assertEquals(HttpStatus.FORBIDDEN, statusOf(() -> service.patchStickyNote("n1", "u2", Map.of("title", "x"))));
+    }
+
+    @Test
+    @DisplayName("uso do atalho conta só para o dono e sobrevive à edição")
+    void useCount() {
+        UserQuickLink link = UserQuickLink.builder().id("l1").userId("u1").title("J").url("https://x.com").useCount(4).build();
+        when(linkRepository.findById("l1")).thenReturn(Optional.of(link));
+        when(linkRepository.save(any(UserQuickLink.class))).thenAnswer(i -> i.getArgument(0));
+        service.useQuickLink("l1", "u1");
+        assertEquals(5, link.getUseCount());
+        assertThrows(ResponseStatusException.class, () -> service.useQuickLink("l1", "u2"));
+        assertEquals(5, service.saveQuickLink(UserQuickLink.builder().id("l1").userId("u1").title("J2").url("https://x.com").build()).getUseCount());
+    }
 }

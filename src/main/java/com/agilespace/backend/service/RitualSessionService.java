@@ -6,6 +6,7 @@ import com.agilespace.backend.dto.RitualSessionDto;
 import com.agilespace.backend.repository.*;
 import com.agilespace.backend.service.SessionStatusResolver.SessionStatus;
 import com.agilespace.backend.service.SessionStatusResolver.Tool;
+import com.fasterxml.jackson.databind.JsonNode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -89,6 +90,59 @@ public class RitualSessionService {
         return rows.stream().limit(size).map(Row::toHistory).toList();
     }
 
+    // ------------------------------------------------------- histórico da pessoa
+
+    static final int MINHAS_POR_RITUAL = 60;
+
+    /** Uma sessão de que a pessoa participou ou que criou. {@code detalhe}: o resumo gravado no encerramento, quando há. */
+    public record Minha(String tool, String id, String title, String squadId, String squadName, Instant date, int participantsCount,
+                        String status, String summary, Long durationMinutes, String link, boolean organizador, JsonNode detalhe) { }
+
+    /**
+     * As sessões da pessoa nos cinco rituais, em todas as squads informadas (as que ela alcança hoje), mais recentes
+     * primeiro. Sessão sem squad entra (sala livre); de squad fora da lista, não.
+     */
+    @Transactional(readOnly = true)
+    public List<Minha> minhas(String userId, Collection<String> squadIds, Instant now) {
+        Map<String, String> canon = canonical(squadIds);
+        Pageable page = PageRequest.of(0, MINHAS_POR_RITUAL);
+        Map<String, String> criador = new HashMap<>();
+        Map<String, JsonNode> detalhe = new HashMap<>();
+        List<Row> rows = new ArrayList<>();
+
+        List<PokerRoom> rooms = pokerRoomRepository.findMinhas(userId, page);
+        rooms.forEach(b -> { criador.put("POKER" + b.getId(), b.getCreatorId()); detalhe.put("POKER" + b.getId(), b.getSummary()); });
+        rows.addAll(poker(canon, rooms, now, false));
+        List<RetroBoard> retros = retroBoardRepository.findMinhas(userId, page);
+        retros.forEach(b -> { criador.put("RETRO" + b.getId(), b.getCreatorId()); detalhe.put("RETRO" + b.getId(), b.getSummary()); });
+        rows.addAll(retro(canon, retros, now, false));
+        List<ShowcaseSession> reviews = showcaseSessionRepository.findMinhas(userId, page);
+        reviews.forEach(b -> criador.put("SHOWCASE" + b.getId(), b.getCreatedBy()));
+        rows.addAll(showcase(canon, reviews, now, false));
+        List<HealthCheckBoard> radares = healthCheckBoardRepository.findMinhas(userId, page);
+        radares.forEach(b -> {
+            criador.put("HEALTH_CHECK" + b.getId(), b.getCreatorId());
+            // O resultado do radar só existe depois de encerrar; antes disso nem o resumo parcial sai daqui.
+            if (!"collecting".equalsIgnoreCase(b.getStatus())) detalhe.put("HEALTH_CHECK" + b.getId(), b.getSummary());
+        });
+        rows.addAll(health(canon, radares, now, false));
+        List<BrainstormingBoard> murais = brainstormingBoardRepository.findMinhas(userId, page);
+        murais.forEach(b -> criador.put("BRAINSTORMING" + b.getId(), b.getCreatorId()));
+        rows.addAll(brainstorming(canon, murais, now, false));
+
+        rows.removeIf(r -> r.squadId != null && !r.squadId.isBlank() && !canon.containsKey(r.squadId.toUpperCase(Locale.ROOT))
+                && !userId.equals(criador.get(r.tool.name() + r.id)));
+        rows.sort(Comparator.comparing((Row r) -> r.date, Comparator.nullsLast(Comparator.reverseOrder())));
+        Map<String, String> names = canon.isEmpty() ? Map.of() : audienceService.squadNames(canon.values());
+        return rows.stream().map(r -> {
+            String k = r.tool.name() + r.id;
+            JsonNode d = detalhe.get(k);
+            return new Minha(r.tool.name(), r.id, r.title, r.squadId, r.squadId == null ? null : names.getOrDefault(r.squadId, r.squadId), r.date,
+                    r.participants, r.status.name(), r.summary, r.durationMinutes, r.tool.link(r.id), userId.equals(criador.get(k)),
+                    d == null || d.isNull() || d.isMissingNode() ? null : d);
+        }).toList();
+    }
+
     // ------------------------------------------------------------------ carga
 
     private record Counts(int participants, Instant lastActivity) { }
@@ -110,18 +164,25 @@ public class RitualSessionService {
     private List<Row> load(Tool tool, Map<String, String> canon, String historySquad, int limit, Instant now, boolean liveMode) {
         Pageable page = PageRequest.of(0, limit);
         return switch (tool) {
-            case POKER -> poker(canon, historySquad, page, now, liveMode);
-            case RETRO -> retro(canon, historySquad, page, now, liveMode);
-            case SHOWCASE -> showcase(canon, historySquad, page, now, liveMode);
-            case HEALTH_CHECK -> health(canon, historySquad, page, now, liveMode);
-            case BRAINSTORMING -> brainstorming(canon, historySquad, page, now, liveMode);
+            case POKER -> poker(canon, liveMode
+                    ? pokerRoomRepository.findOpenByTeams(canon.keySet(), ISO_MILLIS.format(now.minus(LIVE_LOOKBACK)), page)
+                    : pokerRoomRepository.findByTeamIgnoreCaseOrderByCreatedAtDesc(historySquad, page).getContent(), now, liveMode);
+            case RETRO -> retro(canon, liveMode
+                    ? retroBoardRepository.findActiveBySquads(canon.keySet(), ServerTime.toLocal(now.minus(SessionStatusResolver.BOARD_ACTIVITY_WINDOW)), page)
+                    : retroBoardRepository.findBySquadIdIgnoreCaseOrderByCreatedAtDesc(historySquad, page), now, liveMode);
+            case SHOWCASE -> showcase(canon, liveMode
+                    ? showcaseSessionRepository.findOpenBySquads(canon.keySet(), ServerTime.toLocal(now.minus(LIVE_LOOKBACK)), page)
+                    : showcaseSessionRepository.findLatestSessionsBySquad(historySquad, page), now, liveMode);
+            case HEALTH_CHECK -> health(canon, liveMode
+                    ? healthCheckBoardRepository.findCollectingByTeams(canon.keySet(), ISO_MILLIS.format(now.minus(LIVE_LOOKBACK)), page)
+                    : healthCheckBoardRepository.findByTeamIgnoreCaseOrderByCreatedAtDesc(historySquad, page), now, liveMode);
+            case BRAINSTORMING -> brainstorming(canon, liveMode
+                    ? brainstormingBoardRepository.findRecentByTeams(canon.keySet(), ISO_MILLIS.format(now.minus(BOARD_LOOKBACK)), page)
+                    : brainstormingBoardRepository.findByTeamIgnoreCaseOrderByCreatedAtDesc(historySquad, page), now, liveMode);
         };
     }
 
-    private List<Row> poker(Map<String, String> canon, String historySquad, Pageable page, Instant now, boolean liveMode) {
-        List<PokerRoom> rooms = liveMode
-                ? pokerRoomRepository.findOpenByTeams(canon.keySet(), ISO_MILLIS.format(now.minus(LIVE_LOOKBACK)), page)
-                : pokerRoomRepository.findByTeamIgnoreCaseOrderByCreatedAtDesc(historySquad, page).getContent();
+    private List<Row> poker(Map<String, String> canon, List<PokerRoom> rooms, Instant now, boolean liveMode) {
         if (rooms.isEmpty()) return new ArrayList<>();
         List<String> ids = rooms.stream().map(PokerRoom::getId).toList();
         Map<String, Counts> counts = new HashMap<>();
@@ -185,10 +246,7 @@ public class RitualSessionService {
         }
     }
 
-    private List<Row> retro(Map<String, String> canon, String historySquad, Pageable page, Instant now, boolean liveMode) {
-        List<RetroBoard> boards = liveMode
-                ? retroBoardRepository.findActiveBySquads(canon.keySet(), ServerTime.toLocal(now.minus(SessionStatusResolver.BOARD_ACTIVITY_WINDOW)), page)
-                : retroBoardRepository.findBySquadIdIgnoreCaseOrderByCreatedAtDesc(historySquad, page);
+    private List<Row> retro(Map<String, String> canon, List<RetroBoard> boards, Instant now, boolean liveMode) {
         if (boards.isEmpty()) return new ArrayList<>();
         List<String> ids = boards.stream().map(RetroBoard::getId).toList();
         Map<String, Integer> participants = countMap(retroParticipantRepository.countByBoard(ids));
@@ -241,10 +299,7 @@ public class RitualSessionService {
                 .anyMatch(c -> columnKey != null && columnKey.equals(c.getId()) && "action".equals(c.getTheme()));
     }
 
-    private List<Row> showcase(Map<String, String> canon, String historySquad, Pageable page, Instant now, boolean liveMode) {
-        List<ShowcaseSession> sessions = liveMode
-                ? showcaseSessionRepository.findOpenBySquads(canon.keySet(), ServerTime.toLocal(now.minus(LIVE_LOOKBACK)), page)
-                : showcaseSessionRepository.findLatestSessionsBySquad(historySquad, page);
+    private List<Row> showcase(Map<String, String> canon, List<ShowcaseSession> sessions, Instant now, boolean liveMode) {
         if (sessions.isEmpty()) return new ArrayList<>();
         List<String> ids = sessions.stream().map(ShowcaseSession::getId).toList();
         Map<String, Integer> members = countMap(showcaseMemberRepository.countBySession(ids));
@@ -290,10 +345,7 @@ public class RitualSessionService {
         return total == 0 ? null : total + (total == 1 ? " item" : " itens");
     }
 
-    private List<Row> health(Map<String, String> canon, String historySquad, Pageable page, Instant now, boolean liveMode) {
-        List<HealthCheckBoard> boards = liveMode
-                ? healthCheckBoardRepository.findCollectingByTeams(canon.keySet(), ISO_MILLIS.format(now.minus(LIVE_LOOKBACK)), page)
-                : healthCheckBoardRepository.findByTeamIgnoreCaseOrderByCreatedAtDesc(historySquad, page);
+    private List<Row> health(Map<String, String> canon, List<HealthCheckBoard> boards, Instant now, boolean liveMode) {
         if (boards.isEmpty()) return new ArrayList<>();
         List<String> ids = boards.stream().map(HealthCheckBoard::getId).toList();
         Map<String, Integer> respondents = countMap(healthCheckVoteRepository.countRespondentsByBoard(ids));
@@ -317,10 +369,7 @@ public class RitualSessionService {
         return out;
     }
 
-    private List<Row> brainstorming(Map<String, String> canon, String historySquad, Pageable page, Instant now, boolean liveMode) {
-        List<BrainstormingBoard> boards = liveMode
-                ? brainstormingBoardRepository.findRecentByTeams(canon.keySet(), ISO_MILLIS.format(now.minus(BOARD_LOOKBACK)), page)
-                : brainstormingBoardRepository.findByTeamIgnoreCaseOrderByCreatedAtDesc(historySquad, page);
+    private List<Row> brainstorming(Map<String, String> canon, List<BrainstormingBoard> boards, Instant now, boolean liveMode) {
         if (boards.isEmpty()) return new ArrayList<>();
         List<String> ids = boards.stream().map(BrainstormingBoard::getId).toList();
         Map<String, Counts> ideas = new HashMap<>();

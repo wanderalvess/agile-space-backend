@@ -34,4 +34,11 @@ public class UserQuickLink {
 
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
+
+    /** Quantas vezes a pessoa usou; quem conta é o servidor. */
+    @Column(name = "use_count", nullable = false)
+    private int useCount;
+
+    @Column(name = "last_used_at")
+    private LocalDateTime lastUsedAt;
 }

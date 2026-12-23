@@ -236,21 +236,7 @@ public class SquadController {
 
     /** "2026-12-01" ou "2026-12-01T03:00:00.000Z" viram o dia; o resto, nulo. */
     static java.time.LocalDate isoDay(String value) {
-        if (value == null || value.length() < 10) return null;
-        if (value.length() > 10) {
-            // Jira manda "2026-12-01T13:00:00.000-0300" ou "...Z": o dia é o de São Paulo, como na tela.
-            String iso = value.replaceFirst("([+-]\\d{2})(\\d{2})$", "$1:$2");
-            try {
-                return java.time.OffsetDateTime.parse(iso).atZoneSameInstant(ZONE).toLocalDate();
-            } catch (java.time.format.DateTimeParseException ignored) {
-                // sem fuso: vale o dia escrito
-            }
-        }
-        try {
-            return java.time.LocalDate.parse(value.substring(0, 10));
-        } catch (java.time.format.DateTimeParseException e) {
-            return null;
-        }
+        return com.agilespace.backend.service.SquadCalendarService.isoDay(value);
     }
 
     @PostMapping("/{squadId}/rollup")

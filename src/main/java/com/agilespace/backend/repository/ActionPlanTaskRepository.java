@@ -29,4 +29,9 @@ public interface ActionPlanTaskRepository extends JpaRepository<ActionPlanTask, 
 
         Long getDone();
     }
+
+    /** [ação, plano]: ações abertas e com responsável dos planos das squads (ids em MAIÚSCULAS) criados desde {@code since}. */
+    @Query("SELECT t, p FROM ActionPlanTask t, ActionPlan p WHERE p.id = t.boardId AND UPPER(p.squadId) IN :squads "
+            + "AND t.who IS NOT NULL AND t.who <> '' AND (t.status IS NULL OR LOWER(t.status) <> 'done') AND p.createdAt >= :since")
+    List<Object[]> findAbertasComResponsavel(@Param("squads") Collection<String> upperSquadIds, @Param("since") java.time.LocalDateTime since);
 }

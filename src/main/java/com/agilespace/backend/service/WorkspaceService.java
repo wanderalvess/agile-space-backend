@@ -13,6 +13,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import java.net.URI;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -33,6 +36,10 @@ public class WorkspaceService {
     static final int MAX_NOTE = 20_000;
     static final int MAX_SNIPPET = 200_000;
     static final int MAX_URL = 2048;
+    static final int MAX_STEPS = 30;
+    static final int MAX_STEP = 200;
+    static final int MAX_NOTE_TAGS = 8;
+    private static final ObjectMapper JSON = new ObjectMapper();
     static final Set<String> KANBAN_STATUS = Set.of("todo", "doing", "done");
     static final Set<String> KANBAN_PRIORITY = Set.of("baixa", "media", "alta", "critica");
     static final String DEFAULT_NOTE_COLOR = "bg-amber-50 border-amber-200/60 text-amber-900";
@@ -64,6 +71,10 @@ public class WorkspaceService {
         card.setPriority(oneOf(card.getPriority(), KANBAN_PRIORITY, "media", "Prioridade"));
         card.setTag(optionalText(card.getTag(), "A etiqueta", MAX_TAG));
         card.setOriginLink(normalizeOriginLink(card.getOriginLink()));
+        card.setSteps(steps(card.getSteps()));
+        // Data de conclusão e MEU-n não vêm da tela: quem escreve é o servidor (a partir do que já estava gravado).
+        card.setDoneAt(null);
+        card.setWorkKey(null);
 
         if (card.getId() == null || card.getId().isEmpty()) {
             requireCapacity(kanbanRepository.countByUserId(card.getUserId()));
@@ -76,9 +87,13 @@ public class WorkspaceService {
                 if (card.getOriginLink() == null) card.setOriginLink(old.getOriginLink());
                 if (card.getExportedAt() == null) card.setExportedAt(old.getExportedAt());
                 if (card.getTag() == null) card.setTag(old.getTag());
+                if (card.getSteps() == null) card.setSteps(old.getSteps());
+                card.setDoneAt(old.getDoneAt());
+                card.setWorkKey(old.getWorkKey());
             });
         }
         card.setUpdatedAt(LocalDateTime.now());
+        markDone(card);
         return kanbanRepository.save(card);
     }
 
@@ -97,7 +112,10 @@ public class WorkspaceService {
         if (changes.containsKey("priority")) card.setPriority(oneOf(asString(changes.get("priority")), KANBAN_PRIORITY, null, "Prioridade"));
         if (changes.containsKey("tag")) card.setTag(optionalText(asString(changes.get("tag")), "A etiqueta", MAX_TAG));
         if (changes.containsKey("dueDate")) card.setDueDate(parseDate(changes.get("dueDate")));
+        if (changes.containsKey("steps")) card.setSteps(steps(JSON.valueToTree(changes.get("steps"))));
+        if (changes.containsKey("workKey")) card.setWorkKey(workKey(asString(changes.get("workKey"))));
         card.setUpdatedAt(LocalDateTime.now());
+        markDone(card);
         return kanbanRepository.save(card);
     }
 
@@ -105,6 +123,12 @@ public class WorkspaceService {
     public void deleteKanbanCard(String id, String callerId) {
         requireOwner(kanbanRepository.findById(id).map(UserKanbanCard::getUserId), callerId);
         kanbanRepository.deleteById(id);
+    }
+
+    /** Entrar em Concluído grava a data; sair apaga. Editar uma tarefa já concluída não muda a data. */
+    private static void markDone(UserKanbanCard card) {
+        if (!"done".equals(card.getStatus())) card.setDoneAt(null);
+        else if (card.getDoneAt() == null) card.setDoneAt(LocalDateTime.now());
     }
 
     // --- Sticky Notes ---
@@ -117,11 +141,19 @@ public class WorkspaceService {
     public UserStickyNote saveStickyNote(UserStickyNote note) {
         note.setContent(note.getContent() == null ? "" : limit(note.getContent(), "A nota", MAX_NOTE));
         note.setColor(note.getColor() == null || note.getColor().isBlank() ? DEFAULT_NOTE_COLOR : limit(note.getColor(), "A cor", 255));
+        note.setTitle(blankToNull(optionalText(note.getTitle(), "O título", MAX_TITLE)));
+        note.setTags(tags(note.getTags()));
+        note.setReminderSentAt(null);
         if (note.getId() == null || note.getId().isEmpty()) {
             requireCapacity(noteRepository.countByUserId(note.getUserId()));
             note.setId(UUID.randomUUID().toString());
         } else {
-            requireOwner(noteRepository.findById(note.getId()).map(UserStickyNote::getUserId), note.getUserId());
+            Optional<UserStickyNote> existing = noteRepository.findById(note.getId());
+            requireOwner(existing.map(UserStickyNote::getUserId), note.getUserId());
+            // Lembrete já avisado não volta a avisar só porque a nota foi regravada com o mesmo horário.
+            existing.ifPresent(old -> {
+                if (java.util.Objects.equals(old.getReminderAt(), note.getReminderAt())) note.setReminderSentAt(old.getReminderSentAt());
+            });
         }
         note.setUpdatedAt(LocalDateTime.now());
         return noteRepository.save(note);
@@ -144,6 +176,13 @@ public class WorkspaceService {
         if (changes.containsKey("isPinned") || changes.containsKey("pinned")) {
             Object pinned = changes.containsKey("isPinned") ? changes.get("isPinned") : changes.get("pinned");
             note.setPinned(Boolean.TRUE.equals(pinned));
+        }
+        if (changes.containsKey("title")) note.setTitle(blankToNull(optionalText(asString(changes.get("title")), "O título", MAX_TITLE)));
+        if (changes.containsKey("tags")) note.setTags(tags(JSON.valueToTree(changes.get("tags"))));
+        if (changes.containsKey("archived")) note.setArchived(Boolean.TRUE.equals(changes.get("archived")));
+        if (changes.containsKey("reminderAt")) {
+            note.setReminderAt(parseDate(changes.get("reminderAt")));
+            note.setReminderSentAt(null);
         }
         note.setUpdatedAt(LocalDateTime.now());
         return noteRepository.save(note);
@@ -171,12 +210,26 @@ public class WorkspaceService {
             requireCapacity(linkRepository.countByUserId(link.getUserId()));
             link.setId(UUID.randomUUID().toString());
         } else {
-            requireOwner(linkRepository.findById(link.getId()).map(UserQuickLink::getUserId), link.getUserId());
+            Optional<UserQuickLink> existing = linkRepository.findById(link.getId());
+            requireOwner(existing.map(UserQuickLink::getUserId), link.getUserId());
+            link.setUseCount(existing.map(UserQuickLink::getUseCount).orElse(0));
+            link.setLastUsedAt(existing.map(UserQuickLink::getLastUsedAt).orElse(null));
         }
         if (link.getCreatedAt() == null) {
             link.setCreatedAt(LocalDateTime.now());
         }
         return linkRepository.save(link);
+    }
+
+    /** Conta um uso do atalho ("Mais usados" da Biblioteca). */
+    @Transactional
+    public void useQuickLink(String id, String callerId) {
+        UserQuickLink link = linkRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Atalho não encontrado"));
+        requireOwner(Optional.of(link.getUserId()), callerId);
+        link.setUseCount(link.getUseCount() + 1);
+        link.setLastUsedAt(LocalDateTime.now());
+        linkRepository.save(link);
     }
 
     @Transactional
@@ -200,12 +253,26 @@ public class WorkspaceService {
             requireCapacity(snippetRepository.countByUserId(snippet.getUserId()));
             snippet.setId(UUID.randomUUID().toString());
         } else {
-            requireOwner(snippetRepository.findById(snippet.getId()).map(UserSnippet::getUserId), snippet.getUserId());
+            Optional<UserSnippet> existing = snippetRepository.findById(snippet.getId());
+            requireOwner(existing.map(UserSnippet::getUserId), snippet.getUserId());
+            snippet.setUseCount(existing.map(UserSnippet::getUseCount).orElse(0));
+            snippet.setLastUsedAt(existing.map(UserSnippet::getLastUsedAt).orElse(null));
         }
         if (snippet.getCreatedAt() == null) {
             snippet.setCreatedAt(LocalDateTime.now());
         }
         return snippetRepository.save(snippet);
+    }
+
+    /** Conta uma cópia do snippet ("Mais usados" da Biblioteca). */
+    @Transactional
+    public void useSnippet(String id, String callerId) {
+        UserSnippet snippet = snippetRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Snippet não encontrado"));
+        requireOwner(Optional.of(snippet.getUserId()), callerId);
+        snippet.setUseCount(snippet.getUseCount() + 1);
+        snippet.setLastUsedAt(LocalDateTime.now());
+        snippetRepository.save(snippet);
     }
 
     @Transactional
@@ -222,6 +289,45 @@ public class WorkspaceService {
         if (existingOwner.isPresent() && (callerId == null || !callerId.equals(existingOwner.get()))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Item pertence a outro usuário");
         }
+    }
+
+    /** Guarda só o texto e o "feito" de cada passo; vazio vira nulo. */
+    static JsonNode steps(JsonNode raw) {
+        if (raw == null || raw.isNull() || raw.isMissingNode()) return null;
+        if (!raw.isArray()) throw invalid("Passos inválidos.");
+        ArrayNode out = JSON.createArrayNode();
+        for (JsonNode n : raw) {
+            String text = n.path("texto").asText("").trim();
+            if (text.isEmpty()) continue;
+            out.addObject().put("texto", limit(text, "O passo", MAX_STEP)).put("feito", n.path("feito").asBoolean(false));
+        }
+        if (out.size() > MAX_STEPS) throw invalid("Uma tarefa pode ter até " + MAX_STEPS + " passos.");
+        return out.isEmpty() ? null : out;
+    }
+
+    static JsonNode tags(JsonNode raw) {
+        if (raw == null || raw.isNull() || raw.isMissingNode()) return null;
+        if (!raw.isArray()) throw invalid("Etiquetas inválidas.");
+        Set<String> seen = new java.util.HashSet<>();
+        ArrayNode out = JSON.createArrayNode();
+        for (JsonNode n : raw) {
+            String tag = n.asText("").trim();
+            if (tag.isEmpty() || !seen.add(tag.toLowerCase())) continue;
+            out.add(limit(tag, "A etiqueta", MAX_TAG));
+        }
+        if (out.size() > MAX_NOTE_TAGS) throw invalid("Uma nota pode ter até " + MAX_NOTE_TAGS + " etiquetas.");
+        return out.isEmpty() ? null : out;
+    }
+
+    private static String workKey(String value) {
+        if (value == null || value.isBlank()) return null;
+        String key = value.trim().toUpperCase();
+        if (!key.matches("MEU-\\d{1,9}")) throw invalid("Número de trabalho inválido.");
+        return key;
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     private static void requireCapacity(long current) {

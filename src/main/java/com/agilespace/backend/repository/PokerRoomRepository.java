@@ -35,4 +35,9 @@ public interface PokerRoomRepository extends JpaRepository<PokerRoom, String> {
     @Query("SELECT r FROM PokerRoom r WHERE UPPER(r.team) IN :teams AND (r.sessionEndedAt IS NULL OR r.sessionEndedAt = '') "
             + "AND (r.createdAt >= :since OR r.sessionStartedAt >= :since) ORDER BY r.createdAt DESC")
     List<PokerRoom> findOpenByTeams(@Param("teams") Collection<String> upperTeams, @Param("since") String sinceIso, Pageable pageable);
+
+    /** Meu espaço › Histórico: as que a pessoa criou ou de que participou, mais recentes primeiro. */
+    @org.springframework.data.jpa.repository.Query("SELECT b FROM PokerRoom b WHERE b.creatorId = :userId "
+            + "OR b.id IN (SELECT p.roomId FROM PokerParticipant p WHERE p.id = :userId) ORDER BY b.createdAt DESC")
+    java.util.List<PokerRoom> findMinhas(@org.springframework.data.repository.query.Param("userId") String userId, org.springframework.data.domain.Pageable pageable);
 }

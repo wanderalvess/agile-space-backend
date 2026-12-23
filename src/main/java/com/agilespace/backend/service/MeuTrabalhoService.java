@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.regex.Pattern;
 
 /**
@@ -70,10 +71,16 @@ public class MeuTrabalhoService {
      * {@code manual} = tarefa feita fora do Jira (chave MEU-n), com horas e data escritas pela própria pessoa.
      * {@code principal}/{@code principalTitulo}: a issue mãe, quando é subtarefa (as horas vão na sub, a planilha e a
      * conversa usam a principal). {@code herdadaDe}: a stack ou a observação veio da anotação da principal, porque a
-     * subtarefa não tem a sua; nulo quando tudo é da própria linha.
+     * subtarefa não tem a sua; nulo quando tudo é da própria linha. {@code dias}: horas em cada dia (aaaa-mm-dd), para o
+     * gráfico e a visão por dia.
      */
     public record Item(String chave, String titulo, String tipo, double horas, String ultimoDia, String stack, String observacao, boolean manual,
-                       String principal, String principalTitulo, String herdadaDe) {
+                       String principal, String principalTitulo, String herdadaDe, Map<String, Double> dias) {
+        public Item(String chave, String titulo, String tipo, double horas, String ultimoDia, String stack, String observacao, boolean manual,
+                    String principal, String principalTitulo, String herdadaDe) {
+            this(chave, titulo, tipo, horas, ultimoDia, stack, observacao, manual, principal, principalTitulo, herdadaDe, Map.of());
+        }
+
         public Item(String chave, String titulo, String tipo, double horas, String ultimoDia, String stack, String observacao, boolean manual) {
             this(chave, titulo, tipo, horas, ultimoDia, stack, observacao, manual, null, null, null);
         }
@@ -93,13 +100,13 @@ public class MeuTrabalhoService {
     public record Nota(String chave, String stack, String observacao) {}
 
     /** Uma issue com as horas da pessoa no período, antes de juntar com as anotações. */
-    record Trabalho(String chave, String titulo, String tipo, long segundos, LocalDate ultimoDia, String principal, String principalTitulo) {
+    record Trabalho(String chave, String titulo, String tipo, long segundos, LocalDate ultimoDia, String principal, String principalTitulo, Map<LocalDate, Long> porDia) {
         Trabalho(String chave, String titulo, String tipo, long segundos, LocalDate ultimoDia) {
-            this(chave, titulo, tipo, segundos, ultimoDia, null, null);
+            this(chave, titulo, tipo, segundos, ultimoDia, null, null, Map.of(ultimoDia, segundos));
         }
 
         Trabalho comPrincipal(String chave, String titulo) {
-            return chave == null || chave.isBlank() ? this : new Trabalho(this.chave, this.titulo, tipo, segundos, ultimoDia, chave, titulo);
+            return chave == null || chave.isBlank() ? this : new Trabalho(this.chave, this.titulo, tipo, segundos, ultimoDia, chave, titulo, porDia);
         }
     }
 
@@ -167,7 +174,8 @@ public class MeuTrabalhoService {
 
     static Item item(MeuTrabalhoManual m) {
         return new Item(m.chave(), m.getTitulo(), TIPO_MANUAL, m.getHoras() == null ? 0 : m.getHoras().doubleValue(), m.getData().toString(),
-                m.getStack() == null ? "" : m.getStack(), m.getObservacao() == null ? "" : m.getObservacao(), true);
+                m.getStack() == null ? "" : m.getStack(), m.getObservacao() == null ? "" : m.getObservacao(), true,
+                null, null, null, Map.of(m.getData().toString(), m.getHoras() == null ? 0 : m.getHoras().doubleValue()));
     }
 
     /** Soma os lançamentos da própria pessoa dentro do período; ignora os de outros autores e os fora das datas. */
@@ -175,14 +183,17 @@ public class MeuTrabalhoService {
                          Set<String> minhas, LocalDate de, LocalDate ate) {
         long seg = 0;
         LocalDate ultimo = null;
+        Map<LocalDate, Long> porDia = new TreeMap<>();
         for (JsonNode wl : logs) {
             if (!ehMeu(wl.path("author"), minhas)) continue;
             LocalDate dia = SquadHoursService.startedDay(wl.path("started").asText(""), ZONE);
             if (dia == null || dia.isBefore(de) || dia.isAfter(ate)) continue;
-            seg += Math.max(0, wl.path("timeSpentSeconds").asLong(0));
+            long s = Math.max(0, wl.path("timeSpentSeconds").asLong(0));
+            seg += s;
+            porDia.merge(dia, s, Long::sum);
             if (ultimo == null || dia.isAfter(ultimo)) ultimo = dia;
         }
-        if (ultimo != null) acc.put(chave, new Trabalho(chave, titulo, tipo, seg, ultimo));
+        if (ultimo != null) acc.put(chave, new Trabalho(chave, titulo, tipo, seg, ultimo, null, null, porDia));
     }
 
     static boolean ehMeu(JsonNode autor, Set<String> minhas) {
@@ -215,8 +226,10 @@ public class MeuTrabalhoService {
             boolean herdou = false;
             if (stack.isEmpty() && p != null && !texto(p.getStack()).isEmpty()) { stack = texto(p.getStack()); herdou = true; }
             if (obs.isEmpty() && p != null && !texto(p.getObservacao()).isEmpty()) { obs = texto(p.getObservacao()); herdou = true; }
+            Map<String, Double> dias = new LinkedHashMap<>();
+            t.porDia().forEach((d, s) -> dias.put(d.toString(), Math.round(s / 36.0) / 100.0));
             itens.add(new Item(t.chave(), t.titulo(), t.tipo().isBlank() ? "Sem tipo" : t.tipo(), h, t.ultimoDia().toString(), stack, obs, false,
-                    t.principal(), t.principal() == null ? null : t.principalTitulo(), herdou ? t.principal() : null));
+                    t.principal(), t.principal() == null ? null : t.principalTitulo(), herdou ? t.principal() : null, dias));
         }
         itens.sort(Comparator.comparing(Item::ultimoDia).reversed().thenComparing(Item::chave));
         return new Resultado(de.toString(), ate.toString(), Math.round(total / 360.0) / 10.0, truncado, jiraUrl, itens);
