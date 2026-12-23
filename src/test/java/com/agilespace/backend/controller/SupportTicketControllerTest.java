@@ -127,19 +127,19 @@ public class SupportTicketControllerTest {
 
     @Test
     public void testAddReplyMarksAdminFlagFromJwtRoleNotFromBody() {
-        when(supportTicketService.addReply(eq(ticketId), anyString(), anyString(), anyBoolean(), anyString()))
+        when(supportTicketService.addReply(eq(ticketId), anyString(), anyString(), anyBoolean(), anyString(), any()))
                 .thenReturn(SupportTicketReply.builder().ticketId(ticketId).build());
 
         controller.addReply(requestAs("u1", "joao@empresa.com.br", "MEMBER"), ticketId,
                 Map.of("message", "oi", "isAdmin", "true"));
 
         // isAdmin vem do papel no JWT; o corpo da requisicao nao pode elevar privilegio.
-        verify(supportTicketService).addReply(ticketId, "u1", "joao@empresa.com.br", false, "oi");
+        verify(supportTicketService).addReply(ticketId, "u1", "joao@empresa.com.br", false, "oi", null);
     }
 
     @Test
     public void testAddReplyFromAdminIsFlaggedAsAdmin() {
-        when(supportTicketService.addReply(eq(ticketId), anyString(), anyString(), anyBoolean(), anyString()))
+        when(supportTicketService.addReply(eq(ticketId), anyString(), anyString(), anyBoolean(), anyString(), any()))
                 .thenReturn(SupportTicketReply.builder().ticketId(ticketId).build());
 
         ResponseEntity<SupportTicketReply> response = controller.addReply(
@@ -148,12 +148,12 @@ public class SupportTicketControllerTest {
 
         assertEquals(HttpStatus.CREATED, response.getStatusCode());
         // nome do corpo é ignorado; sem cadastro, cai no e-mail do token
-        verify(supportTicketService).addReply(ticketId, "admin1", "admin@empresa.com.br", true, "Resolvido");
+        verify(supportTicketService).addReply(ticketId, "admin1", "admin@empresa.com.br", true, "Resolvido", null);
     }
 
     @Test
     public void testAddReplyUnknownTicketReturnsNotFound() {
-        when(supportTicketService.addReply(any(), anyString(), anyString(), anyBoolean(), any()))
+        when(supportTicketService.addReply(any(), anyString(), anyString(), anyBoolean(), any(), any()))
                 .thenThrow(new IllegalArgumentException("not found"));
 
         ResponseEntity<SupportTicketReply> response = controller.addReply(
@@ -255,7 +255,7 @@ public class SupportTicketControllerTest {
 
     @Test
     public void testAddReplyOnClosedTicketPropagatesConflict() {
-        when(supportTicketService.addReply(eq(ticketId), anyString(), anyString(), anyBoolean(), anyString()))
+        when(supportTicketService.addReply(eq(ticketId), anyString(), anyString(), anyBoolean(), anyString(), any()))
                 .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT, "fechado"));
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> controller.addReply(

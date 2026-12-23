@@ -9,6 +9,8 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "support_tickets")
+// Só as colunas alteradas vão no UPDATE: "marcar como lido" ao mesmo tempo que o time muda o status não desfaz o status.
+@org.hibernate.annotations.DynamicUpdate
 @Getter
 @Setter
 @NoArgsConstructor
@@ -61,6 +63,10 @@ public class SupportTicket {
     /** Respostas do time ainda não lidas pelo solicitante (calculado na listagem "mine"; não persiste). */
     @Transient
     private int unreadReplies;
+
+    /** A última mensagem é de quem abriu e o time ainda não respondeu (calculado na lista do admin; não persiste). */
+    @Transient
+    private boolean awaitingTeam;
 
     /** Protocolo gravado ou, em chamado antigo, um derivado estável do id (nunca gravado). */
     public String getProtocol() {

@@ -73,10 +73,17 @@ public class SupportTicketService {
 
     @Transactional(readOnly = true)
     public List<SupportTicket> listAllTickets(String statusFilter) {
-        if (statusFilter == null || statusFilter.isBlank()) {
-            return ticketRepository.findAllByOrderByCreatedAtDesc();
+        List<SupportTicket> tickets = statusFilter == null || statusFilter.isBlank()
+                ? ticketRepository.findAllByOrderByCreatedAtDesc()
+                : ticketRepository.findByStatusOrderByCreatedAtDesc(statusFilter);
+        if (tickets == null || tickets.isEmpty()) {
+            return tickets;
         }
-        return ticketRepository.findByStatusOrderByCreatedAtDesc(statusFilter);
+        // Responder tira o chamado de "Aberto"; sem esta marca, a réplica de quem abriu passaria despercebida.
+        List<UUID> awaiting = replyRepository.findTicketIdsAwaitingTeam();
+        Set<UUID> waiting = awaiting == null ? Set.of() : new java.util.HashSet<>(awaiting);
+        tickets.forEach(t -> t.setAwaitingTeam(!"CLOSED".equals(t.getStatus()) && waiting.contains(t.getId())));
+        return tickets;
     }
 
     static final int MAX_SUBJECT = 200;
@@ -105,6 +112,14 @@ public class SupportTicketService {
         String clean = type.trim().toLowerCase(Locale.ROOT);
         if (!TYPES.contains(clean)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Tipo inválido: use support, bug, suggestion ou feedback.");
+        }
+        return clean;
+    }
+
+    private static String normalizeStatus(String status) {
+        String clean = status == null ? "" : status.trim().toUpperCase(Locale.ROOT);
+        if (!STATUSES.contains(clean)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Status inválido: use OPEN, IN_PROGRESS ou CLOSED.");
         }
         return clean;
     }
@@ -140,11 +155,7 @@ public class SupportTicketService {
     public SupportTicket updateStatus(UUID ticketId, String newStatus) {
         SupportTicket ticket = ticketRepository.findById(ticketId)
                 .orElseThrow(() -> new IllegalArgumentException("Support ticket not found with id: " + ticketId));
-        if (newStatus == null || !STATUSES.contains(newStatus.trim().toUpperCase())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Status inválido: use OPEN, IN_PROGRESS ou CLOSED.");
-        }
-
-        ticket.setStatus(newStatus.trim().toUpperCase());
+        ticket.setStatus(normalizeStatus(newStatus));
         ticket.setUpdatedAt(LocalDateTime.now());
         return ticketRepository.save(ticket);
     }
@@ -186,9 +197,20 @@ public class SupportTicketService {
         return saved;
     }
 
+    /**
+     * Resposta no chamado. Quando é o time que responde, o status acompanha na mesma transação: o que o administrador
+     * escolheu ({@code newStatus}) ou, sem escolha, Aberto passa a Em andamento. Resolvido continua Resolvido (a resposta
+     * não reabre) e a réplica de quem abriu nunca mexe no status.
+     *
+     * <p>Administrador que escreve no próprio chamado pela tela de Suporte (sem {@code newStatus}) fala como solicitante,
+     * não como o time: senão o chamado dele sairia de Aberto sem ninguém ter atendido.
+     */
     @Transactional
-    public SupportTicketReply addReply(UUID ticketId, String authorId, String authorName, boolean isAdmin, String message) {
-        SupportTicket ticket = requireTicketAccess(ticketId, authorId, isAdmin);
+    public SupportTicketReply addReply(UUID ticketId, String authorId, String authorName, boolean callerIsAdmin, String message,
+                                       String newStatus) {
+        SupportTicket ticket = requireTicketAccess(ticketId, authorId, callerIsAdmin);
+        String chosen = !callerIsAdmin || newStatus == null || newStatus.isBlank() ? null : normalizeStatus(newStatus);
+        boolean isAdmin = callerIsAdmin && (chosen != null || !java.util.Objects.equals(authorId, ticket.getRequesterId()));
         if (!isAdmin && "CLOSED".equals(ticket.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Este chamado está fechado. Reabra o chamado para enviar uma nova mensagem.");
@@ -206,8 +228,14 @@ public class SupportTicketService {
                 .build();
         SupportTicketReply saved = replyRepository.save(reply);
 
+        if (chosen != null) {
+            ticket.setStatus(chosen);
+        } else if (isAdmin && "OPEN".equals(ticket.getStatus())) {
+            ticket.setStatus("IN_PROGRESS");
+        }
         ticket.setUpdatedAt(LocalDateTime.now());
         ticketRepository.save(ticket);
+        saved.setTicketStatus(ticket.getStatus());
 
         if (isAdmin) {
             notificationTriggers.supportTicketReplied(ticketId, ticket.getProtocol(), ticket.getSubject(),

@@ -139,7 +139,7 @@ public class SupportTicketController {
         String message = body.get("message");
 
         try {
-            SupportTicketReply reply = supportTicketService.addReply(id, authorId, authorName, callerIsAdmin, message);
+            SupportTicketReply reply = supportTicketService.addReply(id, authorId, authorName, callerIsAdmin, message, body.get("status"));
             return ResponseEntity.status(HttpStatus.CREATED).body(reply);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.notFound().build();

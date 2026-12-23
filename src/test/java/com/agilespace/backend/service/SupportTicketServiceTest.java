@@ -120,14 +120,84 @@ public class SupportTicketServiceTest {
 
         SupportTicket open = ticket("OPEN");
         when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(open));
-        service.addReply(ticketId, "admin1", "Suporte", true, "Estamos vendo");
+        service.addReply(ticketId, "admin1", "Suporte", true, "Estamos vendo", null);
         service.updateStatus(ticketId, "CLOSED");
         verifyNoMoreInteractions(supportChatService);
 
         service.reopenTicket(ticketId, "u1");
         verify(supportChatService).notifyTeam(SupportChatService.Event.REOPENED, open);
-        service.addReply(ticketId, "u1", "Joao", false, "Segue o print");
+        service.addReply(ticketId, "u1", "Joao", false, "Segue o print", null);
         verify(supportChatService).notifyTeam(SupportChatService.Event.REQUESTER_REPLIED, open);
+    }
+
+    // ---------- status ao responder ----------
+
+    @Test
+    public void testTeamReplyMovesOpenTicketToInProgress() {
+        SupportTicket t = ticket("OPEN");
+        when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(t));
+
+        SupportTicketReply reply = service.addReply(ticketId, "admin1", "Suporte", true, "Estamos vendo", null);
+
+        assertEquals("IN_PROGRESS", t.getStatus());
+        assertEquals("IN_PROGRESS", reply.getTicketStatus());
+    }
+
+    @Test
+    public void testTeamReplyKeepsInProgressAndClosed() {
+        for (String status : List.of("IN_PROGRESS", "CLOSED")) {
+            SupportTicket t = ticket(status);
+            when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(t));
+            service.addReply(ticketId, "admin1", "Suporte", true, "Mais um detalhe", null);
+            assertEquals(status, t.getStatus());
+        }
+    }
+
+    @Test
+    public void testTeamReplyUsesTheStatusTheAdminChose() {
+        for (String status : List.of("OPEN", "CLOSED")) {
+            SupportTicket t = ticket("OPEN");
+            when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(t));
+            service.addReply(ticketId, "admin1", "Suporte", true, "Resposta", status);
+            assertEquals(status, t.getStatus());
+        }
+        when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket("OPEN")));
+        clearInvocations(replyRepository);
+        assertThrows(ResponseStatusException.class, () -> service.addReply(ticketId, "admin1", "Suporte", true, "x", "QUALQUER"));
+        verify(replyRepository, never()).save(any());
+    }
+
+    @Test
+    public void testRequesterReplyNeverChangesStatusEvenIfTheBodyAsks() {
+        SupportTicket t = ticket("IN_PROGRESS");
+        when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(t));
+        service.addReply(ticketId, "u1", "Joao", false, "Segue o print", "CLOSED");
+        assertEquals("IN_PROGRESS", t.getStatus());
+    }
+
+    @Test
+    public void testAdminReplyingOwnTicketFromSupportSpeaksAsRequester() {
+        SupportTicket t = ticket("OPEN");
+        when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(t));
+
+        assertFalse(service.addReply(ticketId, "u1", "Joao", true, "Mais um print", null).isAdmin());
+        assertEquals("OPEN", t.getStatus());
+        verify(supportChatService).notifyTeam(SupportChatService.Event.REQUESTER_REPLIED, t);
+
+        // Pela gaveta do admin o status vai junto: aí é o time respondendo.
+        assertTrue(service.addReply(ticketId, "u1", "Joao", true, "Resolvido", "CLOSED").isAdmin());
+        assertEquals("CLOSED", t.getStatus());
+    }
+
+    @Test
+    public void testListAllMarksTicketsWaitingForTheTeam() {
+        SupportTicket andamento = ticket("IN_PROGRESS");
+        when(ticketRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(andamento));
+        when(replyRepository.findTicketIdsAwaitingTeam()).thenReturn(List.of(ticketId));
+        assertTrue(service.listAllTickets(null).get(0).isAwaitingTeam());
+
+        andamento.setStatus("CLOSED");
+        assertFalse(service.listAllTickets(null).get(0).isAwaitingTeam());
     }
 
     // ---------- updateStatus ----------
@@ -156,7 +226,7 @@ public class SupportTicketServiceTest {
     public void testAddReplyPersistsReplyAndTouchesTicket() {
         when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket("OPEN")));
 
-        SupportTicketReply reply = service.addReply(ticketId, "admin1", "Suporte", true, "Estamos verificando");
+        SupportTicketReply reply = service.addReply(ticketId, "admin1", "Suporte", true, "Estamos verificando", null);
 
         assertEquals(ticketId, reply.getTicketId());
         assertEquals("admin1", reply.getAuthorId());
@@ -169,7 +239,7 @@ public class SupportTicketServiceTest {
     public void testAddReplyFromRequesterIsNotFlaggedAsAdmin() {
         when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket("OPEN")));
 
-        SupportTicketReply reply = service.addReply(ticketId, "u1", "Joao", false, "Segue o print");
+        SupportTicketReply reply = service.addReply(ticketId, "u1", "Joao", false, "Segue o print", null);
 
         assertFalse(reply.isAdmin());
     }
@@ -179,7 +249,7 @@ public class SupportTicketServiceTest {
         when(ticketRepository.findById(ticketId)).thenReturn(Optional.empty());
 
         assertThrows(IllegalArgumentException.class,
-                () -> service.addReply(ticketId, "u1", "Joao", false, "msg"));
+                () -> service.addReply(ticketId, "u1", "Joao", false, "msg", null));
 
         verify(replyRepository, never()).save(any());
         verify(ticketRepository, never()).save(any());
@@ -225,7 +295,7 @@ public class SupportTicketServiceTest {
         when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket("OPEN")));
 
         assertThrows(IllegalArgumentException.class,
-                () -> service.addReply(ticketId, "intruso", "Intruso", false, "quero ver"));
+                () -> service.addReply(ticketId, "intruso", "Intruso", false, "quero ver", null));
 
         verify(replyRepository, never()).save(any());
         verify(ticketRepository, never()).save(any());
@@ -356,7 +426,7 @@ public class SupportTicketServiceTest {
         when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket("CLOSED")));
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> service.addReply(ticketId, "u1", "Joao", false, "ainda com erro"));
+                () -> service.addReply(ticketId, "u1", "Joao", false, "ainda com erro", null));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
         assertTrue(ex.getReason().contains("Reabra"));
@@ -367,7 +437,7 @@ public class SupportTicketServiceTest {
     public void testAdminCanStillReplyOnClosedTicket() {
         when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket("CLOSED")));
 
-        assertTrue(service.addReply(ticketId, "admin1", "Suporte", true, "Fechamos por inatividade").isAdmin());
+        assertTrue(service.addReply(ticketId, "admin1", "Suporte", true, "Fechamos por inatividade", null).isAdmin());
     }
 
     // ---------- notificação ao solicitante ----------
@@ -378,7 +448,7 @@ public class SupportTicketServiceTest {
         t.setProtocol("SUP-0042");
         when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(t));
 
-        service.addReply(ticketId, "admin1", "Suporte", true, "Já corrigimos");
+        service.addReply(ticketId, "admin1", "Suporte", true, "Já corrigimos", null);
 
         verify(notificationTriggers).supportTicketReplied(eq(ticketId), eq("SUP-0042"), eq("Erro no Poker"), eq("u1"),
                 anyString(), eq("admin1"));
@@ -388,7 +458,7 @@ public class SupportTicketServiceTest {
     public void testRequesterReplyDoesNotNotify() {
         when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket("OPEN")));
 
-        service.addReply(ticketId, "u1", "Joao", false, "obrigado");
+        service.addReply(ticketId, "u1", "Joao", false, "obrigado", null);
 
         verifyNoInteractions(notificationTriggers);
     }

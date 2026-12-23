@@ -25,6 +25,7 @@ public class SquadSubtaskTemplateService {
 
     public static final Set<String> ROLES = Set.of("DEV", "QA", "NONE");
     private static final int MAX_TEMPLATES = 30;
+    private static final int MAX_TYPE = 100;
 
     private final SquadSubtaskTemplateRepository repository;
     private final SquadRepository squadRepository;
@@ -46,6 +47,9 @@ public class SquadSubtaskTemplateService {
         if (items.size() > MAX_TEMPLATES) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "No máximo " + MAX_TEMPLATES + " sub-tarefas por squad.");
         }
+        // O id que chega da tela só vale se já é desta squad: com o id de outra, o saveAll tomaria a linha dela.
+        Set<String> own = new HashSet<>();
+        for (SquadSubtaskTemplate t : repository.findBySquadIdIgnoreCaseOrderByPositionAsc(squadId)) own.add(t.getId());
         List<SquadSubtaskTemplate> toSave = new ArrayList<>();
         int position = 0;
         for (SquadSubtaskTemplate in : items) {
@@ -61,10 +65,15 @@ public class SquadSubtaskTemplateService {
             if (!ROLES.contains(role)) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Papel inválido: use DEV, QA ou NONE.");
             }
+            String parentType = trimToNull(in.getParentIssueType());
+            if (type.length() > MAX_TYPE || (parentType != null && parentType.length() > MAX_TYPE)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Nome de tipo do Jira muito longo (máximo " + MAX_TYPE + " caracteres).");
+            }
+            String id = trimToNull(in.getId());
             toSave.add(SquadSubtaskTemplate.builder()
-                    .id(trimToNull(in.getId()) != null ? in.getId().trim() : UUID.randomUUID().toString())
+                    .id(id != null && own.remove(id) ? id : UUID.randomUUID().toString())
                     .squadId(squadId)
-                    .parentIssueType(trimToNull(in.getParentIssueType()))
+                    .parentIssueType(parentType)
                     .jiraIssueTypeName(type)
                     .role(role)
                     .titleTemplate(title)

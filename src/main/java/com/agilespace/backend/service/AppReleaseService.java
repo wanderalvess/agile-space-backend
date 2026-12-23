@@ -296,6 +296,9 @@ public class AppReleaseService {
         AppRelease existing = repository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Versão não encontrada."));
 
+        if (dto.getTag() != null && dto.getTag().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A versão precisa de uma tag.");
+        }
         if (dto.getTag() != null && !dto.getTag().trim().equals(existing.getTag())) {
             if (repository.existsByTag(dto.getTag().trim())) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "Já existe uma versão cadastrada com a tag " + dto.getTag().trim());

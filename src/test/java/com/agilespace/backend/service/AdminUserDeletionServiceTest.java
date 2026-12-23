@@ -54,7 +54,7 @@ class AdminUserDeletionServiceTest {
         assertFalse(r.removidos().containsKey("user_snippets"), "só lista o que tinha linha");
         var ordem = inOrder(jdbc);
         ordem.verify(jdbc).update(startsWith("DELETE FROM link_requests WHERE requester_user_id"), eq("u1"));
-        ordem.verify(jdbc).update(eq("DELETE FROM users WHERE id = ? AND active = false"), eq("u1"));
+        ordem.verify(jdbc).update(eq("DELETE FROM users WHERE id = ? AND is_active = false"), eq("u1"));
         // histórico coletivo fica
         verify(jdbc, never()).update(contains("retro_card_votes"), any(Object[].class));
         verify(jdbc, never()).update(contains("user_worklogs"), anyString());

@@ -89,9 +89,22 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         return false;
     }
 
+    /**
+     * Letra ou número escritos como %XX (ex.: "/api/%61dmin"). O Spring decodifica antes de rotear, então a rota era
+     * encontrada, mas as comparações deste filtro (feitas no texto cru) não a reconheciam: dava para chegar em
+     * /api/admin/** sem ser administrador e até sem login. Navegador nenhum codifica letra ou número.
+     */
+    private static final java.util.regex.Pattern ENCODED_ALNUM =
+            java.util.regex.Pattern.compile("%(?:3[0-9]|[46][1-9a-f]|[57][0-9a])", java.util.regex.Pattern.CASE_INSENSITIVE);
+
     static boolean hasPathTricks(String uri) {
         if (uri == null) {
             return false;
+        }
+        // ";x=1" (parâmetro de caminho) é descartado pelo Spring ao rotear: "/api;x/admin" chega em /api/admin. O portal
+        // não usa; um ";" dentro de um valor vem codificado (%3B) e continua aceito.
+        if (uri.indexOf(';') >= 0 || uri.startsWith("//") || ENCODED_ALNUM.matcher(uri).find()) {
+            return true;
         }
         String lower = uri.toLowerCase();
         return lower.contains("/../") || lower.contains("/./") || lower.endsWith("/..") || lower.endsWith("/.")

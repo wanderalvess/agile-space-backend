@@ -56,6 +56,13 @@ public class SquadTeamController {
         return ResponseEntity.status(HttpStatus.CREATED).body(teamService.addMember(squadId, caller(request), body));
     }
 
+    /** A própria pessoa troca entre Desenvolvedor(a) e Analista de QA, sem pedido. Vale só para quem chama (id do token). */
+    @PatchMapping("/meu-papel")
+    public ResponseEntity<SquadTeamService.RoleDefView> changeOwnRole(
+            @PathVariable String squadId, @RequestBody RoleRequest body, HttpServletRequest request) {
+        return ResponseEntity.ok(teamService.changeOwnRole(squadId, caller(request), body.roleName()));
+    }
+
     @PatchMapping("/members/{jiraAccountId}")
     public ResponseEntity<SquadMember> changeRole(
             @PathVariable String squadId, @PathVariable String jiraAccountId,

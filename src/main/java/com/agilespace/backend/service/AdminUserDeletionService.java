@@ -38,6 +38,10 @@ public class AdminUserDeletionService {
             new String[]{"user_quick_links", "user_id"},
             new String[]{"user_snippets", "user_id"},
             new String[]{"user_sticky_notes", "user_id"},
+            new String[]{"user_focus_sessions", "user_id"},
+            new String[]{"meu_trabalho_manual", "user_id"},
+            new String[]{"meu_trabalho_nota", "user_id"},
+            new String[]{"personal_alert", "user_id"},
             new String[]{"user_ui_preferences", "user_id"},
             new String[]{"user_acompanhamento_pref", "user_id"},
             new String[]{"user_acompanhamento_setting", "user_id"},
@@ -72,7 +76,7 @@ public class AdminUserDeletionService {
         }
         int livres = jdbc.update("UPDATE squad_members SET claimed_by_uid = NULL WHERE claimed_by_uid = ?", alvoId);
         if (livres > 0) removidos.put("squad_members (reivindicação desfeita)", livres);
-        int apagou = jdbc.update("DELETE FROM users WHERE id = ? AND active = false", alvoId);
+        int apagou = jdbc.update("DELETE FROM users WHERE id = ? AND is_active = false", alvoId);
         if (apagou != 1) {
             // Alguém reativou a conta entre a leitura e agora: desfaz tudo.
             throw new ResponseStatusException(HttpStatus.CONFLICT, "A conta foi reativada: nada foi apagado.");

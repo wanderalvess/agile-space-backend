@@ -62,6 +62,32 @@ class SquadSubtaskTemplateServiceTest {
     }
 
     @Test
+    void idDeOutraSquadOuRepetidoViraIdNovo() {
+        SquadSubtaskTemplate minha = in("Codificação", "DEV", "{pai}");
+        minha.setId("meu");
+        when(repository.findBySquadIdIgnoreCaseOrderByPositionAsc("DDWMISSI")).thenReturn(List.of(minha));
+        when(repository.saveAll(anyList())).thenAnswer(inv -> inv.getArgument(0));
+        SquadSubtaskTemplate alheia = in("Code Review", "DEV", "{pai}");
+        alheia.setId("de-outra-squad");
+        SquadSubtaskTemplate copia = in("Teste", "QA", "{pai}");
+        copia.setId("meu");
+
+        List<SquadSubtaskTemplate> saved = service.replaceAll("DDWMISSI", List.of(minha, alheia, copia));
+
+        assertEquals("meu", saved.get(0).getId(), "o id da própria squad é mantido");
+        assertNotEquals("de-outra-squad", saved.get(1).getId(), "nunca toma a linha de outra squad");
+        assertNotEquals("meu", saved.get(2).getId());
+    }
+
+    @Test
+    void recusaNomeDeTipoLongoDemais() {
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.replaceAll("DDWMISSI", List.of(in("x".repeat(101), "DEV", "{pai}"))));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(repository, never()).deleteBySquadIdIgnoreCase(any());
+    }
+
+    @Test
     void recusaSubSemNomeDoTipoNoJira() {
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> service.replaceAll("DDWMISSI", List.of(in("  ", "DEV", "{pai}"))));
