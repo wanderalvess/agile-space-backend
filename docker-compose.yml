@@ -125,7 +125,6 @@ services:
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8002/api}
         NEXT_PUBLIC_SPRING_API_URL: ${NEXT_PUBLIC_SPRING_API_URL:-http://localhost:8002/api}
-        NEXT_PUBLIC_GEMINI_API_KEY: ${NEXT_PUBLIC_GEMINI_API_KEY:-}
         NEXT_PUBLIC_GOOGLE_CLIENT_ID: ${NEXT_PUBLIC_GOOGLE_CLIENT_ID:-}
         # Pré-baixa o modelo de embedding (~470MB) na imagem: a busca semântica funciona sem depender de saída
         # para huggingface.co no runtime. 0 desliga (a imagem fica menor e o modelo baixa na 1a chamada).
@@ -139,6 +138,9 @@ services:
       # OTel do frontend roda no servidor Node (instrumentation.ts), não no bundle do browser —
       # ao contrário de NEXT_PUBLIC_*, isso é runtime normal, não precisa ser build arg.
       OTEL_SERVICE_NAME: agile-space-frontend
+      # Chave do Gemini só no servidor: NEXT_PUBLIC_* iria para o JavaScript do navegador.
+      # O nome antigo ainda é lido aqui para não quebrar quem já o tem no .env.
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-${NEXT_PUBLIC_GEMINI_API_KEY:-}}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     ports:
       - "${PUBLISH_ADDR:-127.0.0.1}:9002:9002"
