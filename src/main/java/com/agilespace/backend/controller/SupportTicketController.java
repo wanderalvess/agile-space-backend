@@ -150,7 +150,8 @@ public class SupportTicketController {
     public ResponseEntity<Void> deleteTicket(HttpServletRequest request, @PathVariable UUID id) {
         requireAdmin(request);
         try {
-            supportTicketService.deleteTicket(id);
+            String email = (String) request.getAttribute(JwtAuthenticationFilter.ATTR_USER_EMAIL);
+            supportTicketService.deleteTicket(id, email != null ? email : (String) request.getAttribute(JwtAuthenticationFilter.ATTR_USER_ID));
             return ResponseEntity.noContent().build();
         } catch (IllegalArgumentException e) {
             return ResponseEntity.notFound().build();

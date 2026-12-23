@@ -26,6 +26,7 @@ public class SupportTicketService {
     private final SupportTicketReplyRepository replyRepository;
     private final NotificationTriggers notificationTriggers;
     private final SupportChatService supportChatService;
+    private final com.agilespace.backend.repository.AuditLogRepository auditLogRepository;
 
     /**
      * Um chamado só pode ser lido/respondido pelo próprio solicitante ou por um ADMIN. Para os demais responde como se
@@ -253,12 +254,21 @@ public class SupportTicketService {
         return replyRepository.findByTicketIdOrderByCreatedAtAsc(ticketId);
     }
 
+    /** Apaga de vez. O registro na auditoria vai na mesma transação: não existe exclusão sem autor. */
     @Transactional
-    public void deleteTicket(UUID ticketId) {
-        if (!ticketRepository.existsById(ticketId)) {
-            throw new IllegalArgumentException("Support ticket not found with id: " + ticketId);
-        }
+    public void deleteTicket(UUID ticketId, String deletedBy) {
+        SupportTicket ticket = ticketRepository.findById(ticketId)
+                .orElseThrow(() -> new IllegalArgumentException("Support ticket not found with id: " + ticketId));
         replyRepository.deleteByTicketId(ticketId);
         ticketRepository.deleteById(ticketId);
+        String solicitante = ticket.getRequesterEmail() != null ? ticket.getRequesterEmail() : ticket.getRequesterId();
+        auditLogRepository.save(com.agilespace.backend.domain.AuditLog.builder()
+                .id(UUID.randomUUID().toString())
+                .action("SUPPORT_TICKET_DELETED")
+                .performedBy(deletedBy != null && !deletedBy.isBlank() ? deletedBy : "ADMIN")
+                .details("Chamado " + (ticket.getProtocol() != null ? ticket.getProtocol() : ticketId) + " apagado: \"" + ticket.getSubject()
+                        + "\", aberto por " + solicitante + ", situação " + ticket.getStatus())
+                .createdAt(LocalDateTime.now())
+                .build());
     }
 }

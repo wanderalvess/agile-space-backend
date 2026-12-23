@@ -166,12 +166,12 @@ public class SupportTicketControllerTest {
     public void testDeleteTicketReturnsNoContent() {
         assertEquals(HttpStatus.NO_CONTENT, controller.deleteTicket(
                 requestAs("admin1", "admin@empresa.com.br", "ADMIN"), ticketId).getStatusCode());
-        verify(supportTicketService).deleteTicket(ticketId);
+        verify(supportTicketService).deleteTicket(ticketId, "admin@empresa.com.br");
     }
 
     @Test
     public void testDeleteUnknownTicketReturnsNotFound() {
-        doThrow(new IllegalArgumentException("not found")).when(supportTicketService).deleteTicket(ticketId);
+        doThrow(new IllegalArgumentException("not found")).when(supportTicketService).deleteTicket(ticketId, "admin@empresa.com.br");
 
         assertEquals(HttpStatus.NOT_FOUND, controller.deleteTicket(
                 requestAs("admin1", "admin@empresa.com.br", "ADMIN"), ticketId).getStatusCode());

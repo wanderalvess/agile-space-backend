@@ -37,6 +37,9 @@ public class SupportTicketServiceTest {
     @Mock
     private SupportChatService supportChatService;
 
+    @Mock
+    private com.agilespace.backend.repository.AuditLogRepository auditLogRepository;
+
     @InjectMocks
     private SupportTicketService service;
 
@@ -508,22 +511,25 @@ public class SupportTicketServiceTest {
 
     @Test
     public void testDeleteTicketRemovesRepliesBeforeTicket() {
-        when(ticketRepository.existsById(ticketId)).thenReturn(true);
+        when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket("OPEN")));
 
-        service.deleteTicket(ticketId);
+        service.deleteTicket(ticketId, "admin@empresa.com.br");
 
         org.mockito.InOrder order = inOrder(replyRepository, ticketRepository);
         order.verify(replyRepository).deleteByTicketId(ticketId);
         order.verify(ticketRepository).deleteById(ticketId);
+        verify(auditLogRepository).save(argThat(a -> "SUPPORT_TICKET_DELETED".equals(a.getAction())
+                && "admin@empresa.com.br".equals(a.getPerformedBy()) && a.getDetails().contains("Erro no Poker")));
     }
 
     @Test
     public void testDeleteTicketUnknownThrowsAndKeepsReplies() {
-        when(ticketRepository.existsById(ticketId)).thenReturn(false);
+        when(ticketRepository.findById(ticketId)).thenReturn(Optional.empty());
 
-        assertThrows(IllegalArgumentException.class, () -> service.deleteTicket(ticketId));
+        assertThrows(IllegalArgumentException.class, () -> service.deleteTicket(ticketId, "admin@empresa.com.br"));
 
         verify(replyRepository, never()).deleteByTicketId(any());
         verify(ticketRepository, never()).deleteById(any());
+        verifyNoInteractions(auditLogRepository);
     }
 }
