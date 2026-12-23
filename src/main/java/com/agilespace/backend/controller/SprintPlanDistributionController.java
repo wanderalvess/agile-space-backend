@@ -40,6 +40,12 @@ public class SprintPlanDistributionController {
         return service.claim(squadId, planId, body, caller(squadId, request));
     }
 
+    /** Aproveita os responsáveis que já estão no Jira: a liderança, os de todos; as demais pessoas, só os próprios. */
+    @PostMapping("/claim/from-jira")
+    public DistributionView claimFromJira(@PathVariable String squadId, @PathVariable String planId, HttpServletRequest request) {
+        return service.claimFromJira(squadId, planId, caller(squadId, request));
+    }
+
     @DeleteMapping("/claim/{subtaskKey}")
     public DistributionView release(@PathVariable String squadId, @PathVariable String planId,
                                     @PathVariable String subtaskKey, HttpServletRequest request) {

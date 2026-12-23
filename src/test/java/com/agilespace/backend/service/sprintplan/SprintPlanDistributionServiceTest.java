@@ -579,4 +579,78 @@ class SprintPlanDistributionServiceTest {
         assertTrue(s.done());
         assertFalse(s.canClaim());
     }
+
+    private static SubtaskView jira(SubtaskView s, String acc, String name) {
+        return new SubtaskView(s.key(), s.title(), s.typeId(), s.typeName(), s.subtaskClass(), s.estimateH(), s.remainingH(),
+                s.countedH(), false, s.status(), s.statusCategory(), acc, name, s.codeReview());
+    }
+
+    private void jiraOwners() {
+        subtasks.set(0, jira(subtasks.get(0), "acc-ana", "Ana"));
+        subtasks.set(1, jira(subtasks.get(1), "acc-bruno", "Bruno"));
+        subtasks.set(2, jira(subtasks.get(2), "acc-ana", "Ana")); // QA com DEV no Jira: não serve
+        backlog();
+    }
+
+    @Test
+    @DisplayName("sugere o responsável do Jira só quando ele pode ficar com a subtarefa; o nome aparece sempre")
+    void suggestsJiraOwner() {
+        jiraOwners();
+        List<DistSubtask> s = service.view("SQ1", "P1", LEAD).tasks().get(0).subtasks();
+        assertEquals("acc-ana", s.get(0).jiraAssigneeId());
+        assertNull(s.get(2).jiraAssigneeId());
+        assertEquals("Ana", s.get(2).jiraAssigneeName());
+        assigned("A-1-1", "acc-bruno", "DEV", null, null);
+        assertNull(service.view("SQ1", "P1", LEAD).tasks().get(0).subtasks().get(0).jiraAssigneeName());
+    }
+
+    @Test
+    @DisplayName("aproveitar o Jira: liderança pega de todos, sem trocar quem já tem dono no plano")
+    void leaderClaimsFromJira() {
+        jiraOwners();
+        assigned("A-1-2", "acc-ana", "DEV", d(3), d(3));
+        service.claimFromJira("SQ1", "P1", LEAD);
+        assertEquals("acc-ana", store.get("A-1-1").getJiraAccountId());
+        assertEquals("acc-ana", store.get("A-1-2").getJiraAccountId());
+        assertEquals(d(3), store.get("A-1-2").getStartDate());
+        assertFalse(store.containsKey("A-1-3"));
+    }
+
+    @Test
+    @DisplayName("aproveitar o Jira: cada pessoa só pega as próprias; sem nenhuma, 422; fora da etapa, 422")
+    void memberClaimsOnlyOwnFromJira() {
+        jiraOwners();
+        service.claimFromJira("SQ1", "P1", BRUNO);
+        assertEquals(Set.of("A-1-2"), store.keySet());
+        assertThrows(ResponseStatusException.class, () -> service.claimFromJira("SQ1", "P1", DIEGO));
+        plan.setStatus(SprintPlan.STATUS_REVISAO);
+        assertThrows(ResponseStatusException.class, () -> service.claimFromJira("SQ1", "P1", LEAD));
+        assertEquals(1, store.size());
+    }
+
+    @Test
+    @DisplayName("avisa quando as horas não cabem no período, descontando feriado e ausência")
+    void warnsPeriodTooShort() {
+        assigned("A-1-1", "acc-ana", "DEV", d(3), d(3)); // 8 h num dia de 8 h: cabe
+        assertEquals(List.of(), codes("A-1-1"));
+        when(absenceRepository.findByPlanIdOrderByStartDateAsc("P1")).thenReturn(List.of(
+                SprintPlanAbsence.builder().id("y").planId("P1").jiraAccountId("acc-ana").startDate(d(3)).endDate(d(3)).hoursPerDay(h("2")).build()));
+        assertEquals(List.of("PERIOD_TOO_SHORT"), codes("A-1-1"));
+        DistWarning w = service.warningsFor("SQ1", "P1").stream().filter(x -> x.code().equals("PERIOD_TOO_SHORT")).findFirst().orElseThrow();
+        assertTrue(w.message().contains("8 h") && w.message().contains("6 h"), w.message());
+    }
+
+    @Test
+    @DisplayName("duas subtarefas que cabem sozinhas mas não juntas geram um aviso só, da pessoa")
+    void warnsPeriodTooShortTogether() {
+        assigned("A-1-1", "acc-ana", "DEV", d(3), d(3));
+        assigned("A-1-2", "acc-ana", "DEV", d(3), d(3));
+        List<DistWarning> w = service.warningsFor("SQ1", "P1").stream().filter(x -> x.code().equals("PERIOD_TOO_SHORT")).toList();
+        assertEquals(1, w.size());
+        assertNull(w.get(0).subtaskKey());
+        assertEquals("acc-ana", w.get(0).accountId());
+        assertTrue(w.get(0).message().contains("9 h em 2 subtarefas"), w.get(0).message());
+        assigned("A-1-2", "acc-ana", "DEV", d(3), d(4)); // com mais um dia, cabe
+        assertTrue(service.warningsFor("SQ1", "P1").stream().noneMatch(x -> x.code().equals("PERIOD_TOO_SHORT")));
+    }
 }

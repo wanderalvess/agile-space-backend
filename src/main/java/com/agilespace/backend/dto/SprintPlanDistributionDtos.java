@@ -22,19 +22,21 @@ public final class SprintPlanDistributionDtos {
     /**
      * cls: DEV | QA (distribuíveis); FORA | SEM nas subtarefas "Fora da conta" / "Sem classificação" (canClaim=false).
      * startsAfterKey/minStartDate: a cadeia Codificação, Code Review, QA.
+     * jiraAssignee*: só enquanto ninguém assumiu no plano. O id só vem quando a pessoa pode ficar com a subtarefa
+     * (está no plano e tem o papel); o nome vem sempre que o Jira tem responsável.
      */
     public record DistSubtask(String key, String title, String typeId, String typeName, String cls, boolean codeReview,
                               BigDecimal estimateH, BigDecimal remainingH, BigDecimal countedH,
                               String assigneeId, String assigneeName, LocalDate startDate, LocalDate endDate,
                               String startsAfterKey, LocalDate minStartDate, boolean canClaim, boolean canEditDates,
-                              String status, boolean done) {
+                              String status, boolean done, String jiraAssigneeId, String jiraAssigneeName) {
         public DistSubtask(String key, String title, String typeId, String typeName, String cls, boolean codeReview,
                            BigDecimal estimateH, BigDecimal remainingH, BigDecimal countedH,
                            String assigneeId, String assigneeName, LocalDate startDate, LocalDate endDate,
                            String startsAfterKey, LocalDate minStartDate, boolean canClaim, boolean canEditDates,
                            String status) {
             this(key, title, typeId, typeName, cls, codeReview, estimateH, remainingH, countedH, assigneeId, assigneeName,
-                    startDate, endDate, startsAfterKey, minStartDate, canClaim, canEditDates, status, false);
+                    startDate, endDate, startsAfterKey, minStartDate, canClaim, canEditDates, status, false, null, null);
         }
     }
 

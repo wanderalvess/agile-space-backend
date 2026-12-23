@@ -125,6 +125,58 @@ public class SprintPlanDistributionService {
         return buildView(plan, caller);
     }
 
+    /** Assume de uma vez as subtarefas livres que já têm responsável no Jira. Não mexe no que já tem dono no plano. */
+    @Transactional
+    public DistributionView claimFromJira(String squadId, String planId, Caller caller) {
+        SprintPlan plan = load(squadId, planId, true);
+        requireStage(plan);
+        String me = myAccountId(squadId, caller.userId());
+        Map<String, CapacityRow> people = new HashMap<>();
+        capacityService.compute(plan).people().forEach(r -> people.put(r.accountId(), r));
+        Map<String, ParentView> parents = new HashMap<>();
+        backlogService.view(squadId, plan.sprintKey(), null, false).items().forEach(p -> parents.put(p.key(), p));
+        Map<String, SprintPlanAssignment> rowByKey = new HashMap<>();
+        assignmentRepository.findByPlanId(planId).forEach(r -> rowByKey.put(r.getSubtaskKey(), r));
+        Instant now = Instant.now();
+        List<SprintPlanAssignment> toSave = new ArrayList<>();
+        for (SprintPlanItem item : itemRepository.findByPlanIdOrderBySortOrderAsc(planId)) {
+            ParentView parent = parents.get(item.getParentKey());
+            if (parent == null) continue;
+            for (SubtaskView s : parent.subtasks()) {
+                SprintPlanAssignment a = rowByKey.get(s.key());
+                if (a != null && a.getJiraAccountId() != null) continue;
+                String target = jiraOwner(s, people);
+                if (target == null || (!caller.leadership() && !target.equals(me))) continue;
+                if (a == null) {
+                    a = SprintPlanAssignment.builder().id(UUID.randomUUID().toString()).planId(planId)
+                            .itemId(item.getId()).subtaskKey(s.key()).build();
+                }
+                a.setJiraAccountId(target);
+                a.setAssignmentClass(distributableClass(s));
+                a.setHours(counted(item, s));
+                a.setUpdatedBy(caller.userId());
+                a.setUpdatedAt(now);
+                toSave.add(a);
+            }
+        }
+        if (toSave.isEmpty()) throw unprocessable("Nenhuma subtarefa livre tem responsável no Jira que possa ficar com ela.");
+        assignmentRepository.saveAllAndFlush(toSave);
+        publishAfterCommit(planId);
+        return buildView(plan, caller);
+    }
+
+    /** Responsável no Jira, só se puder ficar com a subtarefa neste plano (incluído e com o papel); senão null. */
+    private static String jiraOwner(SubtaskView s, Map<String, CapacityRow> people) {
+        String cls = distributableClass(s);
+        if (cls == null || isDone(s) || s.assigneeId() == null) return null;
+        CapacityRow p = people.get(s.assigneeId());
+        return p != null && p.included() && cls.equals(p.papel()) ? p.accountId() : null;
+    }
+
+    private static boolean isDone(SubtaskView s) {
+        return "done".equalsIgnoreCase(s.statusCategory());
+    }
+
     @Transactional
     public DistributionView release(String squadId, String planId, String subtaskKey, Caller caller) {
         SprintPlan plan = load(squadId, planId, true);
@@ -247,7 +299,8 @@ public class SprintPlanDistributionService {
                     Node node = nodeByKey.get(s.key());
                     boolean owned = ownerId != null;
                     if (cls != null && owned) allocated.merge(ownerId, countedH, BigDecimal::add);
-                    boolean done = "done".equalsIgnoreCase(s.statusCategory());
+                    boolean done = isDone(s);
+                    boolean suggest = !owned && !done && cls != null;
                     boolean canClaim = distributionStage && cls != null && !owned && !done
                             && (caller.leadership() || (myRow != null && myRow.included() && cls.equals(myRow.papel())));
                     boolean canEditDates = distributionStage && cls != null && owned
@@ -259,7 +312,8 @@ public class SprintPlanDistributionService {
                             row == null ? null : row.getStartDate(), row == null ? null : row.getEndDate(),
                             cls == null || node == null ? null : SprintPlanChain.startsAfterKey(node, nodes),
                             cls == null || node == null ? null : SprintPlanChain.minStart(node, nodes),
-                            canClaim, canEditDates, s.status(), done));
+                            canClaim, canEditDates, s.status(), done,
+                            suggest ? jiraOwner(s, peopleRows) : null, suggest ? s.assigneeName() : null));
                 }
             }
             tasks.add(new DistTask(item.getId(), item.getParentKey(), iv.title(), iv.devHours(), iv.qaHours(), subs));
@@ -285,6 +339,9 @@ public class SprintPlanDistributionService {
         }
 
         List<DistWarning> warnings = warnings(plan, tasks, people, holidays);
+        Map<String, Double> hoursPerDay = new HashMap<>();
+        cap.people().forEach(r -> hoursPerDay.put(r.accountId(), r.horasProdutivas()));
+        warnings.addAll(periodWarnings(tasks, people, hoursPerDay, holidays));
         List<HolidayEntry> hol = holidayLabels.entrySet().stream().map(h -> new HolidayEntry(h.getKey(), h.getValue())).toList();
         return new DistributionView(planId, plan.getStatus(), backlog.syncedAt(), caller.leadership(), me,
                 new SprintInfo(plan.getStartDate(), plan.getEndDate(), hol), tasks, people, warnings);
@@ -350,6 +407,67 @@ public class SprintPlanDistributionService {
             }
         }
         return w;
+    }
+
+    /**
+     * Período curto: as horas não cabem nos dias úteis marcados (sem feriados nem ausências). Olha cada subtarefa e, por
+     * pessoa, toda janela [início de uma, fim de outra] com as subtarefas inteiras dentro dela, porque duas que cabem
+     * sozinhas podem não caber juntas. Nesse caso sai um aviso por pessoa, o da janela mais apertada.
+     */
+    static List<DistWarning> periodWarnings(List<DistTask> tasks, List<DistPerson> people, Map<String, Double> hoursPerDay,
+                                            Set<LocalDate> holidays) {
+        List<DistWarning> w = new ArrayList<>();
+        for (DistPerson p : people) {
+            double perDay = hoursPerDay.getOrDefault(p.accountId(), 0.0);
+            if (perDay <= 0) continue;
+            List<DistSubtask> mine = tasks.stream().flatMap(t -> t.subtasks().stream())
+                    .filter(s -> !s.done() && ("DEV".equals(s.cls()) || "QA".equals(s.cls())) && p.accountId().equals(s.assigneeId())
+                            && s.startDate() != null && s.endDate() != null && s.countedH() != null).toList();
+            boolean single = false;
+            for (DistSubtask s : mine) {
+                double free = freeHours(p, perDay, s.startDate(), s.endDate(), holidays);
+                if (s.countedH().doubleValue() > free + 0.01) {
+                    single = true;
+                    w.add(new DistWarning("PERIOD_TOO_SHORT", s.key() + " tem " + fmtH(SprintPlanCalculator.round2(s.countedH().doubleValue()))
+                            + " h, mas " + p.name() + " só tem " + fmtH(free) + " h de " + fmt(s.startDate()) + " a "
+                            + fmt(s.endDate()) + ".", s.key(), p.accountId()));
+                }
+            }
+            if (single) continue; // corrigir a subtarefa muda as janelas; o aviso do conjunto só confundiria
+            double worst = 0.01;
+            DistWarning found = null;
+            for (LocalDate from : mine.stream().map(DistSubtask::startDate).collect(Collectors.toCollection(TreeSet::new))) {
+                for (LocalDate to : mine.stream().map(DistSubtask::endDate).collect(Collectors.toCollection(TreeSet::new))) {
+                    List<DistSubtask> inside = mine.stream()
+                            .filter(s -> !s.startDate().isBefore(from) && !s.endDate().isAfter(to)).toList();
+                    if (inside.size() < 2) continue;
+                    double need = SprintPlanCalculator.round2(inside.stream().mapToDouble(s -> s.countedH().doubleValue()).sum());
+                    double free = freeHours(p, perDay, from, to, holidays);
+                    if (need - free > worst) {
+                        worst = need - free;
+                        found = new DistWarning("PERIOD_TOO_SHORT", p.name() + " tem " + fmtH(need) + " h em " + inside.size()
+                                + " subtarefas de " + fmt(from) + " a " + fmt(to) + ", mas só " + fmtH(free) + " h livres nesses dias ("
+                                + inside.stream().map(DistSubtask::key).collect(Collectors.joining(", ")) + ").", null, p.accountId());
+                    }
+                }
+            }
+            if (found != null) w.add(found);
+        }
+        return w;
+    }
+
+    /** Horas de trabalho da pessoa no período: dias úteis, menos feriados e ausências (dia inteiro ou por horas). */
+    private static double freeHours(DistPerson p, double perDay, LocalDate from, LocalDate to, Set<LocalDate> holidays) {
+        double total = 0;
+        for (LocalDate d = from; !d.isAfter(to); d = d.plusDays(1)) {
+            if (!SprintPlanCalculator.isWeekday(d) || holidays.contains(d)) continue;
+            double day = perDay;
+            for (AbsenceEntry a : p.absences() == null ? List.<AbsenceEntry>of() : p.absences()) {
+                if (covers(a, d)) day -= a.hours() == null ? perDay : a.hours().doubleValue();
+            }
+            total += Math.max(0, day);
+        }
+        return SprintPlanCalculator.round2(total);
     }
 
     // ---------------- Apoio ----------------
