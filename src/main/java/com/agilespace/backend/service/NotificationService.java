@@ -44,6 +44,7 @@ public class NotificationService {
     private final ConversationService conversationService;
     private final UserSignalService signalService;
     private final NotificationPreferenceService preferenceService;
+    private final PushService pushService;
 
     /** O que um gatilho quer avisar. {@code dedupeKey} != null = no máximo uma por pessoa com essa chave. */
     public record Draft(String kind, String title, String text, String link, String actorId, String squadId, String dedupeKey) { }
@@ -136,6 +137,7 @@ public class NotificationService {
         }
         notificationRepository.saveAll(rows);
         signalService.signal(targets, signalType == null ? UserSignalService.NOTIFICATION : signalType);
+        pushService.avisar(targets, draft.dedupeKey(), draft.link());
         return targets;
     }
 

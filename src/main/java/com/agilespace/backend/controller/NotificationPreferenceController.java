@@ -28,6 +28,12 @@ public class NotificationPreferenceController {
         return service.definir(userId(request), tipo, body == null ? null : body.ativo());
     }
 
+    /** Só nos aparelhos (celular e computador em que a pessoa ligou os avisos). */
+    @PutMapping("/{tipo}/aparelho")
+    public List<NotificationPreferenceService.Item> definirNoAparelho(@PathVariable String tipo, @RequestBody Body body, HttpServletRequest request) {
+        return service.definirNoAparelho(userId(request), tipo, body == null ? null : body.ativo());
+    }
+
     private static String userId(HttpServletRequest r) {
         return (String) r.getAttribute(JwtAuthenticationFilter.ATTR_USER_ID);
     }

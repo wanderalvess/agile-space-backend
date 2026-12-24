@@ -77,6 +77,10 @@ services:
       JIRA_HOURS_DIGEST_ZONE: ${JIRA_HOURS_DIGEST_ZONE:-America/Sao_Paulo}
       # Link "Abrir o painel" nas mensagens do Google Chat (webhook que a liderança liga no /acompanhamento). Vazio = sem link.
       APP_PUBLIC_URL: ${APP_PUBLIC_URL:-}
+      # Avisos no aparelho (celular e computador). Vazias = desligado. Gerar: node scripts/gerar-chaves-push.js
+      PUSH_VAPID_PUBLIC_KEY: ${PUSH_VAPID_PUBLIC_KEY:-}
+      PUSH_VAPID_PRIVATE_KEY: ${PUSH_VAPID_PRIVATE_KEY:-}
+      PUSH_SUBJECT: ${PUSH_SUBJECT:-}
       # Aviso automático de discrepâncias no Google Chat/sino. Desligado até alguém pôr "true" no .env.
       DISCREPANCIAS_AVISO_ENABLED: ${DISCREPANCIAS_AVISO_ENABLED:-false}
       # Pedido de vínculo aprovado pela liderança da squad (Etapa 3): on (padrão) | off (só ADMIN aprova; rotas por squad 404).

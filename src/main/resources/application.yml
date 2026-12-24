@@ -202,6 +202,15 @@ app:
     enabled: ${RETROSPECTIVA_ANO_AVISO_ENABLED:true}
   # Endereço do portal para o link "Abrir o painel" nas mensagens do Google Chat. Vazio = a mensagem sai sem link.
   public-url: ${APP_PUBLIC_URL:}
+  push:
+    # Avisos no aparelho (Web Push), com o portal fechado. Sem as duas chaves fica desligado e a tela não oferece.
+    # Gerar uma vez por instalação: node scripts/gerar-chaves-push.js. Trocar as chaves obriga todos a ligar de novo.
+    vapid-public-key: ${PUSH_VAPID_PUBLIC_KEY:}
+    vapid-private-key: ${PUSH_VAPID_PRIVATE_KEY:}
+    # Contato exigido pelos serviços de push (https:// ou mailto:). Vazio = usa APP_PUBLIC_URL.
+    subject: ${PUSH_SUBJECT:}
+    # Serviços de push dos navegadores: Chrome/Edge no Android, Firefox, Safari/iPhone e Edge no Windows.
+    allowed-hosts: ${PUSH_ALLOWED_HOSTS:fcm.googleapis.com,updates.push.services.mozilla.com,*.push.apple.com,*.notify.windows.com}
   google-chat:
     # Hosts em que o servidor aceita postar webhook (a liderança cola a URL, então não pode ser um endereço qualquer).
     allowed-hosts: ${GOOGLE_CHAT_ALLOWED_HOSTS:chat.googleapis.com}

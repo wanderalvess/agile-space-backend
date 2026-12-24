@@ -26,7 +26,7 @@ class NotificationPreferenceServiceTest {
     @BeforeEach
     void setup() {
         repository = mock(NotificationPreferenceRepository.class);
-        service = new NotificationPreferenceService(repository);
+        service = new NotificationPreferenceService(repository, mock(com.agilespace.backend.repository.PushPreferenceRepository.class));
         when(repository.findByUserId(any())).thenReturn(List.of());
     }
 

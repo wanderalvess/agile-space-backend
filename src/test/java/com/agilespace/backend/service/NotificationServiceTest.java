@@ -32,6 +32,7 @@ class NotificationServiceTest {
     @Mock private ConversationService conversationService;
     @Mock private UserSignalService signalService;
     @Mock private NotificationPreferenceService preferenceService;
+    @Mock private PushService pushService;
     @InjectMocks private NotificationService service;
 
     @Test

@@ -49,6 +49,8 @@ public class AdminUserDeletionService {
             new String[]{"discrepancia_aviso_pessoal", "user_id"},
             new String[]{"notification_preference", "user_id"},
             new String[]{"user_chat_webhook", "user_id"},
+            new String[]{"push_subscription", "user_id"},
+            new String[]{"push_preference", "user_id"},
             new String[]{"notifications", "user_id"},
             new String[]{"announcement_dismissals", "user_id"},
             new String[]{"prompt_favorites", "user_id"},

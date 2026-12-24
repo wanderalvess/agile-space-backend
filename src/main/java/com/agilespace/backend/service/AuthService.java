@@ -86,6 +86,14 @@ public class AuthService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.agilespace.backend.security.UserSessionGuard sessionGuard;
 
+    /** Opcional: sair da conta ou trocar a senha derruba a sessão em todo lugar, e com ela os avisos nos aparelhos. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private PushService pushService;
+
+    private void desligarAparelhos(String userId) {
+        if (pushService != null) pushService.desligarTodos(userId);
+    }
+
     /** Hash de uma senha qualquer, só para gastar o mesmo tempo quando o e-mail não existe (evita enumeração por tempo de resposta). */
     private static volatile String dummyHash;
 
@@ -554,6 +562,7 @@ public class AuthService {
         user.setPasswordHash(PasswordUtil.hashPassword(newPassword));
         user.setTokensValidAfter(Instant.now().getEpochSecond());
         user = userRepository.save(user);
+        desligarAparelhos(userId);
         if (sessionGuard != null) {
             sessionGuard.evict(userId);
         }
@@ -567,6 +576,7 @@ public class AuthService {
         userRepository.findById(userId).ifPresent(user -> {
             user.setTokensValidAfter(Instant.now().getEpochSecond());
             userRepository.save(user);
+            desligarAparelhos(userId);
             if (sessionGuard != null) {
                 sessionGuard.evict(userId);
             }

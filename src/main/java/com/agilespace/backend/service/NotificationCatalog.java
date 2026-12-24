@@ -74,6 +74,47 @@ public final class NotificationCatalog {
                     "Só para a liderança: quando entram itens depois do início e as horas da sprint sobem 10% ou mais.",
                     List.of(EscopoAvisoService.DEDUPE), false, null));
 
+    /**
+     * O aviso no aparelho. {@code padrao} = vai sem a pessoa escolher nada: só o que pede uma ação dela. O texto aparece
+     * na tela bloqueada, por isso é fixo: sem nome de pessoa, horas ou título de item.
+     *
+     * @param escolhivel false = segue a escolha feita no próprio aviso (lembretes pessoais, que nascem desligados)
+     */
+    public record Aparelho(String tipo, boolean padrao, String titulo, String corpo, boolean escolhivel) {}
+
+    private static final String TOQUE = "Toque para abrir no portal.";
+
+    /** Fora do catálogo da tela: a pessoa liga cada lembrete em "Lembretes pessoais". */
+    private static final String PREFIXO_PESSOAL = "AVISO_PESSOAL:";
+
+    static final List<Aparelho> APARELHO = List.of(
+            new Aparelho("POKER", true, "Uma votação espera o seu voto", TOQUE, true),
+            new Aparelho("RETRO_ACAO", true, "Você recebeu uma ação da retrospectiva", TOQUE, true),
+            new Aparelho("PLANO_TAREFA", true, "Você recebeu uma tarefa do plano de ação", TOQUE, true),
+            new Aparelho("ANUNCIO", false, "Novo aviso do portal", TOQUE, true),
+            new Aparelho("NOTA_LEMBRETE", true, "Lembrete de uma nota sua", TOQUE, true),
+            new Aparelho("RETROSPECTIVA_ANO", false, "O seu ano no portal está pronto", TOQUE, true),
+            new Aparelho("CONVITE", true, "Você recebeu um convite", TOQUE, true),
+            new Aparelho("VINCULO_PEDIDO", true, "Um pedido de vínculo espera você", TOQUE, true),
+            new Aparelho("VINCULO_RESPOSTA", false, "Seu pedido de vínculo foi respondido", TOQUE, true),
+            new Aparelho("SUPORTE", true, "O suporte respondeu o seu chamado", TOQUE, true),
+            new Aparelho("HORAS", false, "Acompanhamento da squad", "Há novidade nas horas ou nas entregas. " + TOQUE, true),
+            new Aparelho("DISCREPANCIAS", false, "Itens da sprint para conferir", TOQUE, true),
+            new Aparelho("ACOES", false, "Ação nova na sprint", TOQUE, true),
+            new Aparelho("ESCOPO", false, "A sprint cresceu", TOQUE, true));
+
+    private static final Aparelho PESSOAL = new Aparelho("LEMBRETE_PESSOAL", true, "Lembrete do portal", TOQUE, false);
+
+    public static Optional<Aparelho> aparelho(String tipo) {
+        return APARELHO.stream().filter(a -> a.tipo().equals(tipo)).findFirst();
+    }
+
+    /** Texto do aparelho para uma notificação. Vazio = o tipo não é reconhecido e fica só no sino. */
+    public static Optional<Aparelho> aparelhoPorDedupeKey(String dedupeKey) {
+        if (dedupeKey != null && dedupeKey.startsWith(PREFIXO_PESSOAL)) return Optional.of(PESSOAL);
+        return porDedupeKey(dedupeKey).flatMap(t -> aparelho(t.chave()));
+    }
+
     public static Optional<Tipo> porChave(String chave) {
         if (chave == null) return Optional.empty();
         return TIPOS.stream().filter(t -> t.chave().equals(chave)).findFirst();
