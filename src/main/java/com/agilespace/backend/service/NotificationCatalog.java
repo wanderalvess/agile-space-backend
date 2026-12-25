@@ -51,6 +51,8 @@ public final class NotificationCatalog {
             new Tipo("RETROSPECTIVA_ANO", GRUPO_PORTAL, "Meu ano no portal",
                     "Uma vez por ano, em dezembro: o convite para ver os seus números do ano. Vai também para o seu Google Chat, se houver.",
                     List.of(RetrospectivaDoAnoAvisoService.DEDUPE), false, null),
+            new Tipo("NOSSO_ANO", GRUPO_PORTAL, "Nosso ano, da squad",
+                    "Quando a liderança põe a história do ano da sua squad no Mural da Virada.", List.of(NossoAnoService.DEDUPE), false, null),
 
             new Tipo("CONVITE", GRUPO_CONTA, "Convites para squads e salas",
                     "Sempre ligado: é o que leva você até a squad ou sala.", List.of("INVITE:"), true, null),
@@ -94,6 +96,7 @@ public final class NotificationCatalog {
             new Aparelho("ANUNCIO", false, "Novo aviso do portal", TOQUE, true),
             new Aparelho("NOTA_LEMBRETE", true, "Lembrete de uma nota sua", TOQUE, true),
             new Aparelho("RETROSPECTIVA_ANO", false, "O seu ano no portal está pronto", TOQUE, true),
+            new Aparelho("NOSSO_ANO", false, "A história da sua squad está no mural", TOQUE, true),
             new Aparelho("CONVITE", true, "Você recebeu um convite", TOQUE, true),
             new Aparelho("VINCULO_PEDIDO", true, "Um pedido de vínculo espera você", TOQUE, true),
             new Aparelho("VINCULO_RESPOSTA", false, "Seu pedido de vínculo foi respondido", TOQUE, true),
