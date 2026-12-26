@@ -112,6 +112,13 @@ public class ShowcaseSessionService {
         }
     }
 
+    /** Quem só tem o link tentou apagar cards ou trocar a squad da Review (403, code REMOVAL_RESTRICTED). */
+    public static class RemovalRestrictedException extends ResponseStatusException {
+        public RemovalRestrictedException(String message) {
+            super(HttpStatus.FORBIDDEN, message);
+        }
+    }
+
     /** A Review mudou desde a leitura em que este salvamento se baseou (409, code SESSION_CHANGED). */
     public static class SessionChangedException extends ResponseStatusException {
         public SessionChangedException() {
@@ -183,6 +190,11 @@ public class ShowcaseSessionService {
                 LocalDateTime storedAt = existing.get().getUpdatedAt();
                 if (session.getBaseUpdatedAt() != null && storedAt != null && !session.getBaseUpdatedAt().isEqual(storedAt)) {
                     throw new SessionChangedException();
+                }
+                if (!sameSquad(existing.get().getSquadName(), session.getSquadName())
+                        && !canRemove(existing.get().getSquadName(), existing.get().getCreatedBy(), callerId)) {
+                    throw new RemovalRestrictedException(
+                            "Só a squad da Review, quem a criou ou um administrador pode trocar a squad.");
                 }
                 existed = true;
                 previousStatus = existing.get().getStatus();
@@ -386,6 +398,8 @@ public class ShowcaseSessionService {
             stored.put(existing.getId(), existing.copy());
         }
 
+        enforceRemovalLock(safeTasks, stored, callerId, lockSquad, lockCreator);
+
         for (ShowcaseTask task : safeTasks) {
             sanitizeLinks(task);
         }
@@ -474,6 +488,24 @@ public class ShowcaseSessionService {
             }
         }
         return stale;
+    }
+
+    private boolean canRemove(String squad, String creator, String callerId) {
+        return accessPolicy == null || accessPolicy.canRemove(squad, creator, callerId);
+    }
+
+    private static boolean sameSquad(String a, String b) {
+        return (a == null ? "" : a.trim()).equalsIgnoreCase(b == null ? "" : b.trim());
+    }
+
+    /** O POST regrava a lista inteira: card gravado que não veio seria apagado (com os anexos). Quem só tem o link não apaga. */
+    private void enforceRemovalLock(List<ShowcaseTask> incoming, Map<String, ShowcaseTask> stored,
+                                    String callerId, String lockSquad, String lockCreator) {
+        Set<String> kept = incoming.stream().map(ShowcaseTask::getId).collect(Collectors.toSet());
+        if (!kept.containsAll(stored.keySet()) && !canRemove(lockSquad, lockCreator, callerId)) {
+            throw new RemovalRestrictedException(
+                    "Só a squad da Review, quem a criou ou um administrador pode apagar cards.");
+        }
     }
 
     /** 403 se alguém sem permissão muda decisão/feedback de um card (o card mantido do servidor não conta: não será gravado). */

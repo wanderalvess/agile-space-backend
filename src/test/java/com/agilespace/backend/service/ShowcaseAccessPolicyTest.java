@@ -156,4 +156,20 @@ class ShowcaseAccessPolicyTest {
         assertTrue(new ShowcaseAccessPolicy(userRepository, membershipService, null).decisionLockEnforced());
         assertTrue(new ShowcaseAccessPolicy(userRepository, membershipService, "shadow").decisionLockEnforced());
     }
+
+    @Test
+    void removalNeedsSquadLinkCreatorOrAdmin() {
+        user("adm", "ADMIN");
+        User dev = user("dev", "MEMBER");
+        membership(dev, "SQ1", role("Developer", "DEVELOPER", false));
+        user("fora", "MEMBER");
+
+        assertTrue(policy.canRemove("SQ1", "criador", "adm"));
+        assertTrue(policy.canRemove("SQ1", "criador", "dev"));
+        assertTrue(policy.canRemove("SQ1", "criador", "criador"));
+        assertFalse(policy.canRemove("SQ1", "criador", "fora"));
+        assertFalse(policy.canRemove(null, "criador", "fora"));
+        assertFalse(policy.canRemove("SQ1", null, null));
+        assertFalse(policy.canRemove("SQ1", "criador", "nao-existe"));
+    }
 }

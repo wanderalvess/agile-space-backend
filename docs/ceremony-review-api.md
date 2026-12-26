@@ -103,6 +103,16 @@ Os campos de autoria (`decidedBy`, `decidedByName`, `decidedAt`, `approvedAt`) c
 Interruptor de emergência: `app.showcase.decision-lock=off` (variável `APP_SHOWCASE_DECISION_LOCK=off`) desliga a trava sem
 redeploy de código (volta ao comportamento anterior). Padrão: `enforce`.
 
+### Apagar e trocar de squad: `403 REMOVAL_RESTRICTED`
+
+Quem só tem o link da Review continua editando e adicionando, mas **não apaga**. Podem apagar cards e anexos e trocar
+`squadName`: ADMIN, quem criou a Review e qualquer pessoa com **vínculo na squad** da Review (a gravada, não a enviada).
+Review sem squad: ADMIN e criador. Não depende de `decision-lock`.
+
+- `POST /api/showcase-sessions` em que falta um card já gravado, ou com `squadName` diferente: a requisição inteira é
+  recusada com `403`, `code: "REMOVAL_RESTRICTED"` e `message` em português; nada é gravado.
+- `DELETE /api/showcase-sessions/{id}/files/{fileId}`: `403` (com `message`), exceto para quem enviou o arquivo.
+
 ## 2. Participantes do resumo
 
 Quando a Review **passa a `finished`** (POST com `status: "finished"` vindo de outro status, ou criada já finalizada), o

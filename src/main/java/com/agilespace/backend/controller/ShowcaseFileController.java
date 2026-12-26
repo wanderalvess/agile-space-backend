@@ -54,8 +54,9 @@ public class ShowcaseFileController {
     }
 
     @DeleteMapping("/files/{fileId}")
-    public ResponseEntity<Void> delete(@PathVariable String sessionId, @PathVariable String fileId) {
-        service.delete(sessionId, fileId);
+    public ResponseEntity<Void> delete(@PathVariable String sessionId, @PathVariable String fileId,
+                                       HttpServletRequest request) {
+        service.delete(sessionId, fileId, (String) request.getAttribute(JwtAuthenticationFilter.ATTR_USER_ID));
         return ResponseEntity.noContent().build();
     }
 }

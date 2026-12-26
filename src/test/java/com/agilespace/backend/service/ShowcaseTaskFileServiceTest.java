@@ -46,6 +46,8 @@ class ShowcaseTaskFileServiceTest {
     private ShowcaseTaskRepository taskRepository;
     @Mock
     private ShowcaseWebSocketHandler webSocketHandler;
+    @Mock
+    private ShowcaseAccessPolicy accessPolicy;
 
     @TempDir
     Path tempDir;
@@ -56,7 +58,7 @@ class ShowcaseTaskFileServiceTest {
     @BeforeEach
     void setUp() throws Exception {
         storage = new LocalFileStorage(tempDir.toString());
-        service = new ShowcaseTaskFileService(fileRepository, sessionRepository, taskRepository, storage, webSocketHandler);
+        service = new ShowcaseTaskFileService(fileRepository, sessionRepository, taskRepository, storage, webSocketHandler, accessPolicy);
     }
 
     private void cardExists() {
@@ -198,12 +200,12 @@ class ShowcaseTaskFileServiceTest {
         when(fileRepository.findById(saved.getId())).thenReturn(Optional.of(saved));
         assertEquals(1, filesOnDisk());
 
-        service.delete("s1", saved.getId());
+        service.delete("s1", saved.getId(), "u");
 
         verify(fileRepository).delete(saved);
         assertEquals(0, filesOnDisk());
         verify(webSocketHandler, times(2)).broadcastRefresh("s1");
-        assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class, () -> service.delete("outra", saved.getId())).getStatusCode());
+        assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class, () -> service.delete("outra", saved.getId(), "u")).getStatusCode());
     }
 
     @Test
@@ -219,5 +221,24 @@ class ShowcaseTaskFileServiceTest {
         verify(fileRepository).delete(gone);
         verify(fileRepository, never()).delete(keep);
         assertEquals(1, filesOnDisk(), "o conteúdo do card que ficou continua no disco");
+    }
+
+    @Test
+    @DisplayName("Anexo de outra pessoa: só quem pode remover na Review apaga; os demais recebem 403 e o arquivo fica")
+    void shouldOnlyDeleteOthersFilesWhenAllowed() throws Exception {
+        cardExists();
+        ShowcaseTaskFile saved = service.upload("s1", "t1", new MockMultipartFile("file", "a.png", "image/png", PNG), "u");
+        when(fileRepository.findById(saved.getId())).thenReturn(Optional.of(saved));
+        when(sessionRepository.findById("s1")).thenReturn(Optional.of(
+                com.agilespace.backend.domain.ShowcaseSession.builder().id("s1").squadName("SQ1").createdBy("criador").build()));
+        when(accessPolicy.canRemove("SQ1", "criador", "fora")).thenReturn(false);
+        when(accessPolicy.canRemove("SQ1", "criador", "dev")).thenReturn(true);
+
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class, () -> service.delete("s1", saved.getId(), "fora")).getStatusCode());
+        assertEquals(1, filesOnDisk());
+        verify(fileRepository, never()).delete(any());
+
+        service.delete("s1", saved.getId(), "dev");
+        assertEquals(0, filesOnDisk());
     }
 }

@@ -16,6 +16,8 @@ import java.util.Set;
  * <ul>
  *   <li><b>decidir</b> (veredito e feedback de um card): ADMIN, liderança da squad da Review, ou vínculo na squad com o papel
  *       Product Owner ou SME. Review sem squad: ADMIN e o criador;</li>
+ *   <li><b>remover</b> (apagar card ou anexo, trocar a Review de squad): ADMIN, quem criou a Review ou qualquer vínculo na squad.
+ *       Quem só tem o link edita e adiciona, mas não apaga; o anexo que a própria pessoa enviou ela pode tirar;</li>
  *   <li><b>conduzir</b> (apresentador, apagar consulta JQL da squad): ADMIN ou liderança da squad.</li>
  * </ul>
  * {@code app.showcase.decision-lock=off} desliga SÓ a trava de decisão (volta ao comportamento anterior); o padrão é {@code enforce}.
@@ -63,6 +65,27 @@ public class ShowcaseAccessPolicy {
         }
         MembershipDto m = membershipService.membershipIn(user, squadId);
         return m != null && (anyLeadership(m) || hasDeciderRole(m));
+    }
+
+    /**
+     * Pode apagar cards/anexos ou trocar a squad desta Review? Ter o link basta para editar (regra de produto), não para
+     * apagar o trabalho da squad. Independe de {@code decision-lock}.
+     */
+    public boolean canRemove(String squadId, String reviewCreatorId, String userId) {
+        if (userId == null || userId.isBlank()) {
+            return false;
+        }
+        if (userId.equals(reviewCreatorId)) {
+            return true;
+        }
+        User user = userRepository.findById(userId).orElse(null);
+        if (user == null) {
+            return false;
+        }
+        if ("ADMIN".equalsIgnoreCase(user.getRole())) {
+            return true;
+        }
+        return squadId != null && !squadId.isBlank() && membershipService.membershipIn(user, squadId) != null;
     }
 
     /** ADMIN ou liderança (por vínculo) da squad. */

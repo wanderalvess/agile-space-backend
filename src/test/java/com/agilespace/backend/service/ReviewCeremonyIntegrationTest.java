@@ -728,4 +728,63 @@ class ReviewCeremonyIntegrationTest {
         assertEquals("Da SQ2", sq2.get(0).get("name").asText());
         assertEquals(403, call(get(url + "?squadId=SQ2"), "dev", null).getResponse().getStatus());
     }
+
+    // ---------- quem só tem o link edita, mas não apaga ----------
+
+    @Test
+    void linkHolderEditsAndAddsButCannotRemoveCardsNorChangeSquad() throws Exception {
+        user("semvinculo", "MEMBER", null);
+        String id = createSession("active", cardJson("c1", "Card 1", "open", "", null), cardJson("c2", "Card 2", "open", "", null));
+        String c1 = cardJson("c1", "Card 1", "open", "", 1L);
+        String c2 = cardJson("c2", "Card 2", "open", "", 1L);
+
+        for (String outsider : List.of("fora", "semvinculo")) {
+            for (String wipe : List.of(sessionJson(id, "active"), sessionJson(id, "active", c1),
+                    sessionJson(id, "active", c1, cardJson("c2-novo", "Card 2", "open", "", null)))) {
+                MvcResult r = call(post("/api/showcase-sessions"), outsider, wipe);
+                assertEquals(403, r.getResponse().getStatus(), outsider);
+                assertEquals("REMOVAL_RESTRICTED", body(r).get("code").asText());
+            }
+            MvcResult moved = call(post("/api/showcase-sessions"), outsider,
+                    sessionJson(id, "active", c1, c2).replace("\"squadName\":\"SQ1\"", "\"squadName\":\"SQ2\""));
+            assertEquals(403, moved.getResponse().getStatus());
+            assertEquals("REMOVAL_RESTRICTED", body(moved).get("code").asText());
+        }
+        JsonNode intact = fetch(id);
+        assertEquals(2, intact.get("tasks").size());
+        assertEquals("SQ1", intact.get("squadName").asText());
+
+        // O link continua valendo: edita o card e adiciona outro.
+        MvcResult edited = call(patch("/api/showcase-sessions/" + id + "/cards/c2"), "semvinculo", "{\"version\":1,\"title\":\"Editado pelo link\"}");
+        assertEquals(200, edited.getResponse().getStatus());
+        MvcResult added = call(post("/api/showcase-sessions"), "semvinculo", sessionJson(id, "active", c1,
+                cardJson("c2", "Editado pelo link", "open", "", 2L), cardJson("c3", "Card 3", "open", "", null)));
+        assertEquals(200, added.getResponse().getStatus(), added.getResponse().getContentAsString());
+        assertEquals(3, fetch(id).get("tasks").size());
+    }
+
+    @Test
+    void squadCreatorAndAdminStillRemoveCards() throws Exception {
+        for (String who : List.of("dev", "criador", "adm")) {
+            String a = "a-" + who;
+            String b = "b-" + who;
+            String id = createSession("active", cardJson(a, "A", "open", "", null), cardJson(b, "B", "open", "", null));
+            MvcResult r = call(post("/api/showcase-sessions"), who, sessionJson(id, "active", cardJson(a, "A", "open", "", 1L)));
+            assertEquals(200, r.getResponse().getStatus(), who + ": " + r.getResponse().getContentAsString());
+            assertEquals(1, fetch(id).get("tasks").size(), who);
+        }
+    }
+
+    @Test
+    void linkHolderCannotDeleteSomeoneElsesAttachment() throws Exception {
+        String id = createSession("active", cardJson("c1", "Card 1", "open", "", null));
+        for (String[] f : new String[][]{{"f-dev", "dev"}, {"f-fora", "fora"}}) {
+            jdbc.update("INSERT INTO showcase_task_files (id, session_id, task_id, original_name, content_type, size_bytes, storage_key, uploaded_by, created_at) "
+                    + "VALUES (?, ?, 'c1', 'a.png', 'image/png', 1, ?, ?, now())", f[0], id, "nao-existe-" + f[0] + ".png", f[1]);
+        }
+        String base = "/api/showcase-sessions/" + id + "/files/";
+        assertEquals(403, call(delete(base + "f-dev"), "fora", null).getResponse().getStatus());
+        assertEquals(204, call(delete(base + "f-fora"), "fora", null).getResponse().getStatus(), "o próprio anexo pode");
+        assertEquals(204, call(delete(base + "f-dev"), "criador", null).getResponse().getStatus());
+    }
 }

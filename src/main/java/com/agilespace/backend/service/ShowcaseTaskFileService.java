@@ -1,5 +1,6 @@
 package com.agilespace.backend.service;
 
+import com.agilespace.backend.domain.ShowcaseSession;
 import com.agilespace.backend.domain.ShowcaseTask;
 import com.agilespace.backend.domain.ShowcaseTaskFile;
 import com.agilespace.backend.repository.ShowcaseSessionRepository;
@@ -51,6 +52,7 @@ public class ShowcaseTaskFileService {
     private final ShowcaseTaskRepository taskRepository;
     private final FileStorage storage;
     private final ShowcaseWebSocketHandler webSocketHandler;
+    private final ShowcaseAccessPolicy accessPolicy;
 
     /** Uma trava por card: o limite de 5 não pode ser furado por dois uploads simultâneos (backend roda em réplica única). */
     private final ConcurrentHashMap<String, Object> taskLocks = new ConcurrentHashMap<>();
@@ -94,8 +96,17 @@ public class ShowcaseTaskFileService {
         }
     }
 
-    public void delete(String sessionId, String fileId) {
+    /** Quem só tem o link tira o anexo que ele mesmo enviou; os demais, só a squad, quem criou a Review ou um ADMIN. */
+    public void delete(String sessionId, String fileId, String callerId) {
         ShowcaseTaskFile file = find(sessionId, fileId);
+        if (callerId == null || !callerId.equals(file.getUploadedBy())) {
+            ShowcaseSession session = sessionRepository.findById(sessionId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Review não encontrada."));
+            if (!accessPolicy.canRemove(session.getSquadName(), session.getCreatedBy(), callerId)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "Só quem enviou o anexo, a squad da Review, quem a criou ou um administrador pode apagá-lo.");
+            }
+        }
         fileRepository.delete(file);
         deleteContentAfterCommit(file.getStorageKey());
         webSocketHandler.broadcastRefresh(sessionId);

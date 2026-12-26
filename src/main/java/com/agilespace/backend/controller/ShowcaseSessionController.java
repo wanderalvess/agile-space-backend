@@ -98,6 +98,15 @@ public class ShowcaseSessionController {
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(body);
     }
 
+    @ExceptionHandler(ShowcaseSessionService.RemovalRestrictedException.class)
+    public ResponseEntity<Map<String, Object>> onRemovalRestricted(ShowcaseSessionService.RemovalRestrictedException ex) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("error", HttpStatus.FORBIDDEN.toString());
+        body.put("message", ex.getReason());
+        body.put("code", "REMOVAL_RESTRICTED");
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(body);
+    }
+
     @ExceptionHandler(ShowcaseSessionService.SessionChangedException.class)
     public ResponseEntity<Map<String, Object>> onSessionChanged(ShowcaseSessionService.SessionChangedException ex) {
         Map<String, Object> body = new LinkedHashMap<>();

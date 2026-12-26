@@ -236,6 +236,7 @@ class ShowcaseReviewFeaturesServiceTest {
             lockOn(false);
             ShowcaseSession payload = incoming("active", card("t1", "T", "approved", "", 1L));
             payload.setSquadName("MINHA-SQUAD");
+            when(accessPolicy.canRemove("SQ1", "criador", "dev-1")).thenReturn(true); // pode trocar a squad, não decidir
 
             assertThrows(ShowcaseSessionService.DecisionRestrictedException.class, () -> service.saveSession(payload, "dev-1"));
             verify(accessPolicy).canDecide(eq("SQ1"), eq("criador"), eq("dev-1"));
